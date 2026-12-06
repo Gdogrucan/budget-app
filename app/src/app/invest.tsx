@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, Alert, RefreshControl, Linking } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, RefreshControl, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, today, showDate, parseNum, numText } from '../store';
 import type { Asset, AssetKind } from '../store';
+import { confirmAction } from '../confirm';
 import { DateField } from '../DateField';
 import { KINDS, assetName, choices, isLive } from '../assets';
 import { cachedPrices, convert, refreshPrices, unitPrice } from '../prices';
@@ -90,17 +91,16 @@ export default function Invest() {
   }
 
   function remove(a: Asset) {
-    Alert.alert(L('Varlık silinsin mi?', 'Delete this asset?'), assetName(a, lang), [
-      { text: L('Vazgeç', 'Cancel'), style: 'cancel' },
-      {
-        text: L('Sil', 'Delete'),
-        style: 'destructive',
-        onPress: () => {
-          removeAsset(a.id);
-          setOpen(false);
-        },
+    confirmAction({
+      title: L('Varlık silinsin mi?', 'Delete this asset?'),
+      message: assetName(a, lang),
+      yes: L('Sil', 'Delete'),
+      no: L('Vazgeç', 'Cancel'),
+      onYes: () => {
+        removeAsset(a.id);
+        setOpen(false);
       },
-    ]);
+    });
   }
 
   const rows = assets.map((a) => {

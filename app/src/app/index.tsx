@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
 import { useStore, money, today, monthAdd, monthItems, parseNum, numText } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
-import { remindOnce, syncReminders } from '../reminders';
+import { confirmAction } from '../confirm';
+import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 
 const COLORS: Record<string, string> = {
@@ -165,21 +166,16 @@ export default function Home() {
   }
 
   function stopRepeat(rid: string) {
-    Alert.alert(
-      L('Tekrar durdurulsun mu?', 'Stop repeating?'),
-      L('Gelecek aylardan kalkar. Daha önce eklenmiş kayıtlar kalır.', 'It is removed from upcoming months. Entries already added stay.'),
-      [
-        { text: L('Vazgeç', 'Cancel'), style: 'cancel' },
-        {
-          text: L('Durdur', 'Stop'),
-          style: 'destructive',
-          onPress: () => {
-            removeRec(rid);
-            close();
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: L('Tekrar durdurulsun mu?', 'Stop repeating?'),
+      message: L('Gelecek aylardan kalkar. Daha önce eklenmiş kayıtlar kalır.', 'It is removed from upcoming months. Entries already added stay.'),
+      yes: L('Durdur', 'Stop'),
+      no: L('Vazgeç', 'Cancel'),
+      onYes: () => {
+        removeRec(rid);
+        close();
+      },
+    });
   }
 
   async function remove(item: Item) {
@@ -377,7 +373,7 @@ export default function Home() {
                       <Text style={[s.chipText, date === ago(-1) && s.chipTextOn]}>{L('Yarın', 'Tomorrow')}</Text>
                     </TouchableOpacity>
                   </View>
-                  {!repeat && !editRec && date > today() ? (
+                  {REMINDERS && !repeat && !editRec && date > today() ? (
                     <Text style={s.note}>
                       {L('🔔 O gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 that day')}
                     </Text>
@@ -391,7 +387,7 @@ export default function Home() {
                       {repeat ? <Text style={s.boxTick}>✓</Text> : null}
                     </View>
                   </TouchableOpacity>
-                  {repeat && !editRec ? (
+                  {REMINDERS && repeat && !editRec ? (
                     <Text style={s.note}>
                       {L('🔔 Her ay o gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 on that day every month')}
                     </Text>

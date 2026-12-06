@@ -3,6 +3,9 @@ import * as Notifications from 'expo-notifications';
 import { money, monthAdd, occurrence, today } from './store';
 import type { Rec } from './store';
 
+// Web'de zamanlanmış bildirim yok
+export const REMINDERS = Platform.OS !== 'web';
+
 const CHANNEL = 'payments';
 const HOUR = 9;
 const PREFIX = 'rec-';
@@ -75,6 +78,7 @@ function trigger(date: Date): Notifications.DateTriggerInput {
 
 // Tek seferlik, ileri tarihli kayıt
 export async function remindOnce(e: Entry, date: string, lang: string, currency: string) {
+  if (!REMINDERS) return undefined;
   try {
     const when = at(date);
     if (when.getTime() <= Date.now() || !(await ready())) return undefined;
@@ -102,7 +106,7 @@ export function upcoming(recs: Rec[]) {
 }
 
 async function sync(recs: Rec[], lang: string, currency: string) {
-  if (Platform.OS === 'web') return;
+  if (!REMINDERS) return;
   try {
     const old = await Notifications.getAllScheduledNotificationsAsync();
     for (const n of old) {
