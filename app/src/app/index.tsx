@@ -65,8 +65,6 @@ export default function Home() {
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   const expense = expItems.reduce((s, x) => s + x.amount, 0);
   const left = income - expense;
-  const salary = incItems.filter((x) => x.cat === 'salary').reduce((s, x) => s + x.amount, 0);
-  const base = salary > 0 ? salary : income;
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = lastDay - now.getDate() + 1;
   const perDay = left > 0 ? left / daysLeft : 0;
@@ -208,8 +206,8 @@ export default function Home() {
   function card(item: Item) {
     const color = catColor(item.cat);
     const isInc = item.type === 'income';
-    const big = !isInc && base > 0 && item.amount > base * 0.3;
-    const pct = base > 0 ? Math.round((item.amount / base) * 100) : 0;
+    const big = !isInc && income > 0 && item.amount > income * 0.3;
+    const pct = income > 0 ? Math.round((item.amount / income) * 100) : 0;
     const total = isInc ? income : expense;
     const sharePct = total > 0 ? (item.amount / total) * 100 : 0;
     const share = sharePct > 0 && sharePct < 1 ? '<1' : String(Math.round(sharePct));
@@ -245,7 +243,7 @@ export default function Home() {
         </Text>
         {big ? (
           <Text style={s.cWarn}>
-            {salary > 0 ? L(`⚠ Maaşa oranı: %${pct}`, `⚠ ${pct}% of salary`) : L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}
+            {L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}
           </Text>
         ) : null}
       </TouchableOpacity>
@@ -295,9 +293,9 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
-        {base > 0 && (
+        {income > 0 && (
           <Text style={s.legend}>
-            {L('⚠ = maaşın %30\'undan büyük gider', '⚠ = expense over 30% of salary')}
+            {L('⚠ = toplam gelirin %30\'undan büyük gider', '⚠ = expense over 30% of total income')}
           </Text>
         )}
 
