@@ -3,8 +3,9 @@ import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, today, showDate, parseDate, maskDate, parseNum, numText } from '../store';
+import { useStore, money, today, showDate, parseNum, numText } from '../store';
 import type { Asset, AssetKind } from '../store';
+import { DateField } from '../DateField';
 import { KINDS, assetName, choices, isLive } from '../assets';
 import { cachedPrices, convert, refreshPrices, unitPrice } from '../prices';
 import type { Prices } from '../prices';
@@ -51,9 +52,9 @@ export default function Invest() {
   const [qty, setQty] = useState('');
   const [buy, setBuy] = useState('');
   const [manual, setManual] = useState('');
-  const [dateText, setDateText] = useState('');
+  const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
-  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, dateText]);
+  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date]);
 
   const formCur = edit ? edit.cur : currency;
   const qtyN = parseNum(qty, lang);
@@ -67,7 +68,7 @@ export default function Invest() {
     setQty(a ? numText(a.qty, lang) : '');
     setBuy(a ? numText(a.buy, lang) : '');
     setManual(a?.manual !== undefined ? numText(a.manual, lang) : '');
-    setDateText(showDate(a?.date ?? today()));
+    setDate(a?.date ?? today());
     setErr('');
     setOpen(true);
   }
@@ -77,12 +78,10 @@ export default function Invest() {
   }
 
   function save() {
-    const date = parseDate(dateText);
     const man = manual.trim() ? parseNum(manual, lang) : undefined;
     if (!isLive(kind) && !name.trim()) return setErr(L('Varlığın adını yaz', 'Enter a name'));
     if (!(qtyN > 0) || !isFinite(qtyN)) return setErr(L('Geçerli bir miktar yaz', 'Enter a valid quantity'));
     if (!(buyN > 0) || !isFinite(buyN)) return setErr(L('Geçerli bir alış fiyatı yaz', 'Enter a valid buy price'));
-    if (!date || date > today()) return setErr(L('Geçerli bir alış tarihi yaz (bugün veya öncesi)', 'Enter a valid buy date (today or earlier)'));
     if (man !== undefined && (!(man > 0) || !isFinite(man))) return setErr(L('Güncel fiyat geçersiz', 'Current price is not valid'));
     const a = { kind, code, name: isLive(kind) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: man };
     if (edit) updateAsset(edit.id, a);
@@ -278,14 +277,7 @@ export default function Invest() {
               ) : null}
 
               <Text style={s.fieldLabel}>{L('Alış tarihi', 'Buy date')}</Text>
-              <TextInput
-                style={s.input}
-                value={dateText}
-                onChangeText={(x) => setDateText(maskDate(x, dateText))}
-                placeholder={L('gün.ay.yıl', 'day.month.year')}
-                keyboardType="number-pad"
-                selectTextOnFocus
-              />
+              <DateField value={date} onChange={setDate} lang={lang} max={today()} />
 
               <Text style={s.fieldLabel}>
                 {isLive(kind)

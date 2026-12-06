@@ -3,13 +3,11 @@ import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, showDate, parseDate, maskDate, parseNum, numText } from '../store';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText } from '../store';
 import type { Item } from '../store';
+import { DateField, MONTHS } from '../DateField';
 import { remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
-
-const MONTHS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
-const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const COLORS: Record<string, string> = {
   salary: '#2e9e5b',
@@ -45,9 +43,7 @@ export default function Home() {
   const [tag, setTag] = useState('');
   const [amount, setAmount] = useState('');
   const [repeat, setRepeat] = useState(false);
-  const [dateText, setDateText] = useState(showDate(today()));
-  const date = parseDate(dateText);
-  const setDate = (iso: string) => setDateText(showDate(iso));
+  const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
   const [off, setOff] = useState(0);
 
@@ -71,7 +67,7 @@ export default function Home() {
 
   function monthName(ym: string) {
     const m = Number(ym.slice(5, 7)) - 1;
-    return lang === 'tr' ? MONTHS_TR[m] : MONTHS_EN[m];
+    return MONTHS[lang][m];
   }
   const tabs = [
     { off: 0, label: L('Bu ay', 'This month') },
@@ -142,10 +138,6 @@ export default function Home() {
       }
       if (edit.rid) updateRec(edit.rid, { cat: cat || 'other', tag: tg, amount: n, day: dayNum });
       close();
-      return;
-    }
-    if (!date) {
-      setErr(L('Geçerli bir tarih yaz: gün.ay.yıl', 'Enter a valid date: day.month.year'));
       return;
     }
     try {
@@ -373,14 +365,7 @@ export default function Home() {
               ) : (
                 <>
                   <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
-                  <TextInput
-                    style={s.input}
-                    value={dateText}
-                    onChangeText={(x) => setDateText(maskDate(x, dateText))}
-                    placeholder={L('gün.ay.yıl', 'day.month.year')}
-                    keyboardType="number-pad"
-                    selectTextOnFocus
-                  />
+                  <DateField value={date} onChange={setDate} lang={lang} />
                   <View style={[s.chips, { marginTop: 8 }]}>
                     <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
                       <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
