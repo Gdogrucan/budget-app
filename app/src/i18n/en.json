@@ -1,0 +1,33 @@
+{
+  "tabs": { "home": "Home", "invest": "Invest", "settings": "Settings" },
+  "home": {
+    "title": "This month",
+    "income": "Income",
+    "expenses": "Expenses",
+    "remaining": "Left to spend",
+    "perDay": "{{amount}} per day, {{days}} days left",
+    "empty": "No entries yet. Tap a button above.",
+    "recent": "This month's entries",
+    "addIncome": "+ Income",
+    "addExpense": "- Expense"
+  },
+  "form": {
+    "income": "Income",
+    "expense": "Expense",
+    "title": "Title (optional)",
+    "amount": "Amount",
+    "save": "Save",
+    "cancel": "Cancel"
+  },
+  "invest": {
+    "title": "Investments",
+    "soon": "Coming next: add assets with buy date and price, and see their current value."
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Language",
+    "currency": "Currency",
+    "name": "Your name",
+    "namePlaceholder": "Name"
+  }
+}

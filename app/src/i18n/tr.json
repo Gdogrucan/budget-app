@@ -1,0 +1,33 @@
+{
+  "tabs": { "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
+  "home": {
+    "title": "Bu ay",
+    "income": "Gelir",
+    "expenses": "Gider",
+    "remaining": "Harcanabilir",
+    "perDay": "günlük {{amount}}, {{days}} gün kaldı",
+    "empty": "Henüz kayıt yok. Yukarıdaki düğmelerden ekle.",
+    "recent": "Bu ayın kayıtları",
+    "addIncome": "+ Gelir",
+    "addExpense": "- Gider"
+  },
+  "form": {
+    "income": "Gelir",
+    "expense": "Gider",
+    "title": "Başlık (isteğe bağlı)",
+    "amount": "Tutar",
+    "save": "Kaydet",
+    "cancel": "Vazgeç"
+  },
+  "invest": {
+    "title": "Yatırımlar",
+    "soon": "Sırada: alım tarihi ve fiyatıyla varlık ekle, güncel değerini gör."
+  },
+  "settings": {
+    "title": "Ayarlar",
+    "language": "Dil",
+    "currency": "Para birimi",
+    "name": "Adın",
+    "namePlaceholder": "İsim"
+  }
+}
