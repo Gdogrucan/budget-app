@@ -27,7 +27,20 @@ export type Rec = {
   last: string;
   by: string;
 };
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[] };
+export type AssetKind = 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'other';
+export type Asset = {
+  id: string;
+  kind: AssetKind;
+  code: string; // canlı fiyatı olanlarda seçim kodu
+  name: string; // hisse, fon ve diğerlerinde elle yazılan ad
+  qty: number;
+  buy: number; // bir adedin alış fiyatı
+  cur: string; // alış fiyatının para birimi
+  date: string;
+  manual?: number; // elle girilen güncel fiyat (cur cinsinden)
+  by: string;
+};
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[] };
 type Ctx = {
   data: Data;
   loaded: boolean;
@@ -37,6 +50,9 @@ type Ctx = {
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
   updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day'>>) => void;
   removeRec: (id: string) => void;
+  addAsset: (a: Omit<Asset, 'id' | 'by'>) => void;
+  updateAsset: (id: string, p: Partial<Omit<Asset, 'id'>>) => void;
+  removeAsset: (id: string) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;
@@ -72,6 +88,17 @@ export function maskDate(text: string, prev: string) {
   }
   const n = x.replace(/\D/g, '').slice(0, 8);
   return [n.slice(0, 2), n.slice(2, 4), n.slice(4)].filter(Boolean).join('.');
+}
+// Türkçede 40.000 = kırk bin, İngilizcede 40,000. Geçersizse NaN.
+export function parseNum(text: string, lang: string) {
+  let x = text.replace(/\s/g, '');
+  const tr = lang.startsWith('tr');
+  const grouped = tr ? /^[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/ : /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/;
+  if (grouped.test(x)) x = x.replace(tr ? /\./g : /,/g, '');
+  return x ? Number(x.replace(',', '.')) : NaN;
+}
+export function numText(n: number, lang: string) {
+  return lang.startsWith('tr') ? String(n).replace('.', ',') : String(n);
 }
 export function money(n: number, cur: string) {
   try {
@@ -152,7 +179,7 @@ function applyRecs(d: Data): Data {
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [data, setData] = useState<Data>({ lang: i18n.language, currency: 'USD', me: '', txs: [], recs: [] });
+  const [data, setData] = useState<Data>({ lang: i18n.language, currency: 'USD', me: '', txs: [], recs: [], assets: [] });
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -167,6 +194,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               me: d.me ?? '',
               txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '' })),
               recs: d.recs ?? [],
+              assets: d.assets ?? [],
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -203,6 +231,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     updateRec: (id, p) =>
       setData((d) => applyRecs({ ...d, recs: d.recs.map((r) => (r.id === id ? { ...r, ...p } : r)) })),
     removeRec: (id) => setData((d) => ({ ...d, recs: d.recs.filter((x) => x.id !== id) })),
+    addAsset: (a) => setData((d) => ({ ...d, assets: [{ ...a, by: d.me, id: newId() }, ...d.assets] })),
+    updateAsset: (id, p) =>
+      setData((d) => ({ ...d, assets: d.assets.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+    removeAsset: (id) => setData((d) => ({ ...d, assets: d.assets.filter((x) => x.id !== id) })),
     setCurrency: (c) => setData((d) => ({ ...d, currency: c })),
     setLang: (l) => {
       i18n.changeLanguage(l);

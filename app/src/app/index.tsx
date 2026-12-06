@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, showDate, parseDate, maskDate } from '../store';
+import { useStore, money, today, monthAdd, monthItems, showDate, parseDate, maskDate, parseNum, numText } from '../store';
 import type { Item } from '../store';
 import { remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
@@ -106,7 +106,7 @@ export default function Home() {
     setEdit(item);
     setCat(item.cat ?? '');
     setTag(item.tag ?? '');
-    setAmount(lang === 'tr' ? String(item.amount).replace('.', ',') : String(item.amount));
+    setAmount(numText(item.amount, lang));
     setDate(item.date);
     setDay(rec ? String(rec.day) : '');
     setRepeat(false);
@@ -129,7 +129,7 @@ export default function Home() {
   async function save() {
     setErr('');
     if (!modal) return;
-    const n = Number(amount.replace(',', '.'));
+    const n = parseNum(amount, lang);
     if (!isFinite(n) || n <= 0) {
       setErr(L('Geçerli bir tutar yaz', 'Enter a valid amount'));
       return;
