@@ -52,6 +52,27 @@ export function today() {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+// Ekranda 06.12.2026, kayıtta 2026-12-06
+export function showDate(iso: string) {
+  return iso.split('-').reverse().join('.');
+}
+// Geçersiz tarihte '' döner
+export function parseDate(text: string) {
+  const m = /^(\d{2})\.(\d{2})\.(20\d{2})$/.exec(text);
+  if (!m) return '';
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const x = new Date(y, mo - 1, d);
+  return x.getMonth() === mo - 1 && x.getDate() === d ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+// Yazarken noktaları kendisi koyar: 06122026 ve 6.12.2026 -> 06.12.2026
+export function maskDate(text: string, prev: string) {
+  let x = text;
+  if (text.length > prev.length) {
+    x = x.replace(/^(\d)\D/, (_, d) => `0${d}.`).replace(/^(\d{2})\D(\d)\D/, (_, d, m) => `${d}.0${m}.`);
+  }
+  const n = x.replace(/\D/g, '').slice(0, 8);
+  return [n.slice(0, 2), n.slice(2, 4), n.slice(4)].filter(Boolean).join('.');
+}
 export function money(n: number, cur: string) {
   try {
     return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).format(n);

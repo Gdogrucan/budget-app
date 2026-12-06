@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems } from '../store';
+import { useStore, money, today, monthAdd, monthItems, showDate, parseDate, maskDate } from '../store';
 import type { Item } from '../store';
 import { remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
@@ -45,7 +45,9 @@ export default function Home() {
   const [tag, setTag] = useState('');
   const [amount, setAmount] = useState('');
   const [repeat, setRepeat] = useState(false);
-  const [date, setDate] = useState(today());
+  const [dateText, setDateText] = useState(showDate(today()));
+  const date = parseDate(dateText);
+  const setDate = (iso: string) => setDateText(showDate(iso));
   const [err, setErr] = useState('');
   const [off, setOff] = useState(0);
 
@@ -144,9 +146,8 @@ export default function Home() {
       close();
       return;
     }
-    const dOk = /^20\d{2}-\d{2}-\d{2}$/.test(date) && !isNaN(new Date(date).getTime());
-    if (!dOk) {
-      setErr(L('Tarih 2026-12-06 gibi olmalı', 'Date must look like 2026-12-06'));
+    if (!date) {
+      setErr(L('Geçerli bir tarih yaz: gün.ay.yıl', 'Enter a valid date: day.month.year'));
       return;
     }
     try {
@@ -376,11 +377,11 @@ export default function Home() {
                   <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
                   <TextInput
                     style={s.input}
-                    value={date}
-                    onChangeText={setDate}
-                    placeholder="2026-12-06"
-                    keyboardType="numbers-and-punctuation"
-                    maxLength={10}
+                    value={dateText}
+                    onChangeText={(x) => setDateText(maskDate(x, dateText))}
+                    placeholder={L('gün.ay.yıl', 'day.month.year')}
+                    keyboardType="number-pad"
+                    selectTextOnFocus
                   />
                   <View style={[s.chips, { marginTop: 8 }]}>
                     <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
@@ -389,8 +390,11 @@ export default function Home() {
                     <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
                       <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yesterday')}</Text>
                     </TouchableOpacity>
+                    <TouchableOpacity style={[s.chip, date === ago(-1) && s.chipOn]} onPress={() => setDate(ago(-1))}>
+                      <Text style={[s.chipText, date === ago(-1) && s.chipTextOn]}>{L('Yarın', 'Tomorrow')}</Text>
+                    </TouchableOpacity>
                   </View>
-                  {!repeat && !editRec && date.length === 10 && date > today() ? (
+                  {!repeat && !editRec && date > today() ? (
                     <Text style={s.note}>
                       {L('🔔 O gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 that day')}
                     </Text>
