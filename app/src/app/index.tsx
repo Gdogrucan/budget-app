@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { useEffect, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
 import { useStore, money, today, monthAdd, monthItems } from '../store';
 import type { Item } from '../store';
+import { remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 
 const MONTHS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
@@ -32,22 +33,14 @@ function catColor(key?: string) {
   return (key && COLORS[key]) || '#95a5a6';
 }
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: false,
-    shouldSetBadge: false,
-  }),
-});
-
 export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, addTx, addRec, removeTx } = useStore();
+  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec } = useStore();
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
+  const [edit, setEdit] = useState<Item | null>(null);
+  const [day, setDay] = useState('');
   const [cat, setCat] = useState('');
   const [tag, setTag] = useState('');
   const [amount, setAmount] = useState('');
@@ -55,6 +48,11 @@ export default function Home() {
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
   const [off, setOff] = useState(0);
+
+  // Tekrarlanan gelir ve giderlerin hatırlatmalarını güncel tut
+  useEffect(() => {
+    if (loaded) syncReminders(data.recs, lang, data.currency);
+  }, [loaded, data.recs, lang, data.currency]);
 
   const now = new Date();
   const cur = today().slice(0, 7);
@@ -98,34 +96,32 @@ export default function Home() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  // Düzenlenen kaydın hâlâ çalışan tekrar kuralı (varsa)
+  const editRec = edit?.rid ? data.recs.find((r) => r.id === edit.rid) : undefined;
+
+  function openEdit(item: Item) {
+    const rec = item.virtual ? data.recs.find((r) => r.id === item.rid) : undefined;
+    setEdit(item);
+    setCat(item.cat ?? '');
+    setTag(item.tag ?? '');
+    setAmount(lang === 'tr' ? String(item.amount).replace('.', ',') : String(item.amount));
+    setDate(item.date);
+    setDay(rec ? String(rec.day) : '');
+    setRepeat(false);
+    setErr('');
+    setModal(item.type);
+  }
+
   function close() {
     setModal(null);
+    setEdit(null);
+    setDay('');
     setCat('');
     setTag('');
     setAmount('');
     setRepeat(false);
     setDate(today());
     setErr('');
-  }
-
-  async function schedule(type: 'income' | 'expense', c: string, tg: string, n: number, d: string) {
-    try {
-      let perm = await Notifications.getPermissionsAsync();
-      if (!perm.granted) perm = await Notifications.requestPermissionsAsync();
-      if (!perm.granted) return undefined;
-      const [y, m, dd] = d.split('-').map(Number);
-      const when = new Date(y, m - 1, dd, 9, 0, 0);
-      if (when.getTime() <= Date.now()) return undefined;
-      return await Notifications.scheduleNotificationAsync({
-        content: {
-          title: type === 'expense' ? L('Ödeme günü', 'Payment due') : L('Gelir günü', 'Income due'),
-          body: [catLabel(c, lang), tg, money(n, data.currency)].filter(Boolean).join(' · '),
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when },
-      });
-    } catch {
-      return undefined;
-    }
   }
 
   async function save() {
@@ -136,25 +132,40 @@ export default function Home() {
       setErr(L('Geçerli bir tutar yaz', 'Enter a valid amount'));
       return;
     }
-    const dOk = /^\d{4}-\d{2}-\d{2}$/.test(date) && !isNaN(new Date(date).getTime());
+    const tg = tag.trim();
+    // Henüz gelmemiş tekrar kalemi: kuralın kendisi değişir
+    if (edit?.virtual) {
+      const dayNum = Number(day);
+      if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) {
+        setErr(L('Gün 1 ile 31 arasında olmalı', 'Day must be between 1 and 31'));
+        return;
+      }
+      if (edit.rid) updateRec(edit.rid, { cat: cat || 'other', tag: tg, amount: n, day: dayNum });
+      close();
+      return;
+    }
+    const dOk = /^20\d{2}-\d{2}-\d{2}$/.test(date) && !isNaN(new Date(date).getTime());
     if (!dOk) {
       setErr(L('Tarih 2026-12-06 gibi olmalı', 'Date must look like 2026-12-06'));
       return;
     }
     try {
       const c = cat || 'other';
-      const tg = tag.trim();
-      let showMonth = date.slice(0, 7);
-      if (repeat) {
-        const from = date > today() ? date.slice(0, 7) : monthAdd(cur, 1);
-        addRec({ type: modal, cat: c, tag: tg, amount: n, day: Number(date.slice(8, 10)), from });
-        showMonth = from;
+      const dayNum = Number(date.slice(8, 10));
+      if (edit?.nid) await Notifications.cancelScheduledNotificationAsync(edit.nid).catch(() => {});
+      if (repeat && !editRec) {
+        addRec({ type: modal, cat: c, tag: tg, amount: n, day: dayNum, from: date.slice(0, 7) }, edit?.id);
       } else {
-        let nid: string | undefined;
-        if (date > today()) nid = await schedule(modal, c, tg, n, date);
-        addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid });
+        const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
+        if (edit) {
+          // Eski, kategorisiz kayıtların başlığı korunur
+          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid });
+          if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum });
+        } else {
+          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid });
+        }
       }
-      const k = [0, 1, 2].find((i) => monthAdd(cur, i) === showMonth);
+      const k = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
       if (k !== undefined) setOff(k);
       close();
     } catch (e) {
@@ -162,8 +173,29 @@ export default function Home() {
     }
   }
 
+  function stopRepeat(rid: string) {
+    Alert.alert(
+      L('Tekrar durdurulsun mu?', 'Stop repeating?'),
+      L('Gelecek aylardan kalkar. Daha önce eklenmiş kayıtlar kalır.', 'It is removed from upcoming months. Entries already added stay.'),
+      [
+        { text: L('Vazgeç', 'Cancel'), style: 'cancel' },
+        {
+          text: L('Durdur', 'Stop'),
+          style: 'destructive',
+          onPress: () => {
+            removeRec(rid);
+            close();
+          },
+        },
+      ]
+    );
+  }
+
   async function remove(item: Item) {
-    if (item.virtual) return;
+    if (item.virtual) {
+      if (item.rid) stopRepeat(item.rid);
+      return;
+    }
     if (item.nid) {
       try {
         await Notifications.cancelScheduledNotificationAsync(item.nid);
@@ -177,14 +209,20 @@ export default function Home() {
     const isInc = item.type === 'income';
     const big = !isInc && base > 0 && item.amount > base * 0.3;
     const pct = base > 0 ? Math.round((item.amount / base) * 100) : 0;
+    const total = isInc ? income : expense;
+    const sharePct = total > 0 ? (item.amount / total) * 100 : 0;
+    const share = sharePct > 0 && sharePct < 1 ? '<1' : String(Math.round(sharePct));
     const icon = item.virtual ? '🔁 ' : item.date > today() ? '⏰ ' : '';
     return (
-      <View key={item.id} style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}>
-        {!item.virtual && (
-          <TouchableOpacity onPress={() => remove(item)} style={s.cDel} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={{ fontSize: 16, color: '#999' }}>×</Text>
-          </TouchableOpacity>
-        )}
+      <TouchableOpacity
+        key={item.id}
+        activeOpacity={0.7}
+        onPress={() => openEdit(item)}
+        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}
+      >
+        <TouchableOpacity onPress={() => remove(item)} style={s.cDel} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <Text style={{ fontSize: 16, color: '#999' }}>×</Text>
+        </TouchableOpacity>
         <Text style={s.cTitle} numberOfLines={1}>
           {item.cat ? catLabel(item.cat, lang) : item.title}
         </Text>
@@ -196,20 +234,29 @@ export default function Home() {
           </View>
         ) : null}
         <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
+        <Text style={s.cShare}>
+          {isInc ? L(`Toplam gelir: %${share}`, `${share}% of income`) : L(`Toplam gider: %${share}`, `${share}% of expenses`)}
+        </Text>
         <Text style={s.cMeta}>
           {icon}
           {item.date.slice(8)}.{item.date.slice(5, 7)}
           {item.by ? '  ·  ' + item.by : ''}
         </Text>
-        {big && <Text style={s.cWarn}>⚠ %{pct}</Text>}
-      </View>
+        {big ? (
+          <Text style={s.cWarn}>
+            {salary > 0 ? L(`⚠ Maaşa oranı: %${pct}`, `⚠ ${pct}% of salary`) : L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}
+          </Text>
+        ) : null}
+      </TouchableOpacity>
     );
   }
 
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
-        <Text style={s.h1}>{t('home.title')}</Text>
+        <Text style={s.h1} numberOfLines={1}>
+          {data.me.trim() ? L(`Merhaba, ${data.me.trim()}`, `Hi, ${data.me.trim()}`) : L('Aile Bütçem', 'Family Budget')}
+        </Text>
         <View style={[s.row, { marginBottom: 12 }]}>
           {tabs.map((x) => (
             <TouchableOpacity key={x.off} style={[s.tab, off === x.off && s.tabOn]} onPress={() => setOff(x.off)}>
@@ -273,14 +320,17 @@ export default function Home() {
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={s.sheetTitle}>{modal ? t('form.' + modal) : ''}</Text>
+              <Text style={s.sheetTitle}>
+                {modal ? t('form.' + modal) : ''}
+                {edit ? L(' · Düzenle', ' · Edit') : ''}
+              </Text>
               <TextInput
                 style={s.input}
                 placeholder={t('form.amount')}
                 keyboardType="decimal-pad"
                 value={amount}
                 onChangeText={setAmount}
-                autoFocus
+                autoFocus={!edit}
               />
 
               <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>
@@ -313,30 +363,60 @@ export default function Home() {
                 </View>
               )}
 
-              <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
-              <TextInput
-                style={s.input}
-                value={date}
-                onChangeText={setDate}
-                placeholder="2026-12-06"
-                keyboardType="numbers-and-punctuation"
-                maxLength={10}
-              />
-              <View style={[s.chips, { marginTop: 8 }]}>
-                <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
-                  <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
-                  <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yesterday')}</Text>
-                </TouchableOpacity>
-              </View>
-              {date.length === 10 && date > today() && !repeat && (
-                <Text style={s.note}>
-                  {L('🔔 O gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 that day')}
-                </Text>
-              )}
+              {edit?.virtual ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Ayın kaçında', 'Day of month')}</Text>
+                  <TextInput style={s.input} value={day} onChangeText={setDay} keyboardType="number-pad" maxLength={2} />
+                  <Text style={s.note}>
+                    {L('🔁 Değişiklik henüz gelmemiş tüm ayları etkiler', '🔁 Changes apply to all upcoming months')}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
+                  <TextInput
+                    style={s.input}
+                    value={date}
+                    onChangeText={setDate}
+                    placeholder="2026-12-06"
+                    keyboardType="numbers-and-punctuation"
+                    maxLength={10}
+                  />
+                  <View style={[s.chips, { marginTop: 8 }]}>
+                    <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
+                      <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
+                      <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yesterday')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {!repeat && !editRec && date.length === 10 && date > today() ? (
+                    <Text style={s.note}>
+                      {L('🔔 O gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 that day')}
+                    </Text>
+                  ) : null}
 
-              <View style={s.repeatRow}></View>              {err ? <Text style={s.err}>{err}</Text> : null}
+                  <TouchableOpacity style={s.repeatRow} onPress={() => setRepeat(!repeat)}>
+                    <Text style={s.repeatText}>
+                      {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
+                    </Text>
+                    <View style={[s.box, repeat && s.boxOn]}>
+                      {repeat ? <Text style={s.boxTick}>✓</Text> : null}
+                    </View>
+                  </TouchableOpacity>
+                  {repeat && !editRec ? (
+                    <Text style={s.note}>
+                      {L('🔔 Her ay o gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 on that day every month')}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+              {editRec ? (
+                <TouchableOpacity style={s.stopBtn} onPress={() => stopRepeat(editRec.id)}>
+                  <Text style={s.stopText}>{L('Tekrarı durdur', 'Stop repeating')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {err ? <Text style={s.err}>{err}</Text> : null}
               <View style={[s.row, { marginTop: 18 }]}>
                 <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={close}>
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{t('form.cancel')}</Text>
@@ -382,6 +462,7 @@ const s = StyleSheet.create({
   pill: { alignSelf: 'flex-start', borderRadius: 10, paddingVertical: 2, paddingHorizontal: 8, marginTop: 4, maxWidth: '100%' },
   pillText: { fontSize: 12, fontWeight: '600' },
   cAmt: { fontSize: 16, fontWeight: '700', marginTop: 6 },
+  cShare: { fontSize: 12, fontWeight: '600', color: '#5b6785', marginTop: 2 },
   cMeta: { fontSize: 11, color: '#7a859f', marginTop: 2 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
@@ -401,6 +482,8 @@ const s = StyleSheet.create({
   box: { width: 30, height: 30, borderRadius: 8, borderWidth: 2, borderColor: '#0B1F4B', alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: '#0B1F4B' },
   boxTick: { color: 'white', fontSize: 18, fontWeight: '700' },
+  stopBtn: { marginTop: 14, padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: '#c0392b', alignItems: 'center' },
+  stopText: { color: '#c0392b', fontWeight: '700', fontSize: 15 },
   btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   btnText: { fontWeight: '700', fontSize: 16 },
 });

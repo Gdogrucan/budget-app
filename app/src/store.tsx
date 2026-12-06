@@ -10,6 +10,7 @@ export type Tx = {
   cat?: string;
   tag?: string;
   nid?: string;
+  rid?: string;
   amount: number;
   date: string;
   by: string;
@@ -29,9 +30,12 @@ export type Rec = {
 type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[] };
 type Ctx = {
   data: Data;
+  loaded: boolean;
   addTx: (t: Omit<Tx, 'id' | 'by'>) => void;
+  updateTx: (id: string, p: Partial<Omit<Tx, 'id'>>) => void;
   removeTx: (id: string) => void;
-  addRec: (r: { type: 'income' | 'expense'; cat: string; tag: string; amount: number; day: number; from: string }) => void;
+  addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
+  updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day'>>) => void;
   removeRec: (id: string) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
@@ -65,6 +69,9 @@ function daysIn(ym: string) {
   const [y, m] = ym.split('-').map(Number);
   return new Date(y, m, 0).getDate();
 }
+export function occurrence(ym: string, day: number) {
+  return `${ym}-${pad(Math.min(day, daysIn(ym)))}`;
+}
 function newId() {
   return String(Date.now()) + Math.random().toString(36).slice(2, 6);
 }
@@ -81,8 +88,9 @@ export function monthItems(d: Data, ym: string): Item[] {
       cat: r.cat,
       tag: r.tag,
       amount: r.amount,
-      date: `${ym}-${pad(Math.min(r.day, daysIn(ym)))}`,
+      date: occurrence(ym, r.day),
       by: r.by,
+      rid: r.id,
       virtual: true,
     }));
   const all = [...real, ...virt];
@@ -100,7 +108,7 @@ function applyRecs(d: Data): Data {
     let last = r.last;
     const add: Tx[] = [];
     while (m <= cur) {
-      const date = `${m}-${pad(Math.min(r.day, daysIn(m)))}`;
+      const date = occurrence(m, r.day);
       if (date > tdy) break;
       add.push({
         id: newId(),
@@ -111,6 +119,7 @@ function applyRecs(d: Data): Data {
         amount: r.amount,
         date,
         by: r.by,
+        rid: r.id,
       });
       last = m;
       m = monthAdd(m, 1);
@@ -152,19 +161,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const value: Ctx = {
     data,
+    loaded,
     addTx: (t) =>
       setData((d) => ({
         ...d,
         txs: [{ ...t, by: d.me, id: newId() }, ...d.txs],
       })),
+    updateTx: (id, p) =>
+      setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     removeTx: (id) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.id !== id) })),
-    addRec: (r) =>
-      setData((d) =>
-        applyRecs({
+    addRec: (r, replaceTxId) =>
+      setData((d) => {
+        const old = d.txs.find((x) => x.id === replaceTxId);
+        return applyRecs({
           ...d,
-          recs: [...d.recs, { ...r, id: newId(), last: '', by: d.me }],
-        })
-      ),
+          txs: d.txs.filter((x) => x.id !== replaceTxId),
+          recs: [...d.recs, { ...r, id: newId(), last: '', by: old ? old.by : d.me }],
+        });
+      }),
+    updateRec: (id, p) =>
+      setData((d) => applyRecs({ ...d, recs: d.recs.map((r) => (r.id === id ? { ...r, ...p } : r)) })),
     removeRec: (id) => setData((d) => ({ ...d, recs: d.recs.filter((x) => x.id !== id) })),
     setCurrency: (c) => setData((d) => ({ ...d, currency: c })),
     setLang: (l) => {
