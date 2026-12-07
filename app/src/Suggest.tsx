@@ -47,6 +47,16 @@ export function computeSuggestion(items: Item[], plan: Plan) {
   return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, freePct: Math.max(0, 100 - totalPct) };
 }
 
+// Onaylanınca (ya da yeniden dağıtılınca) gidere yazılacak kalemler: bütçe = önerilen tutar
+export function planLines(items: Item[], plan: Plan): PlanLine[] {
+  const { rows, extraInvest, base } = computeSuggestion(items, plan);
+  if (base <= 0) return [];
+  return [
+    ...rows.map((r) => ({ cat: r.key, amount: Math.round(r.amount) })),
+    { cat: 'invest', amount: Math.round(extraInvest) },
+  ].filter((x) => x.amount > 0);
+}
+
 export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, onConfirm }: Props) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [editing, setEditing] = useState(false);
@@ -122,11 +132,7 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
           <TouchableOpacity
             style={s.confirmBtn}
             onPress={() =>
-              onConfirm([
-                // Bütçe = önerilen tutar; ekranda o ay o kalemde harcanan kısım düşülmüş hali görünür
-                ...rows.map((r) => ({ cat: r.key, amount: Math.round(r.amount) })),
-                { cat: 'invest', amount: Math.round(extraInvest) },
-              ].filter((x) => x.amount > 0))
+              onConfirm(planLines(items, plan))
             }
           >
             <Text style={s.confirmText}>{confirmed ? L('✓ Onaylandı · Güncelle', '✓ Confirmed · Update') : L('Onayla', 'Confirm')}</Text>

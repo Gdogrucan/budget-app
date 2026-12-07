@@ -9,7 +9,7 @@ import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
-import { SuggestPanel, computeSuggestion } from '../Suggest';
+import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, deleteReceipt } from '../receipts';
@@ -51,6 +51,7 @@ export default function Home() {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
+  const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
   const [edit, setEdit] = useState<Item | null>(null);
   const [day, setDay] = useState('');
@@ -274,15 +275,21 @@ export default function Home() {
     }
   }
 
+  function catSubs(cat?: string) {
+    return expItems
+      .filter((x) => !x.fromPlan && x.cat === cat)
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
+
   // Onaylanmış öneri kartı: solda öneri ve kalan, sağda o kalemde gerçekleşen harcamalar (tarih, tutar, etiket)
   function planCard(item: Item) {
     const color = catColor(item.cat);
     const budget = item.budget ?? item.amount;
     const spent = item.spent ?? 0;
     const over = spent > budget;
-    const subs = expItems
-      .filter((x) => !x.fromPlan && x.cat === item.cat)
-      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    // En yeni harcamalar üstte; kart uzamasın diye son 3 tanesi, gerisi 'Tümünü gör' ile
+    const all = catSubs(item.cat);
+    const subs = all.slice(0, 3);
     return (
       <View key={item.id} style={[s.cItem, { borderLeftColor: color }]}>
         <View style={s.cHead}>
@@ -325,7 +332,14 @@ export default function Home() {
                 ) : null}
               </TouchableOpacity>
             ))}
-            {subs.length > 1 ? <Text style={s.subTotal} numberOfLines={1}>{L('Toplam', 'Total')} {num(spent)}</Text> : null}
+            {all.length > 3 ? (
+              <TouchableOpacity onPress={() => setListCat(item.cat ?? null)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                <Text style={s.seeAll} numberOfLines={1}>
+                  {L(`Tümü (${all.length}) ›`, `All (${all.length}) ›`)}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {all.length > 1 ? <Text style={s.subTotal} numberOfLines={1}>{L('Toplam', 'Total')} {num(spent)}</Text> : null}
           </View>
         </View>
       </View>
@@ -458,15 +472,25 @@ export default function Home() {
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.expenses')}</Text>
             <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
-            <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
-              <Text style={[s.sugText, suggest && { color: 'white' }]}>
-                {suggest
-                  ? L('Öneriyi gizle', 'Hide suggestion')
-                  : planConfirmed
-                    ? L('✓ Öneri onaylandı', '✓ Suggestion confirmed')
-                    : L('💡 Harcama önerisi', '💡 Spending suggestion')}
-              </Text>
-            </TouchableOpacity>
+            {planConfirmed && !suggest ? (
+              <View style={s.planNote}>
+                <Text style={s.planNoteText}>
+                  {L(
+                    '✓ Harcama önerileri uygulama önerisiyle oluşturuldu. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
+                    '✓ These budgets come from the app suggestion. Change the split in Settings and re-apply.'
+                  )}
+                </Text>
+                <TouchableOpacity style={s.redoBtn} onPress={() => confirmPlan(planLines(items, data.plan))}>
+                  <Text style={s.redoText}>{L('↻ Yeniden dağıt', '↻ Re-apply')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
+                <Text style={[s.sugText, suggest && { color: 'white' }]}>
+                  {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Harcama önerisi', '💡 Spending suggestion')}
+                </Text>
+              </TouchableOpacity>
+            )}
             {suggest && (
               <SuggestPanel
                 items={items}
@@ -624,6 +648,44 @@ export default function Home() {
         </KeyboardAvoidingView>
       </Modal>
 
+      <Modal visible={listCat !== null} transparent animationType="slide" onRequestClose={() => setListCat(null)}>
+        <View style={s.backdrop}>
+          <View style={s.sheet}>
+            <Text style={s.sheetTitle}>{listCat ? catLabel(listCat, lang) : ''}</Text>
+            <ScrollView>
+              {listCat
+                ? catSubs(listCat).map((x) => (
+                    <TouchableOpacity
+                      key={x.id}
+                      style={s.listRow}
+                      onPress={() => {
+                        setListCat(null);
+                        openEdit(x);
+                      }}
+                    >
+                      <Text style={s.listDate}>
+                        {x.virtual ? '🔁 ' : ''}
+                        {x.date.split('-').reverse().join('.')}
+                      </Text>
+                      <Text style={s.listTag} numberOfLines={1}>
+                        {x.tag}
+                        {x.photo ? ' 📎' : ''}
+                      </Text>
+                      <Text style={s.listAmt}>{money(x.amount, data.currency)}</Text>
+                      <TouchableOpacity onPress={() => remove(x)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <Text style={s.cX}>×</Text>
+                      </TouchableOpacity>
+                    </TouchableOpacity>
+                  ))
+                : null}
+            </ScrollView>
+            <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6', marginTop: 16, flex: 0 }]} onPress={() => setListCat(null)}>
+              <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kapat', 'Close')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={viewPhoto !== ''} transparent animationType="fade" onRequestClose={() => setViewPhoto('')}>
         <TouchableOpacity style={s.viewer} activeOpacity={1} onPress={() => setViewPhoto('')}>
           {viewPhoto ? <Image source={{ uri: viewPhoto }} style={s.viewerImg} resizeMode="contain" /> : null}
@@ -653,6 +715,15 @@ const s = StyleSheet.create({
   smallAmt: { color: '#dfe5f5', fontSize: 14, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
+  planNote: { marginBottom: 8, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#d9d0fb', backgroundColor: '#f7f4ff' },
+  planNoteText: { fontSize: 11, color: '#4a3d8f', lineHeight: 15 },
+  redoBtn: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#6c4fd8' },
+  redoText: { color: 'white', fontWeight: '700', fontSize: 12 },
+  seeAll: { fontSize: 11, color: '#6c4fd8', fontWeight: '700', marginTop: 2 },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
+  listDate: { fontSize: 13, color: '#7a859f', width: 84 },
+  listTag: { flex: 1, fontSize: 14, color: '#0B1F4B' },
+  listAmt: { fontSize: 14, fontWeight: '700', color: '#c0392b' },
   sugBtn: { marginBottom: 8, padding: 8, borderRadius: 10, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },
   sugBtnOn: { backgroundColor: '#6c4fd8', borderStyle: 'solid' },
   sugText: { color: '#6c4fd8', fontWeight: '700', fontSize: 14 },
