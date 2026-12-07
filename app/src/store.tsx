@@ -32,6 +32,7 @@ export type Rec = {
   from: string;
   last: string;
   by: string;
+  pay?: string; // kartla ödenen tekrar (ör. abonelik)
 };
 export type AssetKind = 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'other';
 export type Asset = {
@@ -92,7 +93,7 @@ type Ctx = {
   addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
   removeCardPay: (id: string) => void;
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
-  updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day'>>) => void;
+  updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day' | 'pay'>>) => void;
   removeRec: (id: string) => void;
   addAsset: (a: Omit<Asset, 'id' | 'by'>) => void;
   updateAsset: (id: string, p: Partial<Omit<Asset, 'id'>>) => void;
@@ -170,6 +171,7 @@ export function monthItems(d: Data, ym: string): Item[] {
       date: occurrence(ym, r.day),
       by: r.by,
       rid: r.id,
+      pay: r.pay,
       virtual: true,
     }));
   // Öneri giderleri kalan bütçe gibi çalışır: aynı kalemdeki gerçek harcamalar düşülür (aynı para iki kez sayılmasın)
@@ -221,6 +223,8 @@ function applyRecs(d: Data): Data {
         date,
         by: r.by,
         rid: r.id,
+        pay: r.pay,
+        ts: Date.now(),
       });
       last = m;
       m = monthAdd(m, 1);
@@ -318,6 +322,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         cards: d.cards.filter((x) => x.id !== id),
         cardPays: d.cardPays.filter((x) => x.cardId !== id && x.from !== id),
         txs: d.txs.map((x) => (x.pay === id ? { ...x, pay: undefined } : x)),
+        recs: d.recs.map((r) => (r.pay === id ? { ...r, pay: undefined } : r)),
       })),
     addCardPay: (p) => setData((d) => ({ ...d, cardPays: [{ ...p, id: newId(), ts: Date.now() }, ...d.cardPays] })),
     removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id) })),

@@ -257,7 +257,7 @@ export default function Home() {
       if (!edit && inst > 1 && payCard?.kind === 'credit' && modal === 'expense') {
         addInstallments({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, pay: p, photo: photo || undefined }, inst);
       } else if (repeat && !editRec) {
-        addRec({ type: modal, cat: c, tag: tg, amount: n, day: dayNum, from: date.slice(0, 7) }, edit?.id);
+        addRec({ type: modal, cat: c, tag: tg, amount: n, day: dayNum, from: date.slice(0, 7), pay: p }, edit?.id);
       } else {
         const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
         if (edit) {
@@ -266,7 +266,7 @@ export default function Home() {
           const budget = edit.fromPlan && edit.budget !== undefined ? n + (edit.spent ?? 0) : undefined;
           updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(budget !== undefined ? { budget } : {}) });
           if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
-          if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum });
+          if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum, pay: p });
         } else {
           addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p });
         }
@@ -652,7 +652,7 @@ export default function Home() {
                     </Text>
                   ) : null}
 
-                  {payCards.length && !(repeat && !editRec) ? (
+                  {payCards.length ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <View style={s.chips}>
@@ -669,7 +669,7 @@ export default function Home() {
                           </TouchableOpacity>
                         ))}
                       </View>
-                      {modal === 'expense' && payCard?.kind === 'credit' && !edit ? (
+                      {modal === 'expense' && payCard?.kind === 'credit' && !edit && !repeat ? (
                         <>
                           <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
                           <View style={s.chips}>
@@ -704,7 +704,7 @@ export default function Home() {
                   ) : null}
 
                   {inst > 1 ? null : (
-                  <TouchableOpacity style={s.repeatRow} onPress={() => setRepeat(!repeat)}>
+                  <TouchableOpacity style={s.repeatRow} onPress={() => { setRepeat(!repeat); setInst(1); }}>
                     <Text style={s.repeatText}>
                       {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
                     </Text>
