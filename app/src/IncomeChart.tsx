@@ -3,98 +3,102 @@ import Svg, { Circle } from 'react-native-svg';
 import { money } from './store';
 
 // Lacivert özet kartındaki küçük pasta: gelirin ne kadarı sabit gidere, ne kadarı diğer giderlere gitti, ne kaldı.
+// Pasta "Harcanabilir" rakamının sağında durur, açıklaması kartın altında tek satırdır; kart uzamasın diye.
 const PARTS = [
-  { key: 'fixed', color: '#9b8cff', tr: 'Sabit gider', en: 'Fixed expenses' },
-  { key: 'other', color: '#ff9f6b', tr: 'Diğer gider', en: 'Other expenses' },
+  { key: 'fixed', color: '#9b8cff', tr: 'Sabit gider', en: 'Fixed' },
+  { key: 'other', color: '#ff9f6b', tr: 'Diğer gider', en: 'Other' },
   { key: 'left', color: '#3ddc84', tr: 'Kalan', en: 'Left' },
 ] as const;
 
-const SIZE = 96;
-const STROKE = 16;
-const R = (SIZE - STROKE) / 2;
-const C = 2 * Math.PI * R;
+type P = { income: number; fixed: number; other: number };
 
-export function IncomeChart({
-  income,
-  fixed,
-  other,
-  currency,
-  lang,
-}: {
-  income: number;
-  fixed: number;
-  other: number;
-  currency: string;
-  lang: 'tr' | 'en';
-}) {
-  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  if (income <= 0) return null;
+function parts({ income, fixed, other }: P) {
   const left = Math.max(0, income - fixed - other);
-  const spent = fixed + other;
-  // Gider gelirden fazlaysa daire gelire değil toplam gidere göre çizilir
-  const whole = Math.max(income, spent);
   const values: Record<string, number> = { fixed, other, left };
   const pct = (v: number) => {
     const p = (v / income) * 100;
     return p > 0 && p < 1 ? '<1' : String(Math.round(p));
   };
+  return { values, pct, spent: fixed + other };
+}
 
+export function IncomeDonut({ income, fixed, other, lang, size = 76 }: P & { lang: 'tr' | 'en'; size?: number }) {
+  if (income <= 0) return null;
+  const { values, pct, spent } = parts({ income, fixed, other });
+  const stroke = Math.round(size * 0.15);
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  // Gider gelirden fazlaysa daire gelire değil toplam gidere göre çizilir
+  const whole = Math.max(income, spent);
   let offset = 0;
   const arcs = PARTS.map((p) => {
-    const len = (values[p.key] / whole) * C;
+    const len = (values[p.key] / whole) * c;
     const arc = { ...p, len, offset };
     offset += len;
     return arc;
   }).filter((a) => a.len > 0);
 
   return (
-    <View style={s.wrap}>
-      <Svg width={SIZE} height={SIZE}>
-        <Circle cx={SIZE / 2} cy={SIZE / 2} r={R} stroke="#1d3270" strokeWidth={STROKE} fill="none" />
+    <View style={{ width: size, height: size }}>
+      <Svg width={size} height={size}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke="#1d3270" strokeWidth={stroke} fill="none" />
         {arcs.map((a) => (
           <Circle
             key={a.key}
-            cx={SIZE / 2}
-            cy={SIZE / 2}
-            r={R}
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
             stroke={a.color}
-            strokeWidth={STROKE}
+            strokeWidth={stroke}
             fill="none"
-            strokeDasharray={`${a.len} ${C - a.len}`}
+            strokeDasharray={`${a.len} ${c - a.len}`}
             strokeDashoffset={-a.offset}
             rotation={-90}
-            origin={`${SIZE / 2}, ${SIZE / 2}`}
+            origin={`${size / 2}, ${size / 2}`}
           />
         ))}
       </Svg>
-      <View style={s.legend}>
-        <Text style={s.head}>{L('Gelirin dağılımı', 'Where income goes')}</Text>
-        {PARTS.map((p) => (
-          <View key={p.key} style={s.row}>
-            <View style={[s.dot, { backgroundColor: p.color }]} />
-            <Text style={s.name} numberOfLines={1}>
-              {L(p.tr, p.en)}
-            </Text>
-            <Text style={s.pct}>%{pct(values[p.key])}</Text>
-          </View>
-        ))}
-        {spent > income ? (
-          <Text style={s.warn}>
-            {L(`Gider gelirden ${money(spent - income, currency)} fazla`, `Spending is ${money(spent - income, currency)} over income`)}
-          </Text>
-        ) : null}
+      <View style={s.center} pointerEvents="none">
+        <Text style={[s.centerPct, spent > income && { color: '#ff6b6b' }]}>%{pct(values.left)}</Text>
+        <Text style={s.centerLbl}>{lang === 'tr' ? 'kalan' : 'left'}</Text>
       </View>
     </View>
   );
 }
 
+export function IncomeLegend({ income, fixed, other, currency, lang }: P & { currency: string; lang: 'tr' | 'en' }) {
+  if (income <= 0) return null;
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const { values, pct, spent } = parts({ income, fixed, other });
+  return (
+    <View style={s.legend}>
+      <View style={s.legendRow}>
+        {PARTS.map((p) => (
+          <View key={p.key} style={s.item}>
+            <View style={[s.dot, { backgroundColor: p.color }]} />
+            <Text style={s.itemText}>
+              {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
+            </Text>
+          </View>
+        ))}
+      </View>
+      {spent > income ? (
+        <Text style={s.warn}>
+          {L(`Gider gelirden ${money(spent - income, currency)} fazla`, `Spending is ${money(spent - income, currency)} over income`)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
-  wrap: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#1d3270' },
-  legend: { flex: 1, gap: 4 },
-  head: { color: '#aab6d6', fontSize: 13, marginBottom: 2 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  name: { color: 'white', fontSize: 14, flex: 1 },
-  pct: { color: 'white', fontSize: 14, fontWeight: '700' },
+  center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  centerPct: { color: 'white', fontSize: 15, fontWeight: '800' },
+  centerLbl: { color: '#aab6d6', fontSize: 10, marginTop: -2 },
+  legend: { marginTop: 10 },
+  legendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  itemText: { color: '#aab6d6', fontSize: 12 },
   warn: { color: '#ff6b6b', fontSize: 12, fontWeight: '600', marginTop: 4 },
 });

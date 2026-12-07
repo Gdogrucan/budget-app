@@ -10,7 +10,7 @@ import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 import { SuggestPanel, computeSuggestion } from '../Suggest';
-import { IncomeChart } from '../IncomeChart';
+import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, deleteReceipt } from '../receipts';
 
 const COLORS: Record<string, string> = {
@@ -76,6 +76,9 @@ export default function Home() {
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = lastDay - now.getDate() + 1;
   const perDay = left > 0 ? left / daysLeft : 0;
+  // Uzun tutarlar pastanın yanına sığsın (web'de adjustsFontSizeToFit çalışmıyor)
+  const leftText = money(left, data.currency);
+  const bigSize = leftText.length <= 12 ? 30 : leftText.length <= 14 ? 25 : leftText.length <= 16 ? 21 : 18;
 
   function monthName(ym: string) {
     const m = Number(ym.slice(5, 7)) - 1;
@@ -287,13 +290,20 @@ export default function Home() {
         </View>
 
         <View style={s.card}>
-          <Text style={s.label}>{t('home.remaining')}</Text>
-          <Text style={[s.big, left < 0 && { color: '#ff6b6b' }]}>{money(left, data.currency)}</Text>
-          {off === 0 ? (
-            <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
-          ) : (
-            <Text style={s.sub}>{monthName(target)}</Text>
-          )}
+          <View style={s.topRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.label}>{t('home.remaining')}</Text>
+              <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
+                {money(left, data.currency)}
+              </Text>
+              {off === 0 ? (
+                <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
+              ) : (
+                <Text style={s.sub}>{monthName(target)}</Text>
+              )}
+            </View>
+            <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} />
+          </View>
           <View style={s.row}>
             <View style={s.half}>
               <Text style={s.label}>{t('home.income')}</Text>
@@ -308,7 +318,7 @@ export default function Home() {
               <Text style={s.smallAmt}>{money(fixedExp, data.currency)}</Text>
             </View>
           </View>
-          <IncomeChart income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
+          <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
         </View>
 
         <View style={[s.row, { marginTop: 14 }]}>
@@ -507,7 +517,8 @@ const s = StyleSheet.create({
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
   label: { color: '#aab6d6', fontSize: 13 },
-  big: { color: 'white', fontSize: 34, fontWeight: '700', marginVertical: 4 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 4 },
   sub: { color: '#FFD60A', fontSize: 13, marginBottom: 14 },
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
