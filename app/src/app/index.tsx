@@ -299,15 +299,9 @@ export default function Home() {
             </View>
             <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={70} />
           </View>
-          {/* Günlük harcama solda; "Gelirin dağılımı" sağda, Gider sütunuyla aynı sol hizada */}
+          {/* "Gelirin dağılımı" sağda, Gider sütunuyla aynı sol hizada */}
           <View style={[s.row, { marginBottom: 12 }]}>
-            <View style={s.half}>
-              {off === 0 ? (
-                <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
-              ) : (
-                <Text style={s.sub}>{monthName(target)}</Text>
-              )}
-            </View>
+            <View style={s.half} />
             <View style={s.half}>
               <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
             </View>
