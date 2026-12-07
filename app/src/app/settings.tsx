@@ -1,7 +1,9 @@
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
+import { PlanForm } from '../Suggest';
 
 const LANGS = [
   { code: 'en', name: 'English' },
@@ -10,11 +12,13 @@ const LANGS = [
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY', 'PHP'];
 
 export default function Settings() {
-  const { t } = useTranslation();
-  const { data, setLang, setCurrency, setMe } = useStore();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
+  const { data, setLang, setCurrency, setMe, setPlan } = useStore();
+  const [saved, setSaved] = useState(false);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
-      <View style={{ padding: 16 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>{t('settings.title')}</Text>
 
         <Text style={s.h2}>{t('settings.name')}</Text>
@@ -50,7 +54,21 @@ export default function Settings() {
             </TouchableOpacity>
           ))}
         </View>
-      </View>
+
+        <View style={s.planCard}>
+          <PlanForm
+            key={JSON.stringify(data.plan)}
+            plan={data.plan}
+            lang={lang}
+            onSave={(p) => {
+              setPlan(p);
+              setSaved(true);
+              setTimeout(() => setSaved(false), 2500);
+            }}
+          />
+          {saved ? <Text style={s.saved}>{lang === 'tr' ? 'Kaydedildi ✓' : 'Saved ✓'}</Text> : null}
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -63,4 +81,6 @@ const s = StyleSheet.create({
   chip: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#e8ecf6' },
   chipOn: { backgroundColor: '#0B1F4B' },
   chipText: { color: '#0B1F4B', fontWeight: '600' },
+  planCard: { marginTop: 28, backgroundColor: 'white', borderRadius: 14, padding: 16, borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed' },
+  saved: { color: '#2e9e5b', fontWeight: '700', marginTop: 10, textAlign: 'center' },
 });

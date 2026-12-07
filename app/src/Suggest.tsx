@@ -114,22 +114,43 @@ function PlanEditor({
   onClose: () => void;
   onSave: (p: Plan) => void;
 }) {
-  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [opened, setOpened] = useState(false);
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={s.sheet}>
+          <ScrollView keyboardShouldPersistTaps="handled">
+            {visible ? <PlanForm plan={plan} lang={lang} onSave={onSave} onCancel={onClose} /> : null}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
 
-  // Her açılışta kayıtlı oranlarla başla
-  if (visible && !opened) {
-    setOpened(true);
-    setDraft(Object.fromEntries(PLAN_CATS.map((k) => [k, String(plan[k] ?? 0)])));
-  } else if (!visible && opened) {
-    setOpened(false);
-  }
+// Oran düzenleme formu: ana ekrandaki pencerede ve Ayarlar sekmesinde aynısı kullanılır.
+// Kayıtlı oranlar değişince yeniden başlatmak için çağıran taraf key verir.
+export function PlanForm({
+  plan,
+  lang,
+  onSave,
+  onCancel,
+}: {
+  plan: Plan;
+  lang: 'tr' | 'en';
+  onSave: (p: Plan) => void;
+  onCancel?: () => void;
+}) {
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    Object.fromEntries(PLAN_CATS.map((k) => [k, String(plan[k] ?? 0)]))
+  );
 
   const nums = Object.fromEntries(PLAN_CATS.map((k) => [k, Number((draft[k] ?? '').replace(',', '.'))]));
   const valid = PLAN_CATS.every((k) => (draft[k] ?? '') !== '' && isFinite(nums[k]) && nums[k] >= 0 && nums[k] <= 100);
   const total = PLAN_CATS.reduce((s, k) => s + (isFinite(nums[k]) ? nums[k] : 0), 0);
   const tooMuch = total > 100;
+  const changed = PLAN_CATS.some((k) => nums[k] !== (plan[k] ?? 0));
+  const canSave = valid && !tooMuch && (changed || !!onCancel);
 
   function step(k: string, d: number) {
     const v = isFinite(nums[k]) ? nums[k] : 0;
@@ -137,64 +158,60 @@ function PlanEditor({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.sheet}>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <Text style={s.sheetTitle}>{L('Öneri oranları', 'Suggestion split')}</Text>
-            <Text style={s.hint}>
-              {L(
-                'Sabit giderlerden sonra kalan paranın kaçta kaçı hangi kaleme gitsin?',
-                'How should the money left after fixed expenses be split?'
-              )}
-            </Text>
-            {PLAN_CATS.map((k) => (
-              <View key={k} style={s.editRow}>
-                <Text style={s.editLabel}>{catLabel(k, lang)}</Text>
-                <TouchableOpacity style={s.stepBtn} onPress={() => step(k, -5)}>
-                  <Text style={s.stepText}>−</Text>
-                </TouchableOpacity>
-                <View style={s.pctWrap}>
-                  <Text style={s.pctSign}>%</Text>
-                  <TextInput
-                    style={s.pctInput}
-                    value={draft[k] ?? ''}
-                    onChangeText={(v) => setDraft({ ...draft, [k]: v })}
-                    keyboardType="decimal-pad"
-                    maxLength={5}
-                  />
-                </View>
-                <TouchableOpacity style={s.stepBtn} onPress={() => step(k, 5)}>
-                  <Text style={s.stepText}>+</Text>
-                </TouchableOpacity>
-              </View>
-            ))}
-            <Text style={[s.total, tooMuch && { color: '#c0392b' }]}>
-              {L(`Toplam: %${total}`, `Total: ${total}%`)}
-              {tooMuch ? L(' — 100\'ü geçemez', ' — cannot exceed 100') : total < 100 ? L(` (%${100 - total} dağıtılmamış)`, ` (${100 - total}% unassigned)`) : ' ✓'}
-            </Text>
-            <TouchableOpacity
-              onPress={() => setDraft(Object.fromEntries(PLAN_CATS.map((k) => [k, String(DEFAULT_PLAN[k])])))}
-              style={{ marginTop: 12 }}
-            >
-              <Text style={s.link}>{L('Varsayılana dön', 'Reset to default')}</Text>
-            </TouchableOpacity>
-            <View style={[s.row, { marginTop: 18 }]}>
-              <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={onClose}>
-                <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.btn, { backgroundColor: valid && !tooMuch ? '#FFD60A' : '#eee' }]}
-                disabled={!valid || tooMuch}
-                onPress={() => onSave(nums)}
-              >
-                <Text style={[s.btnText, { color: valid && !tooMuch ? '#0B1F4B' : '#aaa' }]}>{L('Kaydet', 'Save')}</Text>
-              </TouchableOpacity>
-            </View>
-          </ScrollView>
+    <View>
+      <Text style={s.sheetTitle}>{L('Harcama önerisi', 'Spending suggestion')}</Text>
+      <Text style={s.hint}>
+        {L(
+          'Sabit giderlerden sonra kalan paranın kaçta kaçı hangi kaleme gitsin?',
+          'How should the money left after fixed expenses be split?'
+        )}
+      </Text>
+      {PLAN_CATS.map((k) => (
+        <View key={k} style={s.editRow}>
+          <Text style={s.editLabel}>{catLabel(k, lang)}</Text>
+          <TouchableOpacity style={s.stepBtn} onPress={() => step(k, -5)}>
+            <Text style={s.stepText}>−</Text>
+          </TouchableOpacity>
+          <View style={s.pctWrap}>
+            <Text style={s.pctSign}>%</Text>
+            <TextInput
+              style={s.pctInput}
+              value={draft[k] ?? ''}
+              onChangeText={(v) => setDraft({ ...draft, [k]: v })}
+              keyboardType="decimal-pad"
+              maxLength={5}
+            />
+          </View>
+          <TouchableOpacity style={s.stepBtn} onPress={() => step(k, 5)}>
+            <Text style={s.stepText}>+</Text>
+          </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ))}
+      <Text style={[s.total, tooMuch && { color: '#c0392b' }]}>
+        {L(`Toplam: %${total}`, `Total: ${total}%`)}
+        {tooMuch ? L(' — 100\'ü geçemez', ' — cannot exceed 100') : total < 100 ? L(` (%${100 - total} dağıtılmamış)`, ` (${100 - total}% unassigned)`) : ' ✓'}
+      </Text>
+      <TouchableOpacity
+        onPress={() => setDraft(Object.fromEntries(PLAN_CATS.map((k) => [k, String(DEFAULT_PLAN[k])])))}
+        style={{ marginTop: 12 }}
+      >
+        <Text style={s.link}>{L('Varsayılana dön', 'Reset to default')}</Text>
+      </TouchableOpacity>
+      <View style={[s.row, { marginTop: 18 }]}>
+        {onCancel ? (
+          <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={onCancel}>
+            <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity
+          style={[s.btn, { backgroundColor: canSave ? '#FFD60A' : '#eee' }]}
+          disabled={!canSave}
+          onPress={() => onSave(nums)}
+        >
+          <Text style={[s.btnText, { color: canSave ? '#0B1F4B' : '#aaa' }]}>{L('Kaydet', 'Save')}</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
 
