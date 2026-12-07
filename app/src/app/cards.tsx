@@ -1,0 +1,433 @@
+import { useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
+import { useStore, money, parseNum, today, showDate } from '../store';
+import type { Card, CardKind } from '../store';
+import { cardStat, limitColor } from '../cards';
+import { catLabel } from '../categories';
+import { confirmAction } from '../confirm';
+
+// Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
+// Kartla yapılan harcama gider sayılır; ekstre ödemesi gider değil, borç kapatmadır.
+type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay: string; dueDay: string; balance: string };
+const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '' };
+
+export default function Cards() {
+  const { i18n } = useTranslation();
+  const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx } = useStore();
+  const cur = data.currency;
+
+  const [form, setForm] = useState<Form | null>(null); // kart ekle / düzenle
+  const [editId, setEditId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null); // detay
+  const [action, setAction] = useState<null | 'pay' | 'diff' | 'balance'>(null);
+  const [amount, setAmount] = useState('');
+  const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
+  const [err, setErr] = useState('');
+
+  const open = data.cards.find((c) => c.id === openId) ?? null;
+  const debits = data.cards.filter((c) => c.kind === 'debit');
+
+  function startAdd() {
+    setEditId(null);
+    setForm({ ...emptyForm });
+    setErr('');
+  }
+  function startEdit(c: Card) {
+    setEditId(c.id);
+    setForm({
+      kind: c.kind,
+      bank: c.bank,
+      name: c.name,
+      limit: c.limit ? String(c.limit) : '',
+      cutDay: c.cutDay ? String(c.cutDay) : '',
+      dueDay: c.dueDay ? String(c.dueDay) : '',
+      balance: c.balance !== undefined ? String(c.balance) : '',
+    });
+    setErr('');
+  }
+  function saveCard() {
+    if (!form) return;
+    const day = (s: string) => {
+      const n = Number(s);
+      return Number.isInteger(n) && n >= 1 && n <= 31 ? n : NaN;
+    };
+    if (!form.bank.trim()) return setErr(L('Banka adını yaz', 'Enter the bank name'));
+    if (form.kind === 'credit') {
+      const limit = parseNum(form.limit, lang);
+      const cutDay = day(form.cutDay);
+      const dueDay = day(form.dueDay);
+      if (!isFinite(limit) || limit <= 0) return setErr(L('Kart limitini yaz', 'Enter the card limit'));
+      if (!isFinite(cutDay)) return setErr(L('Hesap kesim günü 1-31 arası olmalı', 'Statement day must be 1-31'));
+      if (!isFinite(dueDay)) return setErr(L('Son ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
+      const c = { kind: 'credit' as const, bank: form.bank.trim(), name: form.name.trim(), limit, cutDay, dueDay };
+      if (editId) updateCard(editId, c);
+      else addCard(c);
+    } else {
+      const bal = form.balance.trim() ? parseNum(form.balance, lang) : 0;
+      if (!isFinite(bal)) return setErr(L('Bakiyeyi sayı olarak yaz', 'Enter the balance as a number'));
+      const c = { kind: 'debit' as const, bank: form.bank.trim(), name: form.name.trim() };
+      if (editId) {
+        const old = data.cards.find((x) => x.id === editId);
+        // Bakiye değiştiyse yeni başlangıç noktası olur
+        updateCard(editId, old?.balance === bal ? c : { ...c, balance: bal, balanceAt: Date.now() });
+      } else addCard({ ...c, balance: bal, balanceAt: Date.now() });
+    }
+    setForm(null);
+  }
+
+  function startAction(a: 'pay' | 'diff' | 'balance', c: Card) {
+    const st = cardStat(data, c);
+    setAction(a);
+    setErr('');
+    setFrom('');
+    setAmount(a === 'pay' && st.toPay > 0 ? String(Math.round(st.toPay * 100) / 100) : a === 'balance' ? String(Math.round(st.balance * 100) / 100) : '');
+  }
+  function doAction() {
+    if (!open || !action) return;
+    const n = parseNum(amount, lang);
+    if (!isFinite(n) || (action !== 'balance' && n <= 0)) return setErr(L('Geçerli bir tutar yaz', 'Enter a valid amount'));
+    const st = cardStat(data, open);
+    if (action === 'pay') {
+      addCardPay({ cardId: open.id, amount: n, date: today(), from: from || undefined });
+    } else if (action === 'diff') {
+      // Ekstrede olup uygulamaya girilmemiş harcamalar: fark gider olarak eklenir
+      const diff = Math.round((n - st.lastStatement) * 100) / 100;
+      if (diff <= 0) return setErr(L('Ekstre, girilen harcamalardan büyük değil; eklenecek fark yok.', 'The statement is not larger than recorded spending; nothing to add.'));
+      addTx({ type: 'expense', title: catLabel('other', lang), cat: 'other', tag: L('Kayıtsız harcama (ekstre farkı)', 'Unrecorded spending (statement difference)'), amount: diff, date: st.lastCut, pay: open.id });
+    } else {
+      updateCard(open.id, { balance: n, balanceAt: Date.now() });
+    }
+    setAction(null);
+  }
+
+  function cardView(c: Card) {
+    const st = cardStat(data, c);
+    const credit = c.kind === 'credit';
+    return (
+      <TouchableOpacity key={c.id} style={[s.card, { backgroundColor: credit ? '#0B1F4B' : '#0f5c55' }]} onPress={() => setOpenId(c.id)} activeOpacity={0.85}>
+        <View style={s.cardTop}>
+          <Text style={s.bank} numberOfLines={1}>
+            {c.bank}
+            {c.name ? <Text style={s.cardName}> · {c.name}</Text> : null}
+          </Text>
+          <Text style={s.kind}>{credit ? L('Kredi kartı', 'Credit card') : L('Banka kartı', 'Debit card')}</Text>
+        </View>
+        {credit ? (
+          <>
+            <Text style={s.lbl}>{L('Kalan limit', 'Available')}</Text>
+            <Text style={[s.big, st.available < 0 && { color: '#ff6b6b' }]}>{money(st.available, cur)}</Text>
+            <View style={s.track}>
+              <View style={{ width: `${Math.min(100, st.ratio * 100)}%`, height: '100%', backgroundColor: limitColor(st.ratio), borderRadius: 4 }} />
+            </View>
+            <Text style={s.small}>
+              {L('Limit', 'Limit')} {money(c.limit ?? 0, cur)} · {L('kullanılan', 'used')} {money(st.used, cur)}
+            </Text>
+            {st.toPay > 0 ? (
+              <Text style={[s.due, st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
+                {L('Ödenecek', 'To pay')} {money(st.toPay, cur)} · {L('son ödeme', 'due')} {showDate(st.due)}{' '}
+                {st.daysToDue >= 0 ? L(`(${st.daysToDue} gün kaldı)`, `(${st.daysToDue} days left)`) : L('(gecikti)', '(overdue)')}
+              </Text>
+            ) : (
+              <Text style={s.due}>
+                {L('Bu dönem', 'This period')} {money(st.openPeriod, cur)} · {L('kesim', 'statement')} {showDate(st.nextCut)}
+              </Text>
+            )}
+          </>
+        ) : (
+          <>
+            <Text style={s.lbl}>{L('Bakiye', 'Balance')}</Text>
+            <Text style={[s.big, st.balance < 0 && { color: '#ff6b6b' }]}>{money(st.balance, cur)}</Text>
+          </>
+        )}
+      </TouchableOpacity>
+    );
+  }
+
+  const openTxs = open
+    ? data.txs.filter((x) => x.pay === open.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 30)
+    : [];
+  const openPays = open ? data.cardPays.filter((x) => x.cardId === open.id).slice(0, 10) : [];
+  const st = open ? cardStat(data, open) : null;
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        <View style={s.headRow}>
+          <Text style={s.h1}>{L('Kartlar', 'Cards')}</Text>
+          <TouchableOpacity style={s.addBtn} onPress={startAdd}>
+            <Text style={s.addText}>{L('+ Kart ekle', '+ Add card')}</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={s.note}>
+          {L(
+            'Kartla yaptığın harcama, harcadığın gün gider sayılır. Ekstre ödemesi gider değildir, kartın borcunu kapatır.',
+            'Card spending counts as an expense on the day you spend. Paying the statement is not an expense; it clears the card balance.'
+          )}
+        </Text>
+        {data.cards.length === 0 ? (
+          <Text style={s.empty}>
+            {L(
+              'Henüz kart yok. Kredi kartını eklersen kalan limitini ve son ödeme gününü takip edersin; harcama girerken ödemeyi o kartla seçebilirsin.',
+              'No cards yet. Add a credit card to track its available limit and due date; then pick it as the payment when adding an expense.'
+            )}
+          </Text>
+        ) : null}
+        {data.cards.map(cardView)}
+      </ScrollView>
+
+      {/* Kart ekle / düzenle */}
+      <Modal visible={form !== null} transparent animationType="slide" onRequestClose={() => setForm(null)}>
+        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.sheet}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={s.sheetTitle}>{editId ? L('Kartı düzenle', 'Edit card') : L('Kart ekle', 'Add card')}</Text>
+              {form ? (
+                <>
+                  <View style={s.chips}>
+                    {(['credit', 'debit'] as const).map((k) => (
+                      <TouchableOpacity
+                        key={k}
+                        style={[s.chip, form.kind === k && s.chipOn]}
+                        onPress={() => !editId && setForm({ ...form, kind: k })}
+                        disabled={!!editId}
+                      >
+                        <Text style={[s.chipText, form.kind === k && { color: 'white' }]}>{k === 'credit' ? L('Kredi kartı', 'Credit card') : L('Banka kartı', 'Debit card')}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={s.label}>{L('Banka', 'Bank')}</Text>
+                  <TextInput style={s.input} value={form.bank} onChangeText={(v) => setForm({ ...form, bank: v })} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                  <Text style={s.label}>{L('Kart adı (isteğe bağlı)', 'Card name (optional)')}</Text>
+                  <TextInput style={s.input} value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} placeholder={L('ör. Bonus, Miles&Smiles', 'e.g. Platinum')} maxLength={30} />
+                  {form.kind === 'credit' ? (
+                    <>
+                      <Text style={s.label}>{L('Kart limiti', 'Card limit')}</Text>
+                      <TextInput style={s.input} value={form.limit} onChangeText={(v) => setForm({ ...form, limit: v })} keyboardType="decimal-pad" placeholder="100000" />
+                      <View style={s.chips}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={s.label}>{L('Hesap kesim günü', 'Statement day')}</Text>
+                          <TextInput style={s.input} value={form.cutDay} onChangeText={(v) => setForm({ ...form, cutDay: v })} keyboardType="number-pad" placeholder="5" maxLength={2} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={s.label}>{L('Son ödeme günü', 'Due day')}</Text>
+                          <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" placeholder="15" maxLength={2} />
+                        </View>
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={s.label}>{L('Hesaptaki para (bakiye)', 'Money in the account (balance)')}</Text>
+                      <TextInput style={s.input} value={form.balance} onChangeText={(v) => setForm({ ...form, balance: v })} keyboardType="decimal-pad" placeholder="0" />
+                    </>
+                  )}
+                </>
+              ) : null}
+              {err ? <Text style={s.err}>{err}</Text> : null}
+              <View style={[s.chips, { marginTop: 18 }]}>
+                <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setForm(null)}>
+                  <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={saveCard}>
+                  <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Kart detayı */}
+      <Modal visible={open !== null && form === null} transparent animationType="slide" onRequestClose={() => { setOpenId(null); setAction(null); }}>
+        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.sheet}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {open && st ? (
+                <>
+                  <Text style={s.sheetTitle}>
+                    {open.bank}
+                    {open.name ? ` · ${open.name}` : ''}
+                  </Text>
+                  {open.kind === 'credit' ? (
+                    <View style={s.grid}>
+                      {[
+                        [L('Kalan limit', 'Available'), money(st.available, cur)],
+                        [L('Kullanılan', 'Used'), money(st.used, cur)],
+                        [L('Son ekstre', 'Last statement'), money(st.lastStatement, cur)],
+                        [L('Ödenecek', 'To pay'), money(st.toPay, cur)],
+                        [L('Son ödeme', 'Due'), `${showDate(st.due)}${st.toPay > 0 ? (st.daysToDue >= 0 ? L(` · ${st.daysToDue} gün`, ` · ${st.daysToDue} d`) : L(' · gecikti', ' · overdue')) : ''}`],
+                        [L('Bu dönem', 'This period'), `${money(st.openPeriod, cur)} · ${L('kesim', 'cut')} ${showDate(st.nextCut)}`],
+                      ].map(([k, v]) => (
+                        <View key={k} style={s.cell}>
+                          <Text style={s.cellK}>{k}</Text>
+                          <Text style={s.cellV}>{v}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <View style={s.grid}>
+                      <View style={s.cell}>
+                        <Text style={s.cellK}>{L('Bakiye', 'Balance')}</Text>
+                        <Text style={s.cellV}>{money(st.balance, cur)}</Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {action ? (
+                    <View style={s.actionBox}>
+                      <Text style={s.label}>
+                        {action === 'pay'
+                          ? L('Ödenen tutar', 'Amount paid')
+                          : action === 'diff'
+                            ? L(`Bankadan gelen ekstre tutarı (uygulamada ${money(st.lastStatement, cur)})`, `Statement total from the bank (recorded: ${money(st.lastStatement, cur)})`)
+                            : L('Hesaptaki güncel para', 'Current money in the account')}
+                      </Text>
+                      <TextInput style={s.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" autoFocus />
+                      {action === 'pay' && debits.length ? (
+                        <>
+                          <Text style={s.label}>{L('Hangi hesaptan?', 'Paid from')}</Text>
+                          <View style={s.chips}>
+                            {[{ id: '', label: L('Nakit', 'Cash') }, ...debits.map((d) => ({ id: d.id, label: d.bank + (d.name ? ` ${d.name}` : '') }))].map((o) => (
+                              <TouchableOpacity key={o.id || 'cash'} style={[s.chip, from === o.id && s.chipOn]} onPress={() => setFrom(o.id)}>
+                                <Text style={[s.chipText, from === o.id && { color: 'white' }]}>{o.label}</Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                        </>
+                      ) : null}
+                      {err ? <Text style={s.err}>{err}</Text> : null}
+                      <View style={[s.chips, { marginTop: 12 }]}>
+                        <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setAction(null)}>
+                          <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={doAction}>
+                          <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={[s.chips, { marginTop: 12 }]}>
+                      {open.kind === 'credit' ? (
+                        <>
+                          <TouchableOpacity style={s.actBtn} onPress={() => startAction('pay', open)}>
+                            <Text style={s.actText}>{L('💳 Ödeme yaptım', '💳 I paid')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={s.actBtn} onPress={() => startAction('diff', open)}>
+                            <Text style={s.actText}>{L('🧾 Ekstre farkı', '🧾 Statement difference')}</Text>
+                          </TouchableOpacity>
+                        </>
+                      ) : (
+                        <TouchableOpacity style={s.actBtn} onPress={() => startAction('balance', open)}>
+                          <Text style={s.actText}>{L('Bakiyeyi güncelle', 'Update balance')}</Text>
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity style={s.actBtn} onPress={() => startEdit(open)}>
+                        <Text style={s.actText}>{L('Düzenle', 'Edit')}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  <Text style={s.section}>{L('Bu kartla yapılanlar', 'On this card')}</Text>
+                  {openTxs.length === 0 ? <Text style={s.small2}>{L('Henüz harcama yok', 'Nothing yet')}</Text> : null}
+                  {openTxs.map((x) => (
+                    <View key={x.id} style={s.line}>
+                      <Text style={s.lineDate}>{showDate(x.date)}</Text>
+                      <Text style={s.lineText} numberOfLines={1}>
+                        {x.cat ? catLabel(x.cat, lang) : x.title}
+                        {x.tag ? ` · ${x.tag}` : ''}
+                        {x.inst ? ` (${x.inst.i}/${x.inst.n})` : ''}
+                      </Text>
+                      <Text style={[s.lineAmt, x.type === 'income' && { color: '#2e9e5b' }]}>{money(x.amount, cur)}</Text>
+                    </View>
+                  ))}
+                  {openPays.length ? <Text style={s.section}>{L('Ödemeler', 'Payments')}</Text> : null}
+                  {openPays.map((p) => (
+                    <View key={p.id} style={s.line}>
+                      <Text style={s.lineDate}>{showDate(p.date)}</Text>
+                      <Text style={s.lineText}>{L('Ödeme', 'Payment')}</Text>
+                      <Text style={[s.lineAmt, { color: '#2e9e5b' }]}>{money(p.amount, cur)}</Text>
+                      <TouchableOpacity onPress={() => removeCardPay(p.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <Text style={s.x}>×</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+
+                  <View style={[s.chips, { marginTop: 18 }]}>
+                    <TouchableOpacity
+                      style={[s.btn, { backgroundColor: '#fdecea' }]}
+                      onPress={() =>
+                        confirmAction({
+                          title: L('Kart silinsin mi?', 'Delete this card?'),
+                          message: L('Bu kartla girilen harcamalar silinmez, nakit sayılır.', 'Expenses paid with it stay, counted as cash.'),
+                          yes: L('Sil', 'Delete'),
+                          no: L('Vazgeç', 'Cancel'),
+                          onYes: () => {
+                            removeCard(open.id);
+                            setOpenId(null);
+                          },
+                        })
+                      }
+                    >
+                      <Text style={[s.btnText, { color: '#c0392b' }]}>{L('Kartı sil', 'Delete card')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => { setOpenId(null); setAction(null); }}>
+                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kapat', 'Close')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : null}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  h1: { fontSize: 26, fontWeight: '700', color: '#0B1F4B' },
+  addBtn: { backgroundColor: '#0B1F4B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
+  addText: { color: 'white', fontWeight: '700', fontSize: 14 },
+  note: { fontSize: 13, color: '#7a859f', marginBottom: 12 },
+  empty: { fontSize: 14, color: '#7a859f', marginTop: 24, textAlign: 'center' },
+  card: { borderRadius: 16, padding: 16, marginBottom: 12 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
+  bank: { color: 'white', fontSize: 16, fontWeight: '800', flex: 1 },
+  cardName: { fontWeight: '500', color: '#c9d3ee' },
+  kind: { color: '#aab6d6', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  lbl: { color: '#aab6d6', fontSize: 12 },
+  big: { color: 'white', fontSize: 26, fontWeight: '800' },
+  track: { height: 8, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4, marginTop: 8, overflow: 'hidden' },
+  small: { color: '#c9d3ee', fontSize: 12, marginTop: 6 },
+  due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
+  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%' },
+  sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 10 },
+  label: { fontSize: 13, color: '#7a859f', marginTop: 12, marginBottom: 6 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { borderRadius: 18, paddingVertical: 7, paddingHorizontal: 14, backgroundColor: '#e8ecf6' },
+  chipOn: { backgroundColor: '#0B1F4B' },
+  chipText: { color: '#0B1F4B', fontWeight: '600' },
+  input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 12, padding: 12, fontSize: 16 },
+  err: { color: '#c0392b', marginTop: 10, fontWeight: '600' },
+  btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
+  btnText: { fontWeight: '700', fontSize: 16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  cell: { width: '48%', flexGrow: 1, backgroundColor: '#f4f6fb', borderRadius: 10, padding: 10 },
+  cellK: { fontSize: 11, color: '#7a859f', fontWeight: '600' },
+  cellV: { fontSize: 15, color: '#0B1F4B', fontWeight: '700', marginTop: 2 },
+  actionBox: { marginTop: 8 },
+  actBtn: { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1.5, borderColor: '#0B1F4B' },
+  actText: { color: '#0B1F4B', fontWeight: '700', fontSize: 14 },
+  section: { fontSize: 14, fontWeight: '700', color: '#5b6785', marginTop: 18, marginBottom: 6 },
+  small2: { fontSize: 13, color: '#7a859f' },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
+  lineDate: { fontSize: 12, color: '#7a859f', width: 76 },
+  lineText: { flex: 1, fontSize: 14, color: '#0B1F4B' },
+  lineAmt: { fontSize: 14, fontWeight: '700', color: '#c0392b' },
+  x: { fontSize: 16, color: '#999', paddingLeft: 4 },
+});

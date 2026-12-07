@@ -14,6 +14,9 @@ export type Tx = {
   photo?: string; // fiş / fatura fotoğrafı
   fromPlan?: boolean; // harcama önerisi onaylanınca eklenen gider
   budget?: number; // öneri giderinin onaylanan bütçesi; ekranda (bütçe − o ay o kalemde gerçek harcama) gösterilir
+  pay?: string; // ödeme: kart id'si; yoksa nakit
+  inst?: { g: string; i: number; n: number }; // taksit: grup, kaçıncı, toplam
+  ts?: number; // giriliş zamanı (banka kartı bakiyesi için)
   amount: number;
   date: string;
   by: string;
@@ -44,11 +47,26 @@ export type Asset = {
   by: string;
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
+// Kartlar: kredi kartında limit, hesap kesim ve son ödeme günü; banka kartında elle girilen bakiye
+export type CardKind = 'credit' | 'debit';
+export type Card = {
+  id: string;
+  kind: CardKind;
+  bank: string;
+  name: string;
+  limit?: number;
+  cutDay?: number;
+  dueDay?: number;
+  balance?: number; // banka kartı: son girilen bakiye
+  balanceAt?: number; // o bakiyenin girildiği an
+};
+// Kredi kartı borç ödemesi: gider değil, borç kapatma (çift sayım olmasın diye)
+export type CardPay = { id: string; cardId: string; amount: number; date: string; from?: string; ts: number };
 export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-type Data = { looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
+export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -66,6 +84,13 @@ type Ctx = {
   removeTx: (id: string) => void;
   addLooseDoc: (x: Omit<LooseDoc, 'id' | 'by'>) => void;
   removeLooseDoc: (id: string) => void;
+  addInstallments: (t: Omit<Tx, 'id' | 'by'>, n: number) => void;
+  removeTxGroup: (g: string) => void;
+  addCard: (c: Omit<Card, 'id'>) => void;
+  updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
+  removeCard: (id: string) => void;
+  addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
+  removeCardPay: (id: string) => void;
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
   updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day'>>) => void;
   removeRec: (id: string) => void;
@@ -159,6 +184,21 @@ export function monthItems(d: Data, ym: string): Item[] {
   return all.sort((a, b) => (a.date === b.date ? 0 : (a.date < b.date ? -1 : 1) * (asc ? 1 : -1)));
 }
 
+// Geçen aylardan devreden para: ilk kayıtlı aydan başlayarak her ayın (gelir + devreden − gerçek gider) farkı bir sonraki aya geçer.
+// Onaylanmış bütçeler gider sayılmaz. Eksiye düşen ay da eksi olarak devreder.
+export function carryFor(d: Data, ym: string) {
+  const starts = [...d.txs.map((x) => x.date.slice(0, 7)), ...d.recs.map((r) => r.from)].filter(Boolean).sort();
+  if (!starts.length || starts[0] >= ym) return 0;
+  let carry = 0;
+  for (let m = starts[0]; m < ym; m = monthAdd(m, 1)) {
+    const items = monthItems(d, m);
+    const inc = items.filter((x) => x.type === 'income').reduce((s, x) => s + x.amount, 0);
+    const exp = items.filter((x) => x.type === 'expense' && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+    carry = carry + inc - exp;
+  }
+  return Math.round(carry * 100) / 100;
+}
+
 // Her tekrar kuralı için günü gelmiş aylara kalem ekler
 function applyRecs(d: Data): Data {
   const tdy = today();
@@ -200,6 +240,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     recs: [],
     assets: [],
     looseDocs: [],
+    cards: [],
+    cardPays: [],
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
     autoPlan: null,
@@ -221,6 +263,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               recs: d.recs ?? [],
               assets: d.assets ?? [],
               looseDocs: d.looseDocs ?? [],
+              cards: d.cards ?? [],
+              cardPays: d.cardPays ?? [],
               plan: cleanPlan(d.plan),
               chart: d.chart === 'bar' ? 'bar' : 'pie',
               // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
@@ -244,8 +288,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     addTx: (t) =>
       setData((d) => ({
         ...d,
-        txs: [{ ...t, by: d.me, id: newId() }, ...d.txs],
+        txs: [{ ...t, by: d.me, id: newId(), ts: Date.now() }, ...d.txs],
       })),
+    // Taksitli alışveriş: tutar n aya bölünür, her ay aynı gün bir gider (son taksit kuruş farkını alır)
+    addInstallments: (t, n) =>
+      setData((d) => {
+        const g = newId();
+        const each = Math.floor((t.amount / n) * 100) / 100;
+        const day = Number(t.date.slice(8, 10));
+        const ym = t.date.slice(0, 7);
+        const list: Tx[] = Array.from({ length: n }, (_, i) => ({
+          ...t,
+          id: newId() + i,
+          by: d.me,
+          ts: Date.now(),
+          amount: i === n - 1 ? Math.round((t.amount - each * (n - 1)) * 100) / 100 : each,
+          date: occurrence(monthAdd(ym, i), day),
+          inst: { g, i: i + 1, n },
+        }));
+        return { ...d, txs: [...list, ...d.txs] };
+      }),
+    removeTxGroup: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.inst?.g !== g) })),
+    addCard: (c) => setData((d) => ({ ...d, cards: [...d.cards, { ...c, id: newId() }] })),
+    updateCard: (id, p) => setData((d) => ({ ...d, cards: d.cards.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+    // Kart silinince o kartla yapılan harcamalar nakit sayılır, ödemeleri silinir
+    removeCard: (id) =>
+      setData((d) => ({
+        ...d,
+        cards: d.cards.filter((x) => x.id !== id),
+        cardPays: d.cardPays.filter((x) => x.cardId !== id && x.from !== id),
+        txs: d.txs.map((x) => (x.pay === id ? { ...x, pay: undefined } : x)),
+      })),
+    addCardPay: (p) => setData((d) => ({ ...d, cardPays: [{ ...p, id: newId(), ts: Date.now() }, ...d.cardPays] })),
+    removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id) })),
     updateTx: (id, p) =>
       setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     removeTx: (id) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.id !== id) })),

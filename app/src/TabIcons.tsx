@@ -43,3 +43,14 @@ export function GearIcon({ color, size = 24 }: P) {
     </Svg>
   );
 }
+
+// Kartlar: kredi kartı
+export function CardIcon({ color, size = 24 }: P) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color as string} strokeWidth={2} strokeLinejoin="round">
+      <Rect x={2.5} y={5} width={19} height={14} rx={2.5} />
+      <Path d="M2.5 9.5h19" strokeWidth={2.6} />
+      <Path d="M6 15h4" strokeLinecap="round" />
+    </Svg>
+  );
+}

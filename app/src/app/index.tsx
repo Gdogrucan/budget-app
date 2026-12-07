@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, Styl
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, parseNum, numText } from '../store';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
@@ -54,7 +54,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
+  const { addInstallments, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
@@ -64,6 +64,8 @@ export default function Home() {
   const [tag, setTag] = useState('');
   const [amount, setAmount] = useState('');
   const [repeat, setRepeat] = useState(false);
+  const [pay, setPay] = useState(''); // ödeme: '' nakit, yoksa kart id'si
+  const [inst, setInst] = useState(1); // taksit sayısı (kredi kartı)
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
   const [photo, setPhoto] = useState('');
@@ -89,7 +91,9 @@ export default function Home() {
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
   const expense = expItems.filter((x) => !x.fromPlan).reduce((s, x) => s + x.amount, 0);
   const budgetLeft = expItems.filter((x) => x.fromPlan).reduce((s, x) => s + x.amount, 0);
-  const left = income - expense;
+  // Geçen aylardan devreden para da harcanabilir paraya eklenir
+  const carry = carryFor(data, target);
+  const left = income + carry - expense;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
   const fixedInc = incItems.filter((x) => x.rid).reduce((s, x) => s + x.amount, 0);
   const fixedExp = computeSuggestion(items, data.plan).fixed;
@@ -111,7 +115,10 @@ export default function Home() {
     { off: 2, label: monthName(monthAdd(cur, 2)) },
   ];
 
-  const cats = modal === 'income' ? INCOME_CATS : EXPENSE_CATS;
+  // 'Kredi Kartı' kalemi artık seçilmez: kartla harcama kendi kaleminde girilir, ekstre ödemesi Kartlar'dan yapılır (çift sayım olmasın)
+  const cats = modal === 'income' ? INCOME_CATS : EXPENSE_CATS.filter((c) => c.key !== 'card' || cat === 'card');
+  const payCards = modal === 'income' ? data.cards.filter((c) => c.kind === 'debit') : data.cards;
+  const payCard = data.cards.find((c) => c.id === pay);
   const recentTags: string[] = [];
   if (modal && cat) {
     for (const x of data.txs) {
@@ -140,6 +147,8 @@ export default function Home() {
     setDate(item.date);
     setDay(rec ? String(rec.day) : '');
     setPhoto(item.photo ?? '');
+    setPay(item.pay ?? '');
+    setInst(1);
     setRepeat(false);
     setErr('');
     setModal(item.type);
@@ -156,6 +165,8 @@ export default function Home() {
     setDate(today());
     setErr('');
     setPhoto('');
+    setPay('');
+    setInst(1);
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -242,7 +253,10 @@ export default function Home() {
       const c = cat || 'other';
       const dayNum = Number(date.slice(8, 10));
       if (edit?.nid) await Notifications.cancelScheduledNotificationAsync(edit.nid).catch(() => {});
-      if (repeat && !editRec) {
+      const p = pay && data.cards.some((x) => x.id === pay) ? pay : undefined;
+      if (!edit && inst > 1 && payCard?.kind === 'credit' && modal === 'expense') {
+        addInstallments({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, pay: p, photo: photo || undefined }, inst);
+      } else if (repeat && !editRec) {
         addRec({ type: modal, cat: c, tag: tg, amount: n, day: dayNum, from: date.slice(0, 7) }, edit?.id);
       } else {
         const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
@@ -250,11 +264,11 @@ export default function Home() {
           // Eski, kategorisiz kayıtların başlığı korunur
           // Öneri giderinde ekranda kalan tutar düzenlenir; bütçe, o kalemdeki gerçek harcama kadar yukarıda tutulur
           const budget = edit.fromPlan && edit.budget !== undefined ? n + (edit.spent ?? 0) : undefined;
-          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, ...(budget !== undefined ? { budget } : {}) });
+          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(budget !== undefined ? { budget } : {}) });
           if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
           if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum });
         } else {
-          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined });
+          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p });
         }
       }
       const k = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
@@ -287,6 +301,20 @@ export default function Home() {
       try {
         await Notifications.cancelScheduledNotificationAsync(item.nid);
       } catch {}
+    }
+    if (item.inst) {
+      const g = item.inst.g;
+      confirmAction({
+        title: L('Taksitli alışveriş silinsin mi?', 'Delete the installment purchase?'),
+        message: L(`Bu alışverişin ${item.inst.n} taksitinin hepsi silinir.`, `All ${item.inst.n} installments of this purchase will be deleted.`),
+        yes: L('Hepsini sil', 'Delete all'),
+        no: L('Vazgeç', 'Cancel'),
+        onYes: () => {
+          deleteReceipt(item.photo);
+          removeTxGroup(g);
+        },
+      });
+      return;
     }
     deleteReceipt(item.photo);
     removeTx(item.id);
@@ -409,6 +437,8 @@ export default function Home() {
         <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
         <Text style={s.cMeta} numberOfLines={1}>
           {icon}
+          {item.pay ? '💳 ' : ''}
+          {item.inst ? `${item.inst.i}/${item.inst.n} · ` : ''}
           {item.photo ? '📎 ' : ''}
           {item.date.slice(8)}.{item.date.slice(5, 7)}
           {item.by ? ' · ' + item.by : ''} · %{share}
@@ -449,7 +479,7 @@ export default function Home() {
             <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <IncomeLegend
-                  income={income}
+                  income={Math.max(0, income + carry)}
                   fixed={fixedExp}
                   other={expense - fixedExp}
                   currency={data.currency}
@@ -458,7 +488,7 @@ export default function Home() {
                 />
               </View>
               {data.chart === 'pie' ? (
-                <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
+                <IncomeDonut income={Math.max(0, income + carry)} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
               ) : null}
             </View>
           </View>
@@ -468,6 +498,12 @@ export default function Home() {
               <Text style={s.mid}>{money(income, data.currency)}</Text>
               <Text style={s.small}>{L('Sabit gelir', 'Fixed income')}</Text>
               <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
+              {carry !== 0 ? (
+                <>
+                  <Text style={s.small}>{L('Geçen aydan devreden', 'Carried over')}</Text>
+                  <Text style={[s.smallAmt, carry < 0 && { color: '#ff6b6b' }]}>{money(carry, data.currency)}</Text>
+                </>
+              ) : null}
             </View>
             <View style={s.half}>
               <Text style={s.label}>{t('home.expenses')}</Text>
@@ -616,6 +652,58 @@ export default function Home() {
                     </Text>
                   ) : null}
 
+                  {payCards.length && !(repeat && !editRec) ? (
+                    <>
+                      <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
+                      <View style={s.chips}>
+                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: c.bank + (c.name ? ` ${c.name}` : '') }))].map((o) => (
+                          <TouchableOpacity
+                            key={o.id || 'cash'}
+                            style={[s.chip, pay === o.id && s.chipOn]}
+                            onPress={() => {
+                              setPay(o.id);
+                              setInst(1);
+                            }}
+                          >
+                            <Text style={[s.chipText, pay === o.id && s.chipTextOn]}>{o.label}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      {modal === 'expense' && payCard?.kind === 'credit' && !edit ? (
+                        <>
+                          <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
+                          <View style={s.chips}>
+                            {[1, 2, 3, 4, 6, 9, 12].map((k) => (
+                              <TouchableOpacity
+                                key={k}
+                                style={[s.chip, inst === k && s.chipOn]}
+                                onPress={() => {
+                                  setInst(k);
+                                  if (k > 1) setRepeat(false);
+                                }}
+                              >
+                                <Text style={[s.chipText, inst === k && s.chipTextOn]}>{k === 1 ? L('Tek çekim', 'Single') : String(k)}</Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                          {inst > 1 ? (
+                            <Text style={s.note}>
+                              {(() => {
+                                const n = parseNum(amount, lang);
+                                const each = isFinite(n) && n > 0 ? money(n / inst, data.currency) : '…';
+                                return L(`${inst} ay boyunca her ay ${each} gider olarak yazılır.`, `${each} will be recorded each month for ${inst} months.`);
+                              })()}
+                            </Text>
+                          ) : null}
+                        </>
+                      ) : null}
+                      {edit?.inst ? (
+                        <Text style={s.note}>{L(`Taksit ${edit.inst.i}/${edit.inst.n}`, `Installment ${edit.inst.i}/${edit.inst.n}`)}</Text>
+                      ) : null}
+                    </>
+                  ) : null}
+
+                  {inst > 1 ? null : (
                   <TouchableOpacity style={s.repeatRow} onPress={() => setRepeat(!repeat)}>
                     <Text style={s.repeatText}>
                       {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
@@ -624,6 +712,7 @@ export default function Home() {
                       {repeat ? <Text style={s.boxTick}>✓</Text> : null}
                     </View>
                   </TouchableOpacity>
+                  )}
                   {REMINDERS && repeat && !editRec ? (
                     <Text style={s.note}>
                       {L('🔔 Her ay o gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 on that day every month')}
