@@ -60,18 +60,17 @@ export function planLines(items: Item[], plan: Plan): PlanLine[] {
 export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, onConfirm }: Props) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [editing, setEditing] = useState(false);
-  const { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, freePct } =
-    computeSuggestion(items, plan);
+  // Sade panel: dağıtılacak tutar, kalem başına öneri, yatırım önerisi ve Onayla
+  const { income, noFixedInc, extraPct, extraInvest, base, rows } = computeSuggestion(items, plan);
 
   return (
     <View style={s.panel}>
       <Text style={s.badge}>{L('💡 HARCAMA ÖNERİSİ', '💡 SPENDING SUGGESTION')}</Text>
-      <Text style={s.formula}>
-        {noFixedInc ? L('Gelir', 'Income') : L('Sabit gelir', 'Fixed income')} {money(fixedInc, currency)}
-        {'\n'}− {L('sabit gider', 'fixed')} {money(fixed, currency)}
-        {extra > 0 ? '\n+ ' + L(`ekstra gelirin %${extraPct}'u`, `${extraPct}% of extra income`) + ' ' + money(extraSpend, currency) : ''}
-        {'\n'}= <Text style={{ fontWeight: '700' }}>{money(base, currency)}</Text>
-      </Text>
+      {base > 0 ? (
+        <Text style={s.formula}>
+          {L('Dağıtılacak', 'To split')} <Text style={{ fontWeight: '700' }}>{money(base, currency)}</Text>
+        </Text>
+      ) : null}
       {noFixedInc && income > 0 ? (
         <Text style={s.tip}>
           {L(
@@ -90,27 +89,14 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
       ) : (
         <>
           <View style={s.grid}>
-            {rows.map((r) => {
-              const over = r.spent > r.amount;
-              const ratio = r.amount > 0 ? Math.min(1, r.spent / r.amount) : r.spent > 0 ? 1 : 0;
-              return (
-                <View key={r.key} style={s.box}>
-                  <Text style={s.boxTitle} numberOfLines={1}>
-                    {catLabel(r.key, lang)}
-                  </Text>
-                  <Text style={s.boxAmt}>{money(r.amount, currency)}</Text>
-                  <Text style={s.boxPct}>%{r.pct}</Text>
-                  <View style={s.bar}>
-                    <View style={[s.barFill, { width: `${ratio * 100}%`, backgroundColor: over ? '#c0392b' : SUG }]} />
-                  </View>
-                  <Text style={[s.boxSpent, over && { color: '#c0392b' }]}>
-                    {over
-                      ? L(`${money(r.spent - r.amount, currency)} aşıldı`, `${money(r.spent - r.amount, currency)} over`)
-                      : L(`Harcanan ${money(r.spent, currency)}`, `Spent ${money(r.spent, currency)}`)}
-                  </Text>
-                </View>
-              );
-            })}
+            {rows.map((r) => (
+              <View key={r.key} style={s.box}>
+                <Text style={s.boxTitle} numberOfLines={1}>
+                  {catLabel(r.key, lang)} <Text style={s.boxPct}>%{r.pct}</Text>
+                </Text>
+                <Text style={s.boxAmt}>{money(r.amount, currency)}</Text>
+              </View>
+            ))}
           </View>
           {extraInvest > 0 ? (
             <View style={[s.box, s.investBox]}>
@@ -120,14 +106,6 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
                 {L(`Ekstra gelirin %${100 - extraPct}'u`, `${100 - extraPct}% of extra income`)}
               </Text>
             </View>
-          ) : null}
-          {freePct > 0 ? (
-            <Text style={s.free}>
-              {L(
-                `Dağıtılmamış %${freePct}: ${money((base * freePct) / 100, currency)}`,
-                `Unassigned ${freePct}%: ${money((base * freePct) / 100, currency)}`
-              )}
-            </Text>
           ) : null}
           <TouchableOpacity
             style={s.confirmBtn}

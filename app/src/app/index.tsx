@@ -86,7 +86,13 @@ export default function Home() {
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
   const expCards: Item[] = [];
-  for (const x of expItems) if (x.fromPlan || !planCats.has(x.cat)) expCards.push(x);
+  // Abonelikler tek bir grup kartında toplanır (her biri ayrı kart olup sütunu doldurmasın)
+  const subsItems = expItems.filter((x) => x.cat === 'subs' && !x.fromPlan);
+  for (const x of expItems) {
+    if (x.cat === 'subs' && !x.fromPlan) {
+      if (x === subsItems[0]) expCards.push({ ...x, id: 'group-subs' });
+    } else if (x.fromPlan || !planCats.has(x.cat)) expCards.push(x);
+  }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
   const expense = expItems.filter((x) => !x.fromPlan).reduce((s, x) => s + x.amount, 0);
@@ -401,7 +407,50 @@ export default function Home() {
   }
 
   // Normal kart: başlık ve etiket bir satırda, tutar, altında tarih · kişi · oran (kart kısa kalsın)
+  // Abonelikler grup kartı: toplam ve her aboneliğin adı/bedeli; en pahalı 5'i, gerisi 'Tümü' ile
+  function subsCard() {
+    const list = [...subsItems].sort((a, b) => b.amount - a.amount);
+    const total = list.reduce((s, x) => s + x.amount, 0);
+    return (
+      <View key="group-subs" style={[s.cItem, { borderLeftColor: catColor('subs') }]}>
+        <View style={s.cHead}>
+          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
+            {catLabel('subs', lang)} <Text style={s.subsCount}>({list.length})</Text>
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              setCat('subs');
+              setRepeat(true);
+              setModal('expense');
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={s.subsAdd}>{L('+ Ekle', '+ Add')}</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={[s.cAmt, { color: '#c0392b' }]}>{money(total, data.currency)}</Text>
+        <View style={{ marginTop: 4 }}>
+          {list.slice(0, 5).map((x) => (
+            <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
+              <Text style={s.subsName} numberOfLines={1}>
+                {x.pay ? '💳 ' : ''}
+                {x.tag || catLabel('subs', lang)}
+              </Text>
+              <Text style={s.subsAmt}>{num(x.amount)}</Text>
+            </TouchableOpacity>
+          ))}
+          {list.length > 5 ? (
+            <TouchableOpacity onPress={() => setListCat('subs')} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+              <Text style={s.seeAll}>{L(`Tümü (${list.length}) ›`, `All (${list.length}) ›`)}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
   function card(item: Item) {
+    if (item.id === 'group-subs') return subsCard();
     if (item.fromPlan) return planCard(item);
     const color = catColor(item.cat);
     const isInc = item.type === 'income';
@@ -846,6 +895,11 @@ const s = StyleSheet.create({
   planNoteText: { fontSize: 11, color: '#4a3d8f', lineHeight: 15 },
   redoBtn: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#6c4fd8' },
   redoText: { color: 'white', fontWeight: '700', fontSize: 12 },
+  subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
+  subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
+  subsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
+  subsName: { flex: 1, fontSize: 12, color: '#5b6785' },
+  subsAmt: { fontSize: 12, fontWeight: '700', color: '#0B1F4B' },
   seeAll: { fontSize: 11, color: '#6c4fd8', fontWeight: '700', marginTop: 2 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
   listDate: { fontSize: 13, color: '#7a859f', width: 84 },
