@@ -123,8 +123,8 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
             style={s.confirmBtn}
             onPress={() =>
               onConfirm([
-                // Her kalemde, o ay zaten harcanan kısım düşülür; toplam önerilen tutara eşit olur
-                ...rows.map((r) => ({ cat: r.key, amount: Math.max(0, Math.round(r.amount - r.spent)) })),
+                // Bütçe = önerilen tutar; ekranda o ay o kalemde harcanan kısım düşülmüş hali görünür
+                ...rows.map((r) => ({ cat: r.key, amount: Math.round(r.amount) })),
                 { cat: 'invest', amount: Math.round(extraInvest) },
               ].filter((x) => x.amount > 0))
             }

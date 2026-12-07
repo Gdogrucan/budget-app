@@ -169,19 +169,22 @@ export default function Home() {
   function confirmPlan(lines: PlanLine[]) {
     const date = off === 0 ? today() : `${target}-01`;
     const total = lines.reduce((s, x) => s + x.amount, 0);
+    const finish = (lst: PlanLine[]) => {
+      replacePlanTxs(
+        target,
+        lst.map((x) => ({ type: 'expense' as const, title: catLabel(x.cat, lang), cat: x.cat, tag: L('Öneri', 'Suggested'), amount: x.amount, budget: x.amount, date }))
+      );
+      setSuggest(false); // onaylandıktan sonra öneri kutuları ekranda durmasın
+    };
     confirmAction({
       title: planConfirmed ? L('Öneri güncellensin mi?', 'Update the suggestion?') : L('Öneri onaylansın mı?', 'Confirm the suggestion?'),
       message: L(
-        `${lines.length} kalem, toplam ${money(total, data.currency)} bu aya gider olarak yazılacak.` + (planConfirmed ? ' Önceki onaylanan kalemler silinip yenileri yazılır.' : ''),
-        `${lines.length} items, ${money(total, data.currency)} in total, will be added as expenses for this month.` + (planConfirmed ? ' Previously confirmed items are replaced.' : '')
+        `${lines.length} kalem, toplam ${money(total, data.currency)} bu ayın bütçesi olarak gidere yazılacak. Bu kalemlere gerçek harcama girdikçe öneri tutarı o kadar azalır.` + (planConfirmed ? ' Önceki onaylanan kalemler silinip yenileri yazılır.' : ''),
+        `${lines.length} items, ${money(total, data.currency)} in total, will be added as this month's budget. Real spending in these categories reduces them.` + (planConfirmed ? ' Previously confirmed items are replaced.' : '')
       ),
       yes: L('Onayla', 'Confirm'),
       no: L('Vazgeç', 'Cancel'),
-      onYes: () =>
-        replacePlanTxs(
-          target,
-          lines.map((x) => ({ type: 'expense' as const, title: catLabel(x.cat, lang), cat: x.cat, tag: L('Öneri', 'Suggested'), amount: x.amount, date }))
-        ),
+      onYes: () => finish(lines),
     });
   }
 
@@ -215,7 +218,9 @@ export default function Home() {
         const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
         if (edit) {
           // Eski, kategorisiz kayıtların başlığı korunur
-          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined });
+          // Öneri giderinde ekranda kalan tutar düzenlenir; bütçe, o kalemdeki gerçek harcama kadar yukarıda tutulur
+          const budget = edit.fromPlan && edit.budget !== undefined ? n + (edit.spent ?? 0) : undefined;
+          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, ...(budget !== undefined ? { budget } : {}) });
           if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
           if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum });
         } else {
@@ -287,6 +292,12 @@ export default function Home() {
           </View>
         ) : null}
         <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
+        {item.fromPlan && item.budget !== undefined ? (
+          <Text style={[s.cShare, (item.spent ?? 0) > item.budget && { color: '#c0392b' }]}>
+            {L(`Bütçe ${money(item.budget, data.currency)} · harcanan ${money(item.spent ?? 0, data.currency)}`, `Budget ${money(item.budget, data.currency)} · spent ${money(item.spent ?? 0, data.currency)}`)}
+            {(item.spent ?? 0) > item.budget ? L(' · aşıldı', ' · over') : ''}
+          </Text>
+        ) : null}
         <Text style={s.cShare}>
           {isInc ? L(`Toplam gelir: %${share}`, `${share}% of income`) : L(`Toplam gider: %${share}`, `${share}% of expenses`)}
         </Text>
@@ -387,7 +398,11 @@ export default function Home() {
             <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
             <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
               <Text style={[s.sugText, suggest && { color: 'white' }]}>
-                {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Harcama önerisi', '💡 Spending suggestion')}
+                {suggest
+                  ? L('Öneriyi gizle', 'Hide suggestion')
+                  : planConfirmed
+                    ? L('✓ Öneri onaylandı', '✓ Suggestion confirmed')
+                    : L('💡 Harcama önerisi', '💡 Spending suggestion')}
               </Text>
             </TouchableOpacity>
             {suggest && (

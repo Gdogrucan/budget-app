@@ -13,11 +13,12 @@ export type Tx = {
   rid?: string;
   photo?: string; // fiş / fatura fotoğrafı
   fromPlan?: boolean; // harcama önerisi onaylanınca eklenen gider
+  budget?: number; // öneri giderinin onaylanan bütçesi; ekranda (bütçe − o ay o kalemde gerçek harcama) gösterilir
   amount: number;
   date: string;
   by: string;
 };
-export type Item = Tx & { virtual?: boolean };
+export type Item = Tx & { virtual?: boolean; spent?: number }; // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -140,7 +141,14 @@ export function monthItems(d: Data, ym: string): Item[] {
       rid: r.id,
       virtual: true,
     }));
-  const all = [...real, ...virt];
+  // Öneri giderleri kalan bütçe gibi çalışır: aynı kalemdeki gerçek harcamalar düşülür (aynı para iki kez sayılmasın)
+  const realSpent = (cat?: string) =>
+    [...real, ...virt].filter((x) => x.type === 'expense' && x.cat === cat && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+  const all = [...real, ...virt].map((x) =>
+    x.fromPlan && x.budget !== undefined
+      ? { ...x, spent: realSpent(x.cat), amount: Math.max(0, x.budget - realSpent(x.cat)) }
+      : x
+  );
   const asc = ym > today().slice(0, 7);
   return all.sort((a, b) => (a.date === b.date ? 0 : (a.date < b.date ? -1 : 1) * (asc ? 1 : -1)));
 }
