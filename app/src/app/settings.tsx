@@ -14,7 +14,7 @@ const CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, setLang, setCurrency, setMe, setPlan } = useStore();
+  const { data, setLang, setCurrency, setMe, setPlan, setChart } = useStore();
   const [saved, setSaved] = useState(false);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
@@ -51,6 +51,17 @@ export default function Settings() {
               onPress={() => setCurrency(c)}
             >
               <Text style={[s.chipText, data.currency === c && { color: 'white' }]}>{c}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <Text style={s.h2}>{lang === 'tr' ? 'Gelirin dağılımı grafiği' : 'Income breakdown chart'}</Text>
+        <View style={s.row}>
+          {(['pie', 'bar'] as const).map((c) => (
+            <TouchableOpacity key={c} style={[s.chip, data.chart === c && s.chipOn]} onPress={() => setChart(c)}>
+              <Text style={[s.chipText, data.chart === c && { color: 'white' }]}>
+                {c === 'pie' ? (lang === 'tr' ? 'Pasta' : 'Pie') : lang === 'tr' ? 'Yatay çubuk' : 'Horizontal bars'}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>

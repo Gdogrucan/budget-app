@@ -12,6 +12,7 @@ export type Tx = {
   nid?: string;
   rid?: string;
   photo?: string; // fiş / fatura fotoğrafı
+  fromPlan?: boolean; // harcama önerisi onaylanınca eklenen gider
   amount: number;
   date: string;
   by: string;
@@ -42,7 +43,8 @@ export type Asset = {
   by: string;
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan };
+export type ChartKind = 'pie' | 'bar';
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind };
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -68,6 +70,8 @@ type Ctx = {
   setLang: (l: string) => void;
   setMe: (name: string) => void;
   setPlan: (p: Plan) => void;
+  setChart: (c: ChartKind) => void;
+  replacePlanTxs: (ym: string, list: Omit<Tx, 'id' | 'by'>[]) => void;
 };
 
 const KEY = 'budget-data-v1';
@@ -182,6 +186,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     recs: [],
     assets: [],
     plan: { ...DEFAULT_PLAN },
+    chart: 'pie',
   });
   const [loaded, setLoaded] = useState(false);
 
@@ -199,6 +204,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               recs: d.recs ?? [],
               assets: d.assets ?? [],
               plan: cleanPlan(d.plan),
+              chart: d.chart === 'bar' ? 'bar' : 'pie',
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -246,6 +252,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     setMe: (name) => setData((d) => ({ ...d, me: name })),
     setPlan: (p) => setData((d) => ({ ...d, plan: cleanPlan(p) })),
+    setChart: (c) => setData((d) => ({ ...d, chart: c })),
+    // O ayın daha önce onaylanmış öneri giderlerini silip yenilerini yazar
+    replacePlanTxs: (ym, list) =>
+      setData((d) => ({
+        ...d,
+        txs: [
+          ...list.map((t) => ({ ...t, fromPlan: true, by: d.me, id: newId() })),
+          ...d.txs.filter((x) => !(x.fromPlan && x.date.startsWith(ym))),
+        ],
+      })),
   };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }

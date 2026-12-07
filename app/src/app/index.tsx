@@ -10,6 +10,7 @@ import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 import { SuggestPanel, computeSuggestion } from '../Suggest';
+import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, deleteReceipt } from '../receipts';
 
@@ -48,7 +49,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan } = useStore();
+  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
   const [edit, setEdit] = useState<Item | null>(null);
@@ -161,6 +162,27 @@ export default function Home() {
     } catch (e) {
       setErr(L('Fotoğraf eklenemedi', 'Could not add the photo') + ': ' + String(e));
     }
+  }
+
+  // Harcama önerisi onaylanınca kalemler o aya gider olarak yazılır (tekrar onaylanırsa eskileri yenilenir)
+  const planConfirmed = data.txs.some((x) => x.fromPlan && x.date.startsWith(target));
+  function confirmPlan(lines: PlanLine[]) {
+    const date = off === 0 ? today() : `${target}-01`;
+    const total = lines.reduce((s, x) => s + x.amount, 0);
+    confirmAction({
+      title: planConfirmed ? L('Öneri güncellensin mi?', 'Update the suggestion?') : L('Öneri onaylansın mı?', 'Confirm the suggestion?'),
+      message: L(
+        `${lines.length} kalem, toplam ${money(total, data.currency)} bu aya gider olarak yazılacak.` + (planConfirmed ? ' Önceki onaylanan kalemler silinip yenileri yazılır.' : ''),
+        `${lines.length} items, ${money(total, data.currency)} in total, will be added as expenses for this month.` + (planConfirmed ? ' Previously confirmed items are replaced.' : '')
+      ),
+      yes: L('Onayla', 'Confirm'),
+      no: L('Vazgeç', 'Cancel'),
+      onYes: () =>
+        replacePlanTxs(
+          target,
+          lines.map((x) => ({ type: 'expense' as const, title: catLabel(x.cat, lang), cat: x.cat, tag: L('Öneri', 'Suggested'), amount: x.amount, date }))
+        ),
+    });
   }
 
   async function save() {
@@ -308,9 +330,18 @@ export default function Home() {
             </View>
             <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
+                <IncomeLegend
+                  income={income}
+                  fixed={fixedExp}
+                  other={expense - fixedExp}
+                  currency={data.currency}
+                  lang={lang}
+                  bars={data.chart === 'bar'}
+                />
               </View>
-              <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
+              {data.chart === 'pie' ? (
+                <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
+              ) : null}
             </View>
           </View>
           <View style={s.row}>
@@ -359,7 +390,17 @@ export default function Home() {
                 {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Harcama önerisi', '💡 Spending suggestion')}
               </Text>
             </TouchableOpacity>
-            {suggest && <SuggestPanel items={items} plan={data.plan} setPlan={setPlan} currency={data.currency} lang={lang} />}
+            {suggest && (
+              <SuggestPanel
+                items={items}
+                plan={data.plan}
+                setPlan={setPlan}
+                currency={data.currency}
+                lang={lang}
+                confirmed={planConfirmed}
+                onConfirm={confirmPlan}
+              />
+            )}
             {expItems.length === 0 && <Text style={s.empty}>—</Text>}
             {expItems.map(card)}
           </View>

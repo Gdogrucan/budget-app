@@ -8,12 +8,15 @@ import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel } from './categ
 const SUG = '#6c4fd8';
 const SUG_BG = '#f3efff';
 
+export type PlanLine = { cat: string; amount: number };
 type Props = {
   items: Item[]; // seçili ayın kalemleri
   plan: Plan;
   setPlan: (p: Plan) => void;
   currency: string;
   lang: 'tr' | 'en';
+  confirmed: boolean; // bu ay öneri daha önce onaylandı mı
+  onConfirm: (lines: PlanLine[]) => void;
 };
 
 // Sabit = her ay tekrarlanan. Öneri kalemlerindeki tekrarlar (ör. otomatik birikim) sabit gider sayılmaz,
@@ -36,14 +39,15 @@ export function computeSuggestion(items: Item[], plan: Plan) {
   const rows = PLAN_CATS.map((key) => {
     const pct = plan[key] ?? 0;
     const amount = base > 0 ? (base * pct) / 100 : 0;
-    const spent = items.filter((x) => x.type === 'expense' && x.cat === key).reduce((s, x) => s + x.amount, 0);
+    // Onaylanmış öneri giderleri gerçek harcama sayılmaz
+    const spent = items.filter((x) => x.type === 'expense' && x.cat === key && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
     return { key, pct, amount, spent };
   });
   const totalPct = PLAN_CATS.reduce((s, k) => s + (plan[k] ?? 0), 0);
   return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, freePct: Math.max(0, 100 - totalPct) };
 }
 
-export function SuggestPanel({ items, plan, setPlan, currency, lang }: Props) {
+export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, onConfirm }: Props) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [editing, setEditing] = useState(false);
   const { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, freePct } =
@@ -115,6 +119,18 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang }: Props) {
               )}
             </Text>
           ) : null}
+          <TouchableOpacity
+            style={s.confirmBtn}
+            onPress={() =>
+              onConfirm([
+                // Her kalemde, o ay zaten harcanan kısım düşülür; toplam önerilen tutara eşit olur
+                ...rows.map((r) => ({ cat: r.key, amount: Math.max(0, Math.round(r.amount - r.spent)) })),
+                { cat: 'invest', amount: Math.round(extraInvest) },
+              ].filter((x) => x.amount > 0))
+            }
+          >
+            <Text style={s.confirmText}>{confirmed ? L('✓ Onaylandı · Güncelle', '✓ Confirmed · Update') : L('Onayla', 'Confirm')}</Text>
+          </TouchableOpacity>
         </>
       )}
       <TouchableOpacity onPress={() => setEditing(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ marginTop: 8 }}>
@@ -298,6 +314,8 @@ const s = StyleSheet.create({
   bar: { height: 6, backgroundColor: '#e6e0fb', borderRadius: 3, marginTop: 6, overflow: 'hidden' },
   barFill: { height: 6, borderRadius: 3 },
   boxSpent: { fontSize: 11, color: '#5b6785', marginTop: 4, fontWeight: '600' },
+  confirmBtn: { marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: SUG, alignItems: 'center' },
+  confirmText: { color: 'white', fontWeight: '700', fontSize: 14 },
   tip: { fontSize: 11, color: '#7a6fb0', marginTop: 6, fontStyle: 'italic' },
   investBox: { marginTop: 8, borderColor: '#1e8449', backgroundColor: '#eefaf2' },
   free: { fontSize: 12, color: '#4a3d8f', marginTop: 8 },

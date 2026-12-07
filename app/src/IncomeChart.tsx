@@ -66,7 +66,8 @@ export function IncomeDonut({ income, fixed, other, lang, size = 76 }: P & { lan
   );
 }
 
-export function IncomeLegend({ income, fixed, other, currency, lang }: P & { currency: string; lang: 'tr' | 'en' }) {
+// bars: Ayarlar'da 'Çubuk' seçiliyse her satırın altında soldan sağa dolan çubuk çizilir (pasta yerine)
+export function IncomeLegend({ income, fixed, other, currency, lang, bars }: P & { currency: string; lang: 'tr' | 'en'; bars?: boolean }) {
   if (income <= 0) return null;
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { values, pct, spent } = parts({ income, fixed, other });
@@ -75,11 +76,18 @@ export function IncomeLegend({ income, fixed, other, currency, lang }: P & { cur
       <Text style={s.title}>{L('Gelirin dağılımı', 'Where income goes')}</Text>
       <View style={s.legendRow}>
         {PARTS.map((p) => (
-          <View key={p.key} style={s.item}>
-            <View style={[s.dot, { backgroundColor: p.color }]} />
-            <Text style={s.itemText} numberOfLines={1}>
-              {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
-            </Text>
+          <View key={p.key}>
+            <View style={s.item}>
+              {bars ? null : <View style={[s.dot, { backgroundColor: p.color }]} />}
+              <Text style={s.itemText} numberOfLines={1}>
+                {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
+              </Text>
+            </View>
+            {bars ? (
+              <View style={s.track}>
+                <View style={{ width: `${Math.min(100, (values[p.key] / Math.max(income, spent)) * 100)}%`, height: '100%', backgroundColor: p.color, borderRadius: 3 }} />
+              </View>
+            ) : null}
           </View>
         ))}
       </View>
@@ -100,6 +108,7 @@ const s = StyleSheet.create({
   title: { color: '#aab6d6', fontSize: 12, fontWeight: '700', marginBottom: 3 },
   legendRow: { gap: 2 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  track: { height: 5, backgroundColor: '#1d3270', borderRadius: 3, marginTop: 2, marginBottom: 1, overflow: 'hidden' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   itemText: { color: '#aab6d6', fontSize: 11, flexShrink: 1 },
   warn: { color: '#ff6b6b', fontSize: 12, fontWeight: '600', marginTop: 4 },
