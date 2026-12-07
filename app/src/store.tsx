@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import i18n from './i18n';
-import { catLabel, DEFAULT_PLAN, PLAN_KEYS } from './categories';
+import { catLabel, DEFAULT_PLAN, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
 
 export type Tx = {
   id: string;
@@ -177,7 +177,7 @@ export function monthItems(d: Data, ym: string): Item[] {
     }));
   // Öneri giderleri kalan bütçe gibi çalışır: aynı kalemdeki gerçek harcamalar düşülür (aynı para iki kez sayılmasın)
   const realSpent = (cat?: string) =>
-    [...real, ...virt].filter((x) => x.type === 'expense' && x.cat === cat && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+    [...real, ...virt].filter((x) => x.type === 'expense' && groupOf(x.cat) === cat && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
   const all = [...real, ...virt].map((x) =>
     x.fromPlan && x.budget !== undefined
       ? { ...x, spent: realSpent(x.cat), amount: Math.max(0, x.budget - realSpent(x.cat)) }
@@ -264,7 +264,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               currency: d.currency ?? 'USD',
               me: d.me ?? '',
               // Bütçe alanı eklenmeden önce onaylanmış öneri giderleri: o anki tutar bütçe sayılır
-              txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
+              // Eski kategori yapısında onaylanmış bütçeler (Market, Eğlence...) atılır; yeni ana kalemlerle yeniden oluşur
+              txs: (d.txs ?? [])
+                .filter((x: Tx) => !x.fromPlan || PLAN_CATS.includes(x.cat ?? ''))
+                .map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
               recs: d.recs ?? [],
               assets: d.assets ?? [],
               looseDocs: d.looseDocs ?? [],

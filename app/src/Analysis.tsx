@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, monthItems, monthAdd, today, carryFor, showDate } from './store';
 import type { Item } from './store';
-import { catLabel, catColor } from './categories';
+import { catLabel, catColor, subColor, groupOf } from './categories';
 import { KINDS } from './assets';
 import { Pie } from './Pie';
 
@@ -35,7 +35,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
     }
   };
   // Yatırım ve birikim harcama değildir: artması iyi, en büyük harcamalar listesine girmez
-  const isSaving = (k?: string) => k === 'invest' || k === 'savings';
+  const isSaving = (k?: string) => groupOf(k) === 'save';
 
   const monthTitle = (m: string) => {
     try {
@@ -63,6 +63,8 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
       expense: exp.reduce((s, x) => s + x.amount, 0),
       incByCat: byCat(inc),
       expByCat: byCat(exp),
+      // Giderin ana kalemlere göre toplamı (pasta ve geçen ay karşılaştırması bununla)
+      expByGroup: exp.reduce((o, x) => ((o[groupOf(x.cat)] = (o[groupOf(x.cat)] ?? 0) + x.amount), o), {} as Record<string, number>),
     };
   };
 
@@ -72,9 +74,9 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   const net = now.income + carry - now.expense;
 
   // Geçen aya göre en çok değişen kalemler
-  const cats = new Set([...Object.keys(now.expByCat), ...Object.keys(prev.expByCat)]);
+  const cats = new Set([...Object.keys(now.expByGroup), ...Object.keys(prev.expByGroup)]);
   const changes = [...cats]
-    .map((k) => ({ k, a: now.expByCat[k] ?? 0, b: prev.expByCat[k] ?? 0 }))
+    .map((k) => ({ k, a: now.expByGroup[k] ?? 0, b: prev.expByGroup[k] ?? 0 }))
     .map((x) => ({ ...x, d: x.a - x.b }))
     .filter((x) => Math.abs(x.d) >= 1)
     .sort((x, y) => Math.abs(y.d) - Math.abs(x.d))
@@ -101,7 +103,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
     .sort((a, b) => b.v - a.v);
 
   // Yatırım: bu ay yatırıma/birikime ayrılan + portföyün alış değeriyle dağılımı (para birimine göre ayrı)
-  const putAway = (now.expByCat.invest ?? 0) + (now.expByCat.savings ?? 0);
+  const putAway = now.expByGroup.save ?? 0;
   const portfolio: Record<string, { kind: string; cur: string; v: number }> = {};
   for (const a of data.assets) {
     const k = `${a.kind}|${a.cur}`;
@@ -174,12 +176,32 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
           <View style={s.box}>
             <Text style={s.h2}>{L('Para nereye gitti?', 'Where did the money go?')}</Text>
             <Pie
-              slices={Object.entries(now.expByCat).map(([k, v]) => ({ key: k, label: catLabel(k, lang), value: v, color: catColor(k) }))}
+              slices={Object.entries(now.expByGroup).map(([k, v]) => ({ key: k, label: catLabel(k, lang), value: v, color: catColor(k) }))}
               center={n0(now.expense)}
               centerSub={`${cur} · ${L('gider', 'spent')}`}
               format={fmt}
               otherLabel={L('Diğer kalemler', 'Other categories')}
             />
+            {(() => {
+              // Detay: türe göre en çok harcananlar (türü seçilmemişse ana kalem adıyla)
+              const rows = Object.entries(now.expByCat).sort((x, y) => y[1] - x[1]).slice(0, 6);
+              if (rows.length < 2) return null;
+              return (
+                <View style={{ marginTop: 14 }}>
+                  <Text style={s.sub}>{L('Detay', 'Breakdown')}</Text>
+                  {rows.map(([k, v]) => (
+                    <View key={k} style={s.line}>
+                      <View style={[s.dot, { backgroundColor: subColor(k) }]} />
+                      <Text style={s.lineName}>
+                        {catLabel(k, lang)}
+                        {groupOf(k) !== k ? <Text style={{ color: '#7a859f' }}> · {catLabel(groupOf(k), lang)}</Text> : null}
+                      </Text>
+                      <Text style={s.lineAmt}>{fmt(v)}</Text>
+                    </View>
+                  ))}
+                </View>
+              );
+            })()}
           </View>
         ) : null}
 

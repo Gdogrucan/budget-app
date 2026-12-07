@@ -8,7 +8,7 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, FIXED_CATS, catLabel, catColor } from '../categories';
+import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, catLabel, catColor, groupOf } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
@@ -79,7 +79,7 @@ export default function Home() {
   for (const x of expItems) {
     if (x.cat === 'subs' && !x.fromPlan) {
       if (x === subsItems[0]) expCards.push({ ...x, id: 'group-subs' });
-    } else if (x.fromPlan || !planCats.has(x.cat)) expCards.push(x);
+    } else if (x.fromPlan || !planCats.has(groupOf(x.cat))) expCards.push(x);
   }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
@@ -109,8 +109,8 @@ export default function Home() {
     { off: 2, label: monthName(monthAdd(cur, 2)) },
   ];
 
-  // 'Kredi Kartı' kalemi artık seçilmez: kartla harcama kendi kaleminde girilir, ekstre ödemesi Kartlar'dan yapılır (çift sayım olmasın)
-  const cats = modal === 'income' ? INCOME_CATS : EXPENSE_CATS.filter((c) => c.key !== 'card' || cat === 'card');
+  // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
+  const mainGroup = modal === 'expense' && cat ? GROUPS.find((g) => g.key === groupOf(cat)) : undefined;
   const payCards = modal === 'income' ? data.cards.filter((c) => c.kind === 'debit') : data.cards;
   const payCard = data.cards.find((c) => c.id === pay);
   const recentTags: string[] = [];
@@ -240,6 +240,10 @@ export default function Home() {
       return;
     }
     const tg = tag.trim();
+    if (modal === 'expense' && cat === 'fixed') {
+      setErr(L('Sabit giderin türünü seç: Kira, Kredi, Faturalar...', 'Pick the type of fixed expense: Rent, Loan, Bills...'));
+      return;
+    }
     if ((cat || 'other') === 'subs' && tg && takenSubs(date.slice(0, 7)).has(tg.toLocaleLowerCase())) {
       setErr(L(`${tg} zaten ekli. Değiştirmek için Abonelikler kartından aç.`, `${tg} is already added. Open it from the Subscriptions card to change it.`));
       return;
@@ -357,7 +361,7 @@ export default function Home() {
 
   function catSubs(cat?: string) {
     return expItems
-      .filter((x) => !x.fromPlan && x.cat === cat)
+      .filter((x) => !x.fromPlan && (x.cat === cat || groupOf(x.cat) === cat))
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   }
 
@@ -405,9 +409,9 @@ export default function Home() {
                     <Text style={s.subX}>×</Text>
                   </TouchableOpacity>
                 </View>
-                {x.tag || x.photo ? (
+                {x.tag || x.photo || x.cat !== item.cat ? (
                   <Text style={s.subTag} numberOfLines={1}>
-                    {x.tag}
+                    {[x.cat !== item.cat ? catLabel(x.cat, lang) : '', x.tag].filter(Boolean).join(' · ')}
                     {x.photo ? ' 📎' : ''}
                   </Text>
                 ) : null}
@@ -667,24 +671,64 @@ export default function Home() {
               />
 
               <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>
-              <View style={s.chips}>
-                {cats.map((c) => (
-                  <TouchableOpacity
-                    key={c.key}
-                    style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]}
-                    onPress={() => {
-                      setCat(c.key);
-                      // Abonelik neredeyse hep her ay tekrarlanır
-                      if (!edit && c.key === 'subs' && modal === 'expense') {
-                        setRepeat(true);
-                        setInst(1);
-                      }
-                    }}
-                  >
-                    <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              {modal === 'income' ? (
+                <View style={s.chips}>
+                  {INCOME_CATS.map((c) => (
+                    <TouchableOpacity key={c.key} style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]} onPress={() => setCat(c.key)}>
+                      <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                <>
+                  <View style={s.chips}>
+                    {GROUPS.map((g) => {
+                      const on = mainGroup?.key === g.key;
+                      return (
+                        <TouchableOpacity
+                          key={g.key}
+                          style={[s.chip, s.mainChip, on && { backgroundColor: g.color }]}
+                          onPress={() => {
+                            if (!on) {
+                              setCat(g.key);
+                              setRepeat(false);
+                            }
+                          }}
+                        >
+                          <Text style={[s.chipText, on && s.chipTextOn]}>{lang === 'tr' ? g.tr : g.en}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {mainGroup && mainGroup.subs.length ? (
+                    <>
+                      <Text style={s.fieldLabel}>{mainGroup.subRequired ? L('Tür', 'Type') : L('Tür (isteğe bağlı)', 'Type (optional)')}</Text>
+                      <View style={s.chips}>
+                        {mainGroup.subs.map((k) => {
+                          const on = cat === k;
+                          return (
+                            <TouchableOpacity
+                              key={k}
+                              style={[s.chip, on && { backgroundColor: mainGroup.color }]}
+                              onPress={() => {
+                                // Seçili türe tekrar basınca ana kaleme döner
+                                setCat(on ? mainGroup.key : k);
+                                // Abonelik neredeyse hep her ay tekrarlanır
+                                if (!edit && !on && k === 'subs') {
+                                  setRepeat(true);
+                                  setInst(1);
+                                }
+                              }}
+                            >
+                              <Text style={[s.chipText, on && s.chipTextOn]}>{catLabel(k, lang)}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </>
+                  ) : null}
+                </>
+              )}
 
               {loanMode ? (
                 <View style={s.loanBox}>
@@ -988,6 +1032,7 @@ const s = StyleSheet.create({
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'white', borderWidth: 1.5, borderColor: '#0B1F4B' },
   tabOn: { backgroundColor: '#0B1F4B' },
+  mainChip: { paddingVertical: 10, paddingHorizontal: 16 },
   analysisBtn: { marginLeft: 'auto', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 18, backgroundColor: '#6c4fd8' },
   analysisText: { color: 'white', fontWeight: '700', fontSize: 14 },
   tabText: { color: '#0B1F4B', fontSize: 14, fontWeight: '700' },

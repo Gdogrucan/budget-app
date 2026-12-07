@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { money } from './store';
 import type { Item, Plan } from './store';
-import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS } from './categories';
+import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS, groupOf } from './categories';
 
 // Öneri kutuları gerçek kayıtlardan ayrı görünsün diye kendi renkleri var (mor, kesikli çerçeve)
 const SUG = '#6c4fd8';
@@ -41,7 +41,7 @@ export function computeSuggestion(items: Item[], plan: Plan) {
     const pct = plan[key] ?? 0;
     const amount = base > 0 ? (base * pct) / 100 : 0;
     // Onaylanmış öneri giderleri gerçek harcama sayılmaz
-    const spent = items.filter((x) => x.type === 'expense' && x.cat === key && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+    const spent = items.filter((x) => x.type === 'expense' && groupOf(x.cat) === key && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
     return { key, pct, amount, spent };
   });
   const totalPct = PLAN_CATS.reduce((s, k) => s + (plan[k] ?? 0), 0);
@@ -52,10 +52,10 @@ export function computeSuggestion(items: Item[], plan: Plan) {
 export function planLines(items: Item[], plan: Plan): PlanLine[] {
   const { rows, extraInvest, base } = computeSuggestion(items, plan);
   if (base <= 0) return [];
-  return [
-    ...rows.map((r) => ({ cat: r.key, amount: Math.round(r.amount) })),
-    { cat: 'invest', amount: Math.round(extraInvest) },
-  ].filter((x) => x.amount > 0);
+  // Ekstra gelirden gelen yatırım önerisi Yatırım bütçesine eklenir
+  return rows
+    .map((r) => ({ cat: r.key, amount: Math.round(r.amount + (r.key === 'save' ? extraInvest : 0)) }))
+    .filter((x) => x.amount > 0);
 }
 
 export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, onConfirm }: Props) {
