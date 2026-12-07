@@ -3,7 +3,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { money } from './store';
 
 // Lacivert özet kartındaki küçük pasta: gelirin ne kadarı sabit gidere, ne kadarı diğer giderlere gitti, ne kaldı.
-// Pasta "Harcanabilir" rakamının sağında durur, açıklaması kartın altında tek satırdır; kart uzamasın diye.
+// Pasta "Harcanabilir" rakamının sağında durur; açıklaması alt alta, Gider yazısının hemen üstündedir.
 const PARTS = [
   { key: 'fixed', color: '#9b8cff', tr: 'Sabit gider', en: 'Fixed' },
   { key: 'other', color: '#ff9f6b', tr: 'Diğer gider', en: 'Other' },
@@ -95,8 +95,8 @@ const s = StyleSheet.create({
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
   centerPct: { color: 'white', fontSize: 15, fontWeight: '800' },
   centerLbl: { color: '#aab6d6', fontSize: 10, marginTop: -2 },
-  legend: { marginTop: 10 },
-  legendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 },
+  legend: { marginBottom: 8 },
+  legendRow: { gap: 3 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   itemText: { color: '#aab6d6', fontSize: 12 },

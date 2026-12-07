@@ -312,13 +312,13 @@ export default function Home() {
               <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
             </View>
             <View style={s.half}>
+              <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
               <Text style={s.label}>{t('home.expenses')}</Text>
               <Text style={s.mid}>{money(expense, data.currency)}</Text>
               <Text style={s.small}>{L('Sabit gider', 'Fixed expenses')}</Text>
               <Text style={s.smallAmt}>{money(fixedExp, data.currency)}</Text>
             </View>
           </View>
-          <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
         </View>
 
         <View style={[s.row, { marginTop: 14 }]}>
