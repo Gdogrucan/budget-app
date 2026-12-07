@@ -28,7 +28,10 @@ export const EXPENSE_CATS: CatDef[] = [
 // Öneri: sabit gelir ve giderlerden sonra kalan paranın bu kalemlere yüzdeyle dağıtımı.
 // Kullanıcı yüzdeleri değiştirebilir; toplam 100'ü geçemez.
 export const PLAN_CATS = ['grocery', 'fun', 'leisure', 'savings'];
-export const DEFAULT_PLAN: Record<string, number> = { grocery: 40, fun: 15, leisure: 15, savings: 30 };
+export const DEFAULT_PLAN: Record<string, number> = { grocery: 40, fun: 15, leisure: 15, savings: 30, extra: 30 };
+// Ekstra gelir (tekrarlanmayan gelir): yüzde 'extra' kadarı harcama kutularına eklenir, kalanı yatırım önerisi olur
+export const EXTRA_KEY = 'extra';
+export const PLAN_KEYS = [...PLAN_CATS, EXTRA_KEY];
 
 export function catLabel(key: string | undefined, lang: string): string {
   if (!key) return '';

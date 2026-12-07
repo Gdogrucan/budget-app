@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import i18n from './i18n';
-import { catLabel, DEFAULT_PLAN, PLAN_CATS } from './categories';
+import { catLabel, DEFAULT_PLAN, PLAN_KEYS } from './categories';
 
 export type Tx = {
   id: string;
@@ -46,9 +46,9 @@ type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
-  for (const k of PLAN_CATS) {
+  for (const k of PLAN_KEYS) {
     const v = (p as Plan | undefined)?.[k];
-    out[k] = typeof v === 'number' && isFinite(v) && v >= 0 ? v : DEFAULT_PLAN[k];
+    out[k] = typeof v === 'number' && isFinite(v) && v >= 0 && v <= 100 ? v : DEFAULT_PLAN[k];
   }
   return out;
 }
