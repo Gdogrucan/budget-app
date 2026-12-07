@@ -9,7 +9,8 @@ import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
-import { SuggestPanel } from '../Suggest';
+import { SuggestPanel, computeSuggestion } from '../Suggest';
+import { IncomeChart } from '../IncomeChart';
 import { pickReceipt, deleteReceipt } from '../receipts';
 
 const COLORS: Record<string, string> = {
@@ -69,6 +70,9 @@ export default function Home() {
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   const expense = expItems.reduce((s, x) => s + x.amount, 0);
   const left = income - expense;
+  // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
+  const fixedInc = incItems.filter((x) => x.rid).reduce((s, x) => s + x.amount, 0);
+  const fixedExp = computeSuggestion(items, data.plan).fixed;
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = lastDay - now.getDate() + 1;
   const perDay = left > 0 ? left / daysLeft : 0;
@@ -294,12 +298,17 @@ export default function Home() {
             <View style={s.half}>
               <Text style={s.label}>{t('home.income')}</Text>
               <Text style={s.mid}>{money(income, data.currency)}</Text>
+              <Text style={s.small}>{L('Sabit gelir', 'Fixed income')}</Text>
+              <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
             </View>
             <View style={s.half}>
               <Text style={s.label}>{t('home.expenses')}</Text>
               <Text style={s.mid}>{money(expense, data.currency)}</Text>
+              <Text style={s.small}>{L('Sabit gider', 'Fixed expenses')}</Text>
+              <Text style={s.smallAmt}>{money(fixedExp, data.currency)}</Text>
             </View>
           </View>
+          <IncomeChart income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
         </View>
 
         <View style={[s.row, { marginTop: 14 }]}>
@@ -329,7 +338,7 @@ export default function Home() {
             <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
             <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
               <Text style={[s.sugText, suggest && { color: 'white' }]}>
-                {suggest ? L('Öneriyi gizle', 'Hide') : L('💡 Öner', '💡 Suggest')}
+                {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Harcama önerisi', '💡 Spending suggestion')}
               </Text>
             </TouchableOpacity>
             {suggest && <SuggestPanel items={items} plan={data.plan} setPlan={setPlan} currency={data.currency} lang={lang} />}
@@ -503,6 +512,8 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
   mid: { color: 'white', fontSize: 18, fontWeight: '600' },
+  small: { color: '#aab6d6', fontSize: 12, marginTop: 8 },
+  smallAmt: { color: '#dfe5f5', fontSize: 14, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
   sugBtn: { marginBottom: 8, padding: 8, borderRadius: 10, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },

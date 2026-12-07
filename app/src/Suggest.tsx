@@ -41,7 +41,7 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang }: Props) {
 
   return (
     <View style={s.panel}>
-      <Text style={s.badge}>{L('💡 ÖNERİ', '💡 SUGGESTION')}</Text>
+      <Text style={s.badge}>{L('💡 HARCAMA ÖNERİSİ', '💡 SPENDING SUGGESTION')}</Text>
       <Text style={s.formula}>
         {L('Gelir', 'Income')} {money(income, currency)}
         {'\n'}− {L('sabit gider', 'fixed')} {money(fixed, currency)}
