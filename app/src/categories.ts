@@ -26,12 +26,16 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'savings', en: 'Savings', tr: 'Birikim' },
   { key: 'subs', en: 'Subscriptions', tr: 'Abonelikler' },
   { key: 'debt', en: 'Loans & debt', tr: 'Borç / Kredi' },
+  { key: 'loan_fee', en: 'Loan fees', tr: 'Kredi masrafı' },
   { key: 'other', en: 'Other', tr: 'Diğer' },
 ];
 
 // Öneri: sabit gelir ve giderlerden sonra kalan paranın bu kalemlere yüzdeyle dağıtımı.
 // Kullanıcı yüzdeleri değiştirebilir; toplam 100'ü geçemez.
 export const PLAN_CATS = ['grocery', 'fun', 'leisure', 'savings'];
+// Sabit olabilecek giderler: tutarı ve vadesi belli, kaçınılmaz ödemeler. Sadece bunlarda 'Her ay tekrarla' çıkar;
+// market, eğlence, akaryakıt gibi değişken kalemler sabit sayılmaz.
+export const FIXED_CATS = ['housing', 'bills', 'subs', 'debt', 'education'];
 export const DEFAULT_PLAN: Record<string, number> = { grocery: 40, fun: 15, leisure: 15, savings: 30, extra: 30 };
 // Ekstra gelir (tekrarlanmayan gelir): yüzde 'extra' kadarı harcama kutularına eklenir, kalanı yatırım önerisi olur
 export const EXTRA_KEY = 'extra';
@@ -76,6 +80,7 @@ export const CAT_COLORS: Record<string, string> = {
   savings: '#1e8449',
   subs: '#00a8c6',
   debt: '#7f8c8d',
+  loan_fee: '#a04000',
   other: '#95a5a6',
 };
 export function catColor(key?: string) {

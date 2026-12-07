@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { money } from './store';
 import type { Item, Plan } from './store';
-import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel } from './categories';
+import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS } from './categories';
 
 // Öneri kutuları gerçek kayıtlardan ayrı görünsün diye kendi renkleri var (mor, kesikli çerçeve)
 const SUG = '#6c4fd8';
@@ -29,7 +29,8 @@ export function computeSuggestion(items: Item[], plan: Plan) {
   const noFixedInc = fixedIncRaw <= 0;
   const fixedInc = noFixedInc ? income : fixedIncRaw;
   const fixed = items
-    .filter((x) => x.type === 'expense' && x.rid && !PLAN_CATS.includes(x.cat ?? ''))
+    // Sabit gider: sabit olabilecek kalemlerde her ay tekrarlanan kayıtlar ve kredi taksitleri
+    .filter((x) => x.type === 'expense' && FIXED_CATS.includes(x.cat ?? '') && (x.rid || (x.cat === 'debt' && x.inst)))
     .reduce((s, x) => s + x.amount, 0);
   const extra = income - fixedInc;
   const extraPct = plan[EXTRA_KEY] ?? DEFAULT_PLAN[EXTRA_KEY];

@@ -29,6 +29,24 @@ export default function Cards() {
   const [err, setErr] = useState('');
 
   const open = data.cards.find((c) => c.id === openId) ?? null;
+
+  // Krediler: Borç/Kredi kaleminde taksitli kayıtlar, bankaya göre; kalan taksit ve kalan borç
+  const now = today();
+  const loanMap: Record<string, { bank: string; n: number; monthly: number; left: number; rest: number; next?: string; last: string }> = {};
+  for (const x of data.txs) {
+    if (x.cat !== 'debt' || !x.inst) continue;
+    const g = (loanMap[x.inst.g] ??= { bank: x.tag || L('Kredi', 'Loan'), n: x.inst.n, monthly: x.amount, left: 0, rest: 0, last: x.date });
+    if (x.date > g.last) g.last = x.date;
+    if (x.date >= now) {
+      g.left += 1;
+      g.rest += x.amount;
+      if (!g.next || x.date < g.next) {
+        g.next = x.date;
+        g.monthly = x.amount;
+      }
+    }
+  }
+  const loans = Object.values(loanMap).filter((x) => x.left > 0).sort((a, b) => b.rest - a.rest);
   const debits = data.cards.filter((c) => c.kind === 'debit');
 
   function startAdd() {
@@ -177,6 +195,32 @@ export default function Cards() {
           </Text>
         ) : null}
         {data.cards.map(cardView)}
+
+        {loans.length ? (
+          <>
+            <Text style={s.loansTitle}>{L('Krediler', 'Loans')}</Text>
+            {loans.map((x, i) => (
+              <View key={x.bank + i} style={s.loan}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.loanBank}>{x.bank}</Text>
+                  <Text style={s.loanSub}>
+                    {L(`${x.left} taksit kaldı · aylık ${money(x.monthly, cur)}`, `${x.left} left · ${money(x.monthly, cur)}/month`)}
+                    {x.next ? L(` · sıradaki ${showDate(x.next)}`, ` · next ${showDate(x.next)}`) : ''}
+                  </Text>
+                  <View style={s.loanTrack}>
+                    <View style={{ width: `${Math.round(((x.n - x.left) / x.n) * 100)}%`, height: '100%', backgroundColor: '#2e9e5b', borderRadius: 3 }} />
+                  </View>
+                  <Text style={s.loanSub}>{L(`${x.n - x.left}/${x.n} ödendi · bitiş ${showDate(x.last)}`, `${x.n - x.left}/${x.n} paid · ends ${showDate(x.last)}`)}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={s.loanK}>{L('Kalan borç', 'Remaining')}</Text>
+                  <Text style={s.loanV}>{money(x.rest, cur)}</Text>
+                </View>
+              </View>
+            ))}
+            <Text style={s.loanNote}>{L('Kredi eklemek için Ana sayfa → Gider → Borç / Kredi.', 'To add a loan: Home → Expense → Loans & debt.')}</Text>
+          </>
+        ) : null}
       </ScrollView>
 
       {/* Kart ekle / düzenle */}
@@ -430,4 +474,12 @@ const s = StyleSheet.create({
   lineText: { flex: 1, fontSize: 14, color: '#0B1F4B' },
   lineAmt: { fontSize: 14, fontWeight: '700', color: '#c0392b' },
   x: { fontSize: 16, color: '#999', paddingLeft: 4 },
+  loansTitle: { fontSize: 18, fontWeight: '700', color: '#0B1F4B', marginTop: 10, marginBottom: 8 },
+  loan: { flexDirection: 'row', gap: 10, backgroundColor: 'white', borderRadius: 14, padding: 14, marginBottom: 10, borderLeftWidth: 5, borderLeftColor: '#7f8c8d' },
+  loanBank: { fontSize: 16, fontWeight: '800', color: '#0B1F4B' },
+  loanSub: { fontSize: 12, color: '#7a859f', marginTop: 3 },
+  loanTrack: { height: 6, backgroundColor: '#eef0f6', borderRadius: 3, marginTop: 8, overflow: 'hidden' },
+  loanK: { fontSize: 11, color: '#7a859f' },
+  loanV: { fontSize: 16, fontWeight: '800', color: '#c0392b' },
+  loanNote: { fontSize: 12, color: '#7a859f', marginTop: 2 },
 });

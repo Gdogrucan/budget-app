@@ -3,12 +3,12 @@ import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, Styl
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor } from '../store';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, catLabel, catColor } from '../categories';
+import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, FIXED_CATS, catLabel, catColor } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
@@ -28,7 +28,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -42,6 +42,8 @@ export default function Home() {
   const [pay, setPay] = useState(''); // ödeme: '' nakit, yoksa kart id'si
   const [inst, setInst] = useState(1); // taksit sayısı (kredi kartı)
   const [subsMore, setSubsMore] = useState(false); // abonelik listesinin tamamı
+  const [loanN, setLoanN] = useState(''); // kredi: toplam taksit
+  const [loanK, setLoanK] = useState('1'); // kredi: kaçıncı taksitte
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
@@ -129,6 +131,10 @@ export default function Home() {
 
   // Düzenlenen kaydın hâlâ çalışan tekrar kuralı (varsa)
   const editRec = edit?.rid ? data.recs.find((r) => r.id === edit.rid) : undefined;
+  // Yeni kredi girişi: Borç/Kredi seçilince taksit bilgileri sorulur
+  const loanMode = modal === 'expense' && cat === 'debt' && !edit;
+  // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
+  const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
 
   function openEdit(item: Item) {
     const rec = item.virtual ? data.recs.find((r) => r.id === item.rid) : undefined;
@@ -161,6 +167,8 @@ export default function Home() {
     setInst(1);
     setSubsMore(false);
     setSubsOther(false);
+    setLoanN('');
+    setLoanK('1');
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -252,9 +260,30 @@ export default function Home() {
       const dayNum = Number(date.slice(8, 10));
       if (edit?.nid) await Notifications.cancelScheduledNotificationAsync(edit.nid).catch(() => {});
       const p = pay && data.cards.some((x) => x.id === pay) ? pay : undefined;
+      if (loanMode) {
+        const total = Number(loanN);
+        const at = Number(loanK || '1');
+        if (!tg) {
+          setErr(L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
+          return;
+        }
+        if (!Number.isInteger(total) || total < 2 || total > 360) {
+          setErr(L('Toplam taksit sayısını yaz (2-360)', 'Enter the total number of installments (2-360)'));
+          return;
+        }
+        if (!Number.isInteger(at) || at < 1 || at > total) {
+          setErr(L(`Kaçıncı taksitte olduğun 1 ile ${total} arasında olmalı`, `Current installment must be between 1 and ${total}`));
+          return;
+        }
+        addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p }, total, at);
+        const k0 = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
+        if (k0 !== undefined) setOff(k0);
+        close();
+        return;
+      }
       if (!edit && inst > 1 && payCard?.kind === 'credit' && modal === 'expense') {
         addInstallments({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, pay: p, photo: photo || undefined }, inst);
-      } else if (repeat && !editRec) {
+      } else if (repeat && canRepeat && !editRec) {
         addRec({ type: modal, cat: c, tag: tg, amount: n, day: dayNum, from: date.slice(0, 7), pay: p }, edit?.id);
       } else {
         const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
@@ -264,7 +293,7 @@ export default function Home() {
           const budget = edit.fromPlan && edit.budget !== undefined ? n + (edit.spent ?? 0) : undefined;
           updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(budget !== undefined ? { budget } : {}) });
           if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
-          if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum, pay: p });
+          if (repeat && canRepeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum, pay: p });
         } else {
           addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p });
         }
@@ -657,6 +686,39 @@ export default function Home() {
                 ))}
               </View>
 
+              {loanMode ? (
+                <View style={s.loanBox}>
+                  <Text style={s.loanHint}>
+                    {L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
+                  </Text>
+                  <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
+                  <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                  <View style={s.chips}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.fieldLabel}>{L('Toplam taksit', 'Total installments')}</Text>
+                      <TextInput style={s.input} value={loanN} onChangeText={setLoanN} keyboardType="number-pad" placeholder="36" maxLength={3} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.fieldLabel}>{L('Şu an kaçıncı taksit', 'Current installment')}</Text>
+                      <TextInput style={s.input} value={loanK} onChangeText={setLoanK} keyboardType="number-pad" placeholder="1" maxLength={3} />
+                    </View>
+                  </View>
+                  {(() => {
+                    const n = parseNum(amount, lang);
+                    const total = Number(loanN);
+                    const at = Number(loanK || '1');
+                    if (!isFinite(n) || n <= 0 || !Number.isInteger(total) || total < 2 || !Number.isInteger(at) || at < 1 || at > total) return null;
+                    const left = total - at + 1;
+                    return (
+                      <Text style={s.note}>
+                        {L(`${left} taksit kaldı, kalan borç ${money(n * left, data.currency)}. Son taksit ${showDate(occurrenceOf(monthAdd(date.slice(0, 7), left - 1), Number(date.slice(8, 10))))}.`, `${left} installments left, ${money(n * left, data.currency)} remaining. Last one ${showDate(occurrenceOf(monthAdd(date.slice(0, 7), left - 1), Number(date.slice(8, 10))))}.`)}
+                      </Text>
+                    );
+                  })()}
+                  <Text style={s.note}>{L('Tarih: bu taksitin ödeme günü. Sonraki taksitler her ay aynı gün gelir.', 'Date: this installment\'s due date. The rest fall on the same day each month.')}</Text>
+                </View>
+              ) : null}
+
               {cat === 'subs' ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Servis', 'Service')}</Text>
@@ -697,7 +759,7 @@ export default function Home() {
                   </View>
                 </>
               ) : null}
-              {cat === 'subs' && !subsOther && !(tag && !SUBS_PRESETS.includes(tag)) ? null : (
+              {loanMode || (cat === 'subs' && !subsOther && !(tag && !SUBS_PRESETS.includes(tag))) ? null : (
               <>
               <Text style={s.fieldLabel}>{cat === 'subs' ? L('Servisin adı', 'Service name') : L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
               <TextInput
@@ -764,7 +826,7 @@ export default function Home() {
                           </TouchableOpacity>
                         ))}
                       </View>
-                      {modal === 'expense' && payCard?.kind === 'credit' && !edit && !repeat ? (
+                      {modal === 'expense' && payCard?.kind === 'credit' && !edit && !repeat && !loanMode ? (
                         <>
                           <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
                           <View style={s.chips}>
@@ -798,7 +860,7 @@ export default function Home() {
                     </>
                   ) : null}
 
-                  {inst > 1 ? null : (
+                  {inst > 1 || !canRepeat ? null : (
                   <TouchableOpacity style={s.repeatRow} onPress={() => { setRepeat(!repeat); setInst(1); }}>
                     <Text style={s.repeatText}>
                       {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
@@ -947,6 +1009,8 @@ const s = StyleSheet.create({
   planNoteText: { fontSize: 11, color: '#4a3d8f', lineHeight: 15 },
   redoBtn: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#6c4fd8' },
   redoText: { color: 'white', fontWeight: '700', fontSize: 12 },
+  loanBox: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#f4f6fb' },
+  loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
   subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
   subsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },

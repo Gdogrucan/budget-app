@@ -86,6 +86,7 @@ type Ctx = {
   addLooseDoc: (x: Omit<LooseDoc, 'id' | 'by'>) => void;
   removeLooseDoc: (id: string) => void;
   addInstallments: (t: Omit<Tx, 'id' | 'by'>, n: number) => void;
+  addLoan: (t: Omit<Tx, 'id' | 'by'>, n: number, from: number) => void;
   removeTxGroup: (g: string) => void;
   addCard: (c: Omit<Card, 'id'>) => void;
   updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
@@ -309,6 +310,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           amount: i === n - 1 ? Math.round((t.amount - each * (n - 1)) * 100) / 100 : each,
           date: occurrence(monthAdd(ym, i), day),
           inst: { g, i: i + 1, n },
+        }));
+        return { ...d, txs: [...list, ...d.txs] };
+      }),
+    // Kredi: aylık taksit tutarı sabit; kaçıncı taksitten başlanıyorsa oradan son taksite kadar her ay bir gider
+    addLoan: (t, n, from) =>
+      setData((d) => {
+        const g = newId();
+        const day = Number(t.date.slice(8, 10));
+        const ym = t.date.slice(0, 7);
+        const list: Tx[] = Array.from({ length: n - from + 1 }, (_, k) => ({
+          ...t,
+          id: newId() + k,
+          by: d.me,
+          ts: Date.now(),
+          date: occurrence(monthAdd(ym, k), day),
+          inst: { g, i: from + k, n },
         }));
         return { ...d, txs: [...list, ...d.txs] };
       }),
