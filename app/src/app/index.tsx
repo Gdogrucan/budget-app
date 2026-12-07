@@ -8,7 +8,7 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
+import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, catLabel } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
@@ -66,6 +66,8 @@ export default function Home() {
   const [repeat, setRepeat] = useState(false);
   const [pay, setPay] = useState(''); // ödeme: '' nakit, yoksa kart id'si
   const [inst, setInst] = useState(1); // taksit sayısı (kredi kartı)
+  const [subsMore, setSubsMore] = useState(false); // abonelik listesinin tamamı
+  const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
   const [photo, setPhoto] = useState('');
@@ -173,6 +175,8 @@ export default function Home() {
     setPhoto('');
     setPay('');
     setInst(1);
+    setSubsMore(false);
+    setSubsOther(false);
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -648,21 +652,63 @@ export default function Home() {
                   <TouchableOpacity
                     key={c.key}
                     style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]}
-                    onPress={() => setCat(c.key)}
+                    onPress={() => {
+                      setCat(c.key);
+                      // Abonelik neredeyse hep her ay tekrarlanır
+                      if (!edit && c.key === 'subs' && modal === 'expense') {
+                        setRepeat(true);
+                        setInst(1);
+                      }
+                    }}
                   >
                     <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
-              <Text style={s.fieldLabel}>{L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
+              {cat === 'subs' ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Servis', 'Service')}</Text>
+                  <View style={s.chips}>
+                    {(subsMore || (tag && !SUBS_PRESETS.slice(0, 8).includes(tag) && SUBS_PRESETS.includes(tag)) ? SUBS_PRESETS : SUBS_PRESETS.slice(0, 8)).map((x) => (
+                      <TouchableOpacity
+                        key={x}
+                        style={[s.chip, tag === x && s.chipOn]}
+                        onPress={() => {
+                          setTag(x);
+                          setSubsOther(false);
+                        }}
+                      >
+                        <Text style={[s.chipText, tag === x && s.chipTextOn]}>{x}</Text>
+                      </TouchableOpacity>
+                    ))}
+                    {!subsMore ? (
+                      <TouchableOpacity style={s.chip} onPress={() => setSubsMore(true)}>
+                        <Text style={s.chipText}>{L('Daha fazla ›', 'More ›')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    <TouchableOpacity
+                      style={[s.chip, (subsOther || (!!tag && !SUBS_PRESETS.includes(tag))) && s.chipOn]}
+                      onPress={() => {
+                        setSubsOther(true);
+                        if (SUBS_PRESETS.includes(tag)) setTag('');
+                      }}
+                    >
+                      <Text style={[s.chipText, (subsOther || (!!tag && !SUBS_PRESETS.includes(tag))) && s.chipTextOn]}>{L('Diğer', 'Other')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : null}
+              {cat === 'subs' && !subsOther && !(tag && !SUBS_PRESETS.includes(tag)) ? null : (
+              <>
+              <Text style={s.fieldLabel}>{cat === 'subs' ? L('Servisin adı', 'Service name') : L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
               <TextInput
                 style={s.input}
                 placeholder={L('ör. Garanti, Çekmeköy, şirket adı', 'e.g. Chase, Apartment 1, employer')}
                 value={tag}
                 onChangeText={setTag}
               />
-              {recentTags.length > 0 && (
+              {recentTags.length > 0 && cat !== 'subs' && (
                 <View style={[s.chips, { marginTop: 8 }]}>
                   {recentTags.map((x) => (
                     <TouchableOpacity key={x} style={[s.chip, tag === x && s.chipOn]} onPress={() => setTag(x)}>
@@ -670,6 +716,8 @@ export default function Home() {
                     </TouchableOpacity>
                   ))}
                 </View>
+              )}
+              </>
               )}
 
               {edit?.virtual ? (

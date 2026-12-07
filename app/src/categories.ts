@@ -44,3 +44,11 @@ export function catLabel(key: string | undefined, lang: string): string {
   if (!c) return key;
   return lang.startsWith('tr') ? c.tr : c.en;
 }
+// Abonelikler kaleminde hazır servis adları (etiket elle yazılmasın). İlk 8'i hemen görünür, gerisi "Daha fazla" ile.
+// Fiyat bilerek yok: sık zamlanıyor, kullanıcı ödediği tutarı girer.
+export const SUBS_PRESETS = [
+  'Netflix', 'YouTube Premium', 'Spotify', 'Disney+', 'Amazon Prime', 'HBO Max', 'ChatGPT', 'iCloud+',
+  'Exxen', 'TOD (beIN Sports)', 'S Sport Plus', 'TV+', 'Gain', 'Apple Music', 'Claude', 'Gemini',
+  'Google One', 'Microsoft 365', 'Hepsiburada Premium', 'Trendyol Plus', 'Yemeksepeti Club',
+  'PlayStation Plus', 'Xbox Game Pass', 'Viu', 'iWantTFC',
+];
