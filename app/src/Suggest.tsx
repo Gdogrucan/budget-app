@@ -41,15 +41,11 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang }: Props) {
 
   return (
     <View style={s.panel}>
-      <View style={s.headRow}>
-        <Text style={s.badge}>{L('💡 ÖNERİ', '💡 SUGGESTION')}</Text>
-        <TouchableOpacity onPress={() => setEditing(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Text style={s.link}>{L('Oranları ayarla', 'Adjust %')}</Text>
-        </TouchableOpacity>
-      </View>
+      <Text style={s.badge}>{L('💡 ÖNERİ', '💡 SUGGESTION')}</Text>
       <Text style={s.formula}>
-        {L('Gelir', 'Income')} {money(income, currency)} − {L('sabit giderler', 'fixed expenses')} {money(fixed, currency)} ={' '}
-        <Text style={{ fontWeight: '700' }}>{money(base, currency)}</Text>
+        {L('Gelir', 'Income')} {money(income, currency)}
+        {'\n'}− {L('sabit gider', 'fixed')} {money(fixed, currency)}
+        {'\n'}= <Text style={{ fontWeight: '700' }}>{money(base, currency)}</Text>
       </Text>
 
       {income <= 0 ? (
@@ -93,6 +89,9 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang }: Props) {
           ) : null}
         </>
       )}
+      <TouchableOpacity onPress={() => setEditing(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ marginTop: 8 }}>
+        <Text style={s.link}>{L('Oranları ayarla', 'Adjust %')}</Text>
+      </TouchableOpacity>
 
       <PlanEditor visible={editing} plan={plan} lang={lang} onClose={() => setEditing(false)} onSave={(p) => {
         setPlan(p);
@@ -201,23 +200,20 @@ function PlanEditor({
 
 const s = StyleSheet.create({
   panel: {
-    marginTop: 14,
+    marginBottom: 8,
     backgroundColor: SUG_BG,
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: SUG,
     borderStyle: 'dashed',
-    padding: 12,
+    padding: 8,
   },
-  headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   badge: { color: SUG, fontWeight: '800', fontSize: 13, letterSpacing: 0.5 },
-  link: { color: SUG, fontWeight: '700', fontSize: 14, textDecorationLine: 'underline' },
+  link: { color: SUG, fontWeight: '700', fontSize: 13, textDecorationLine: 'underline' },
   formula: { fontSize: 12, color: '#4a3d8f', marginTop: 6 },
   msg: { fontSize: 14, color: '#4a3d8f', marginTop: 10 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  grid: { gap: 8, marginTop: 8 },
   box: {
-    flexGrow: 1,
-    flexBasis: '45%',
     backgroundColor: 'white',
     borderRadius: 10,
     borderWidth: 1.5,

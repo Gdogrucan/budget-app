@@ -311,13 +311,6 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
-          <Text style={[s.sugText, suggest && { color: 'white' }]}>
-            {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Öner', '💡 Suggest')}
-          </Text>
-        </TouchableOpacity>
-        {suggest && <SuggestPanel items={items} plan={data.plan} setPlan={setPlan} currency={data.currency} lang={lang} />}
-
         {income > 0 && (
           <Text style={s.legend}>
             {L('⚠ = toplam gelirin %30\'undan büyük gider', '⚠ = expense over 30% of total income')}
@@ -334,6 +327,12 @@ export default function Home() {
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.expenses')}</Text>
             <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
+            <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
+              <Text style={[s.sugText, suggest && { color: 'white' }]}>
+                {suggest ? L('Öneriyi gizle', 'Hide') : L('💡 Öner', '💡 Suggest')}
+              </Text>
+            </TouchableOpacity>
+            {suggest && <SuggestPanel items={items} plan={data.plan} setPlan={setPlan} currency={data.currency} lang={lang} />}
             {expItems.length === 0 && <Text style={s.empty}>—</Text>}
             {expItems.map(card)}
           </View>
@@ -506,9 +505,9 @@ const s = StyleSheet.create({
   mid: { color: 'white', fontSize: 18, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
-  sugBtn: { marginTop: 10, padding: 12, borderRadius: 12, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },
+  sugBtn: { marginBottom: 8, padding: 8, borderRadius: 10, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },
   sugBtnOn: { backgroundColor: '#6c4fd8', borderStyle: 'solid' },
-  sugText: { color: '#6c4fd8', fontWeight: '700', fontSize: 16 },
+  sugText: { color: '#6c4fd8', fontWeight: '700', fontSize: 14 },
   legend: { fontSize: 12, color: '#d35400', marginTop: 12 },
   cols: { flexDirection: 'row', gap: 8, marginTop: 14, alignItems: 'flex-start' },
   col: { flex: 1 },
