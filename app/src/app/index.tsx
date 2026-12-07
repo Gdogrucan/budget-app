@@ -197,7 +197,7 @@ export default function Home() {
 
   // Bir kez onaylandıysa, bütçesi olmayan aya (bu ay ya da ileri aylar) ayarlardaki oranlarla otomatik uygulanır
   useEffect(() => {
-    if (!loaded || !data.autoPlan || planConfirmed || target < cur) return;
+    if (!loaded || data.autoPlan !== true || planConfirmed || target < cur) return;
     const lines = planLines(items, data.plan);
     if (!lines.length) return;
     replacePlanTxs(
@@ -491,10 +491,15 @@ export default function Home() {
             {planConfirmed && !suggest ? (
               <View style={s.planNote}>
                 <Text style={s.planNoteText}>
-                  {L(
-                    '✓ Harcama önerileri uygulama önerisiyle oluşturuldu ve her ay otomatik uygulanır. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
-                    '✓ These budgets come from the app suggestion and are applied every month. Change the split in Settings and re-apply.'
-                  )}
+                  {data.autoPlan === true
+                    ? L(
+                        '✓ Harcama önerileri uygulama önerisiyle oluşturuldu ve her ay otomatik uygulanır. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
+                        '✓ These budgets come from the app suggestion and are applied every month. Change the split in Settings and re-apply.'
+                      )
+                    : L(
+                        '✓ Harcama önerileri uygulama önerisiyle oluşturuldu. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
+                        '✓ These budgets come from the app suggestion. Change the split in Settings and re-apply.'
+                      )}
                 </Text>
                 <TouchableOpacity style={s.redoBtn} onPress={() => confirmPlan(planLines(items, data.plan))}>
                   <Text style={s.redoText}>{L('↻ Yeniden dağıt', '↻ Re-apply')}</Text>

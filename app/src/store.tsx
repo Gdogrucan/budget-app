@@ -45,7 +45,7 @@ export type Asset = {
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
 export type ChartKind = 'pie' | 'bar';
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean };
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -72,6 +72,7 @@ type Ctx = {
   setMe: (name: string) => void;
   setPlan: (p: Plan) => void;
   setChart: (c: ChartKind) => void;
+  setAutoPlan: (on: boolean) => void;
   replacePlanTxs: (ym: string, list: Omit<Tx, 'id' | 'by'>[]) => void;
 };
 
@@ -195,7 +196,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     assets: [],
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
-    autoPlan: false,
+    autoPlan: null,
   });
   const [loaded, setLoaded] = useState(false);
 
@@ -216,7 +217,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               plan: cleanPlan(d.plan),
               chart: d.chart === 'bar' ? 'bar' : 'pie',
               // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
-              autoPlan: d.autoPlan ?? (d.txs ?? []).some((x: Tx) => x.fromPlan),
+              autoPlan: typeof d.autoPlan === 'boolean' ? d.autoPlan : (d.txs ?? []).some((x: Tx) => x.fromPlan) ? true : null,
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -265,11 +266,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setMe: (name) => setData((d) => ({ ...d, me: name })),
     setPlan: (p) => setData((d) => ({ ...d, plan: cleanPlan(p) })),
     setChart: (c) => setData((d) => ({ ...d, chart: c })),
+    setAutoPlan: (on) => setData((d) => ({ ...d, autoPlan: on })),
     // O ayın daha önce onaylanmış öneri giderlerini silip yenilerini yazar
     replacePlanTxs: (ym, list) =>
       setData((d) => ({
         ...d,
-        autoPlan: true, // bir kez onaylanınca sonraki aylara otomatik uygulanır
+        autoPlan: d.autoPlan ?? true, // ilk onayda açılır; kullanıcı Ayarlar'dan kapattıysa öyle kalır
         txs: [
           ...list.map((t) => ({ ...t, fromPlan: true, by: d.me, id: newId() })),
           ...d.txs.filter((x) => !(x.fromPlan && x.date.startsWith(ym))),

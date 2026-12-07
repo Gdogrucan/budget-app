@@ -14,7 +14,7 @@ const CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, setLang, setCurrency, setMe, setPlan, setChart } = useStore();
+  const { data, setLang, setCurrency, setMe, setPlan, setChart, setAutoPlan } = useStore();
   const [saved, setSaved] = useState(false);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
@@ -66,6 +66,25 @@ export default function Settings() {
           ))}
         </View>
 
+        <Text style={s.h2}>{lang === 'tr' ? 'Bütçeyi her ay otomatik uygula' : 'Apply budgets every month'}</Text>
+        <Text style={s.hint}>
+          {lang === 'tr'
+            ? 'Açıkken, bütçesi olmayan her yeni aya harcama önerisi kendiliğinden uygulanır. Kapalıyken her ay elle onaylarsın.'
+            : 'When on, each new month without budgets gets the spending suggestion automatically. When off, you confirm each month yourself.'}
+        </Text>
+        <View style={s.row}>
+          {([true, false] as const).map((on) => {
+            const sel = (data.autoPlan === true) === on;
+            return (
+              <TouchableOpacity key={String(on)} style={[s.chip, sel && s.chipOn]} onPress={() => setAutoPlan(on)}>
+                <Text style={[s.chipText, sel && { color: 'white' }]}>
+                  {on ? (lang === 'tr' ? 'Açık' : 'On') : lang === 'tr' ? 'Kapalı' : 'Off'}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
         <View style={s.planCard}>
           <PlanForm
             key={JSON.stringify(data.plan)}
@@ -87,6 +106,7 @@ export default function Settings() {
 const s = StyleSheet.create({
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   h2: { fontSize: 16, fontWeight: '600', color: '#0B1F4B', marginTop: 20, marginBottom: 8 },
+  hint: { fontSize: 12, color: '#7a859f', marginTop: -4, marginBottom: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { backgroundColor: 'white', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, fontSize: 16 },
   chip: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#e8ecf6' },
