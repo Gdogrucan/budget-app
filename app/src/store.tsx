@@ -208,7 +208,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               lang: d.lang ?? i18n.language,
               currency: d.currency ?? 'USD',
               me: d.me ?? '',
-              txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '' })),
+              // Bütçe alanı eklenmeden önce onaylanmış öneri giderleri: o anki tutar bütçe sayılır
+              txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
               recs: d.recs ?? [],
               assets: d.assets ?? [],
               plan: cleanPlan(d.plan),

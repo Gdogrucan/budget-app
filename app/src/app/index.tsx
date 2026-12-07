@@ -75,13 +75,10 @@ export default function Home() {
   const items = monthItems(data, target);
   const incItems = items.filter((x) => x.type === 'income');
   const expItems = items.filter((x) => x.type === 'expense');
-  // Onaylanmış bütçesi olan kalemlerin harcamaları, bütçe kartının hemen arkasında, içeriden başlayarak dizilir
+  // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
   const expCards: Item[] = [];
-  for (const x of expItems) {
-    if (x.fromPlan) expCards.push(x, ...expItems.filter((y) => !y.fromPlan && y.cat === x.cat));
-    else if (!planCats.has(x.cat)) expCards.push(x);
-  }
+  for (const x of expItems) if (x.fromPlan || !planCats.has(x.cat)) expCards.push(x);
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   const expense = expItems.reduce((s, x) => s + x.amount, 0);
   const left = income - expense;
@@ -269,7 +266,75 @@ export default function Home() {
     removeTx(item.id);
   }
 
+  function num(n: number) {
+    try {
+      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(n);
+    } catch {
+      return String(Math.round(n));
+    }
+  }
+
+  // Onaylanmış öneri kartı: solda öneri ve kalan, sağda o kalemde gerçekleşen harcamalar (tarih, tutar, etiket)
+  function planCard(item: Item) {
+    const color = catColor(item.cat);
+    const budget = item.budget ?? item.amount;
+    const spent = item.spent ?? 0;
+    const over = spent > budget;
+    const subs = expItems
+      .filter((x) => !x.fromPlan && x.cat === item.cat)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return (
+      <View key={item.id} style={[s.cItem, { borderLeftColor: color }]}>
+        <View style={s.cHead}>
+          <TouchableOpacity style={{ flex: 1, minWidth: 0 }} onPress={() => openEdit(item)}>
+            <Text style={s.cTitle} numberOfLines={1}>
+              {catLabel(item.cat, lang)}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={s.cX}>×</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={s.split}>
+          <TouchableOpacity style={s.splitL} onPress={() => openEdit(item)} activeOpacity={0.7}>
+            <Text style={s.splitLbl}>{L('Öneri', 'Budget')}</Text>
+            <Text style={s.splitNum}>{num(budget)}</Text>
+            <Text style={[s.splitLbl, { marginTop: 4 }]}>{over ? L('Aşıldı', 'Over') : L('Kalan', 'Left')}</Text>
+            <Text style={[s.splitNum, { color: over ? '#c0392b' : '#2e9e5b' }]}>{num(over ? spent - budget : item.amount)}</Text>
+          </TouchableOpacity>
+          <View style={s.splitR}>
+            <Text style={s.splitLbl}>{L('Gerçekleşen', 'Actual')}</Text>
+            {subs.length === 0 ? <Text style={s.subNone}>—</Text> : null}
+            {subs.map((x) => (
+              <TouchableOpacity key={x.id} onPress={() => openEdit(x)} activeOpacity={0.6} style={s.subRow}>
+                <View style={s.subLine}>
+                  <Text style={s.subDate}>
+                    {x.virtual ? '🔁' : ''}
+                    {x.date.slice(8)}.{x.date.slice(5, 7)}
+                  </Text>
+                  <Text style={s.subAmt}>{num(x.amount)}</Text>
+                  <TouchableOpacity onPress={() => remove(x)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                    <Text style={s.subX}>×</Text>
+                  </TouchableOpacity>
+                </View>
+                {x.tag || x.photo ? (
+                  <Text style={s.subTag} numberOfLines={1}>
+                    {x.tag}
+                    {x.photo ? ' 📎' : ''}
+                  </Text>
+                ) : null}
+              </TouchableOpacity>
+            ))}
+            {subs.length > 1 ? <Text style={s.subTotal} numberOfLines={1}>{L('Toplam', 'Total')} {num(spent)}</Text> : null}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // Normal kart: başlık ve etiket bir satırda, tutar, altında tarih · kişi · oran (kart kısa kalsın)
   function card(item: Item) {
+    if (item.fromPlan) return planCard(item);
     const color = catColor(item.cat);
     const isInc = item.type === 'income';
     const big = !isInc && income > 0 && item.amount > income * 0.3;
@@ -283,43 +348,32 @@ export default function Home() {
         key={item.id}
         activeOpacity={0.7}
         onPress={() => openEdit(item)}
-        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, !item.fromPlan && planCats.has(item.cat) && s.cUnder]}
+        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}
       >
-        <TouchableOpacity onPress={() => remove(item)} style={s.cDel} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Text style={{ fontSize: 16, color: '#999' }}>×</Text>
-        </TouchableOpacity>
-        <Text style={s.cTitle} numberOfLines={1}>
-          {item.cat ? catLabel(item.cat, lang) : item.title}
-        </Text>
-        {item.tag ? (
-          <View style={[s.pill, { backgroundColor: color + '22' }]}>
-            <Text style={[s.pillText, { color }]} numberOfLines={1}>
-              {item.tag}
-            </Text>
-          </View>
-        ) : null}
-        {item.fromPlan ? <Text style={s.cKalan}>{L('Kalan bütçe', 'Budget left')}</Text> : null}
-        <Text style={[s.cAmt, item.fromPlan && { marginTop: 0 }, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
-        {item.fromPlan && item.budget !== undefined ? (
-          <Text style={[s.cShare, (item.spent ?? 0) > item.budget && { color: '#c0392b' }]}>
-            {L(`Bütçe ${money(item.budget, data.currency)} · harcanan ${money(item.spent ?? 0, data.currency)}`, `Budget ${money(item.budget, data.currency)} · spent ${money(item.spent ?? 0, data.currency)}`)}
-            {(item.spent ?? 0) > item.budget ? L(' · aşıldı', ' · over') : ''}
+        <View style={s.cHead}>
+          <Text style={[s.cTitle, { flexShrink: 0 }]} numberOfLines={1}>
+            {item.cat ? catLabel(item.cat, lang) : item.title}
           </Text>
-        ) : null}
-        <Text style={s.cShare}>
-          {isInc ? L(`Toplam gelir: %${share}`, `${share}% of income`) : L(`Toplam gider: %${share}`, `${share}% of expenses`)}
-        </Text>
-        <Text style={s.cMeta}>
+          {item.tag ? (
+            <View style={[s.pill, { backgroundColor: color + '22' }]}>
+              <Text style={[s.pillText, { color }]} numberOfLines={1}>
+                {item.tag}
+              </Text>
+            </View>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={s.cX}>×</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
+        <Text style={s.cMeta} numberOfLines={1}>
           {icon}
           {item.photo ? '📎 ' : ''}
           {item.date.slice(8)}.{item.date.slice(5, 7)}
-          {item.by ? '  ·  ' + item.by : ''}
+          {item.by ? ' · ' + item.by : ''} · %{share}
         </Text>
-        {big ? (
-          <Text style={s.cWarn}>
-            {L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}
-          </Text>
-        ) : null}
+        {big ? <Text style={s.cWarn}>{L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}</Text> : null}
       </TouchableOpacity>
     );
   }
@@ -608,17 +662,28 @@ const s = StyleSheet.create({
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
   colTotal: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   empty: { color: '#7a859f', marginTop: 4 },
-  cItem: { backgroundColor: 'white', borderRadius: 10, padding: 10, marginBottom: 8, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
+  cItem: { backgroundColor: 'white', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
   cBig: { backgroundColor: '#fff1e0' },
-  cDel: { position: 'absolute', top: 6, right: 8, zIndex: 2 },
-  cTitle: { fontSize: 14, fontWeight: '700', color: '#0B1F4B', paddingRight: 14 },
-  pill: { alignSelf: 'flex-start', borderRadius: 10, paddingVertical: 2, paddingHorizontal: 8, marginTop: 4, maxWidth: '100%' },
-  pillText: { fontSize: 12, fontWeight: '600' },
-  cAmt: { fontSize: 16, fontWeight: '700', marginTop: 6 },
-  cUnder: { marginLeft: 12 },
-  cKalan: { fontSize: 11, color: '#7a859f', marginTop: 6 },
-  cShare: { fontSize: 12, fontWeight: '600', color: '#5b6785', marginTop: 2 },
-  cMeta: { fontSize: 11, color: '#7a859f', marginTop: 2 },
+  cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  cX: { fontSize: 16, color: '#999', paddingLeft: 4 },
+  cTitle: { fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
+  pill: { borderRadius: 10, paddingVertical: 1, paddingHorizontal: 6, maxWidth: '50%', flexShrink: 1 },
+  pillText: { fontSize: 11, fontWeight: '600' },
+  cAmt: { fontSize: 16, fontWeight: '700', marginTop: 3 },
+  split: { flexDirection: 'row', marginTop: 4 },
+  splitL: { flex: 1, paddingRight: 6, borderRightWidth: 1, borderRightColor: '#eef0f6' },
+  splitR: { flex: 1.25, paddingLeft: 6 },
+  splitLbl: { fontSize: 10, color: '#7a859f', fontWeight: '600', textTransform: 'uppercase' },
+  splitNum: { fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
+  subNone: { fontSize: 12, color: '#7a859f' },
+  subRow: { paddingVertical: 2 },
+  subLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  subDate: { fontSize: 11, color: '#7a859f' },
+  subAmt: { flex: 1, textAlign: 'right', fontSize: 12, fontWeight: '700', color: '#c0392b' },
+  subX: { fontSize: 13, color: '#bbb' },
+  subTag: { fontSize: 10, color: '#5b6785' },
+  subTotal: { fontSize: 10, color: '#7a859f', marginTop: 2 },
+  cMeta: { fontSize: 11, color: '#7a859f', marginTop: 1 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%' },
