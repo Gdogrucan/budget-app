@@ -195,6 +195,18 @@ export default function Home() {
     });
   }
 
+  // Bir kez onaylandıysa, bütçesi olmayan aya (bu ay ya da ileri aylar) ayarlardaki oranlarla otomatik uygulanır
+  useEffect(() => {
+    if (!loaded || !data.autoPlan || planConfirmed || target < cur) return;
+    const lines = planLines(items, data.plan);
+    if (!lines.length) return;
+    replacePlanTxs(
+      target,
+      lines.map((x) => ({ type: 'expense' as const, title: catLabel(x.cat, lang), cat: x.cat, tag: L('Öneri', 'Suggested'), amount: x.amount, budget: x.amount, date: `${target}-01` }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, data.autoPlan, planConfirmed, target]);
+
   async function save() {
     setErr('');
     if (!modal) return;
@@ -308,8 +320,9 @@ export default function Home() {
           <TouchableOpacity style={s.splitL} onPress={() => openEdit(item)} activeOpacity={0.7}>
             <Text style={s.splitLbl}>{L('Öneri', 'Budget')}</Text>
             <Text style={s.splitNum}>{num(budget)}</Text>
-            <Text style={[s.splitLbl, { marginTop: 4 }]}>{over ? L('Aşıldı', 'Over') : L('Kalan', 'Left')}</Text>
-            <Text style={[s.splitNum, { color: over ? '#c0392b' : '#2e9e5b' }]}>{num(over ? spent - budget : item.amount)}</Text>
+            <Text style={[s.splitLbl, { marginTop: 4 }]}>{L('Kalan', 'Left')}</Text>
+            {/* Aşılınca kalan eksi ve kırmızı; "Bütçede kalan" toplamına 0 girer (Harcanabilir zaten gerçek harcamayla düştü) */}
+            <Text style={[s.splitNum, { color: over ? '#c0392b' : '#2e9e5b', fontWeight: over ? '800' : '700' }]}>{num(budget - spent)}</Text>
           </TouchableOpacity>
           <View style={s.splitR}>
             <Text style={s.splitLbl}>{L('Gerçekleşen', 'Actual')}</Text>
@@ -463,11 +476,7 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
-        {income > 0 && (
-          <Text style={s.legend}>
-            {L('⚠ = toplam gelirin %30\'undan büyük gider', '⚠ = expense over 30% of total income')}
-          </Text>
-        )}
+
 
         <View style={s.cols}>
           <View style={s.col}>
@@ -483,8 +492,8 @@ export default function Home() {
               <View style={s.planNote}>
                 <Text style={s.planNoteText}>
                   {L(
-                    '✓ Harcama önerileri uygulama önerisiyle oluşturuldu. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
-                    '✓ These budgets come from the app suggestion. Change the split in Settings and re-apply.'
+                    '✓ Harcama önerileri uygulama önerisiyle oluşturuldu ve her ay otomatik uygulanır. Ayarlarda dağılım değiştirilip yeniden uygulanabilir.',
+                    '✓ These budgets come from the app suggestion and are applied every month. Change the split in Settings and re-apply.'
                   )}
                 </Text>
                 <TouchableOpacity style={s.redoBtn} onPress={() => confirmPlan(planLines(items, data.plan))}>
@@ -735,7 +744,6 @@ const s = StyleSheet.create({
   sugBtn: { marginBottom: 8, padding: 8, borderRadius: 10, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },
   sugBtnOn: { backgroundColor: '#6c4fd8', borderStyle: 'solid' },
   sugText: { color: '#6c4fd8', fontWeight: '700', fontSize: 14 },
-  legend: { fontSize: 12, color: '#d35400', marginTop: 12 },
   cols: { flexDirection: 'row', gap: 8, marginTop: 14, alignItems: 'flex-start' },
   col: { flex: 1 },
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },

@@ -45,7 +45,7 @@ export type Asset = {
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
 export type ChartKind = 'pie' | 'bar';
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind };
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean };
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -195,6 +195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     assets: [],
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
+    autoPlan: false,
   });
   const [loaded, setLoaded] = useState(false);
 
@@ -214,6 +215,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               assets: d.assets ?? [],
               plan: cleanPlan(d.plan),
               chart: d.chart === 'bar' ? 'bar' : 'pie',
+              // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
+              autoPlan: d.autoPlan ?? (d.txs ?? []).some((x: Tx) => x.fromPlan),
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -266,6 +269,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     replacePlanTxs: (ym, list) =>
       setData((d) => ({
         ...d,
+        autoPlan: true, // bir kez onaylanınca sonraki aylara otomatik uygulanır
         txs: [
           ...list.map((t) => ({ ...t, fromPlan: true, by: d.me, id: newId() })),
           ...d.txs.filter((x) => !(x.fromPlan && x.date.startsWith(ym))),
