@@ -11,6 +11,7 @@ export type Tx = {
   tag?: string;
   nid?: string;
   rid?: string;
+  photo?: string; // fiş / fatura fotoğrafı
   amount: number;
   date: string;
   by: string;
@@ -208,7 +209,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (loaded) AsyncStorage.setItem(KEY, JSON.stringify(data));
+    if (loaded) AsyncStorage.setItem(KEY, JSON.stringify(data)).catch(() => {});
   }, [data, loaded]);
 
   const value: Ctx = {

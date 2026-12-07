@@ -33,7 +33,13 @@
           "imageWidth": 76
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to access your photos so you can attach receipts and bills."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
@@ -10,6 +10,7 @@ import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 import { SuggestPanel } from '../Suggest';
+import { pickReceipt, deleteReceipt } from '../receipts';
 
 const COLORS: Record<string, string> = {
   salary: '#2e9e5b',
@@ -50,6 +51,8 @@ export default function Home() {
   const [repeat, setRepeat] = useState(false);
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [viewPhoto, setViewPhoto] = useState('');
   const [off, setOff] = useState(0);
 
   // Tekrarlanan gelir ve giderlerin hatırlatmalarını güncel tut
@@ -108,6 +111,7 @@ export default function Home() {
     setAmount(numText(item.amount, lang));
     setDate(item.date);
     setDay(rec ? String(rec.day) : '');
+    setPhoto(item.photo ?? '');
     setRepeat(false);
     setErr('');
     setModal(item.type);
@@ -123,6 +127,25 @@ export default function Home() {
     setRepeat(false);
     setDate(today());
     setErr('');
+    setPhoto('');
+  }
+
+  // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
+  function discard() {
+    if (photo && photo !== (edit?.photo ?? '')) deleteReceipt(photo);
+    close();
+  }
+
+  async function addPhoto() {
+    setErr('');
+    try {
+      const uri = await pickReceipt();
+      if (!uri) return;
+      if (photo && photo !== (edit?.photo ?? '')) deleteReceipt(photo);
+      setPhoto(uri);
+    } catch (e) {
+      setErr(L('Fotoğraf eklenemedi', 'Could not add the photo') + ': ' + String(e));
+    }
   }
 
   async function save() {
@@ -155,10 +178,11 @@ export default function Home() {
         const nid = date > today() ? await remindOnce({ type: modal, cat: c, tag: tg, amount: n }, date, lang, data.currency) : undefined;
         if (edit) {
           // Eski, kategorisiz kayıtların başlığı korunur
-          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid });
+          updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined });
+          if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
           if (repeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum });
         } else {
-          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid });
+          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined });
         }
       }
       const k = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
@@ -192,6 +216,7 @@ export default function Home() {
         await Notifications.cancelScheduledNotificationAsync(item.nid);
       } catch {}
     }
+    deleteReceipt(item.photo);
     removeTx(item.id);
   }
 
@@ -230,6 +255,7 @@ export default function Home() {
         </Text>
         <Text style={s.cMeta}>
           {icon}
+          {item.photo ? '📎 ' : ''}
           {item.date.slice(8)}.{item.date.slice(5, 7)}
           {item.by ? '  ·  ' + item.by : ''}
         </Text>
@@ -314,7 +340,7 @@ export default function Home() {
         </View>
       </ScrollView>
 
-      <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={close}>
+      <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={discard}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
             <ScrollView keyboardShouldPersistTaps="handled">
@@ -405,6 +431,36 @@ export default function Home() {
                   ) : null}
                 </>
               )}
+              {!edit?.virtual && !(repeat && !editRec) ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Fiş / fatura (isteğe bağlı)', 'Receipt / bill (optional)')}</Text>
+                  {photo ? (
+                    <View style={s.photoRow}>
+                      <TouchableOpacity onPress={() => setViewPhoto(photo)}>
+                        <Image source={{ uri: photo }} style={s.thumb} />
+                      </TouchableOpacity>
+                      <View style={{ flex: 1, gap: 8 }}>
+                        <TouchableOpacity style={s.photoBtn} onPress={addPhoto}>
+                          <Text style={s.photoBtnText}>{L('Değiştir', 'Replace')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[s.photoBtn, { borderColor: '#c0392b' }]}
+                          onPress={() => {
+                            if (photo !== (edit?.photo ?? '')) deleteReceipt(photo);
+                            setPhoto('');
+                          }}
+                        >
+                          <Text style={[s.photoBtnText, { color: '#c0392b' }]}>{L('Kaldır', 'Remove')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <TouchableOpacity style={[s.photoBtn, { marginTop: 8 }]} onPress={addPhoto}>
+                      <Text style={s.photoBtnText}>{L('🖼 Galeriden fotoğraf ekle', '🖼 Add photo from gallery')}</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              ) : null}
               {editRec ? (
                 <TouchableOpacity style={s.stopBtn} onPress={() => stopRepeat(editRec.id)}>
                   <Text style={s.stopText}>{L('Tekrarı durdur', 'Stop repeating')}</Text>
@@ -412,7 +468,7 @@ export default function Home() {
               ) : null}
               {err ? <Text style={s.err}>{err}</Text> : null}
               <View style={[s.row, { marginTop: 18 }]}>
-                <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={close}>
+                <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={discard}>
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{t('form.cancel')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={save}>
@@ -422,6 +478,13 @@ export default function Home() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={viewPhoto !== ''} transparent animationType="fade" onRequestClose={() => setViewPhoto('')}>
+        <TouchableOpacity style={s.viewer} activeOpacity={1} onPress={() => setViewPhoto('')}>
+          {viewPhoto ? <Image source={{ uri: viewPhoto }} style={s.viewerImg} resizeMode="contain" /> : null}
+          <Text style={s.viewerClose}>{L('Kapatmak için dokun', 'Tap to close')}</Text>
+        </TouchableOpacity>
       </Modal>
     </SafeAreaView>
   );
@@ -481,6 +544,13 @@ const s = StyleSheet.create({
   boxTick: { color: 'white', fontSize: 18, fontWeight: '700' },
   stopBtn: { marginTop: 14, padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: '#c0392b', alignItems: 'center' },
   stopText: { color: '#c0392b', fontWeight: '700', fontSize: 15 },
+  photoRow: { flexDirection: 'row', gap: 12, marginTop: 8, alignItems: 'center' },
+  thumb: { width: 90, height: 120, borderRadius: 8, backgroundColor: '#e8ecf6' },
+  photoBtn: { padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: '#0B1F4B', alignItems: 'center' },
+  photoBtnText: { color: '#0B1F4B', fontWeight: '700', fontSize: 15 },
+  viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  viewerImg: { width: '100%', height: '85%' },
+  viewerClose: { color: 'white', marginTop: 12, fontSize: 14 },
   btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   btnText: { fontWeight: '700', fontSize: 16 },
 });
