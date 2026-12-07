@@ -47,8 +47,37 @@ export function catLabel(key: string | undefined, lang: string): string {
 // Abonelikler kaleminde hazır servis adları (etiket elle yazılmasın). İlk 8'i hemen görünür, gerisi "Daha fazla" ile.
 // Fiyat bilerek yok: sık zamlanıyor, kullanıcı ödediği tutarı girer.
 export const SUBS_PRESETS = [
-  'Netflix', 'YouTube Premium', 'Spotify', 'Disney+', 'Amazon Prime', 'HBO Max', 'ChatGPT', 'iCloud+',
+  'Netflix', 'YouTube', 'Spotify', 'Disney+', 'Amazon Prime', 'HBO Max', 'ChatGPT', 'iCloud+',
   'Exxen', 'TOD (beIN Sports)', 'S Sport Plus', 'TV+', 'Gain', 'Apple Music', 'Claude', 'Gemini',
   'Google One', 'Microsoft 365', 'Hepsiburada Premium', 'Trendyol Plus', 'Yemeksepeti Club',
   'PlayStation Plus', 'Xbox Game Pass', 'Viu', 'iWantTFC',
 ];
+
+// Kategori renkleri (ana sayfa kartları ve analiz pastaları aynı rengi kullanır)
+export const CAT_COLORS: Record<string, string> = {
+  salary: '#2e9e5b',
+  rent_in: '#1f8a8a',
+  side: '#6aa84f',
+  invest_in: '#3d85c6',
+  housing: '#8e44ad',
+  grocery: '#e67e22',
+  bills: '#2980b9',
+  transport: '#16a085',
+  car: '#34495e',
+  fuel: '#d35400',
+  electronics: '#5dade2',
+  clothing: '#ad1457',
+  card: '#c0392b',
+  invest: '#27ae60',
+  health: '#e84393',
+  education: '#6c5ce7',
+  fun: '#f39c12',
+  leisure: '#d35d8a',
+  savings: '#1e8449',
+  subs: '#00a8c6',
+  debt: '#7f8c8d',
+  other: '#95a5a6',
+};
+export function catColor(key?: string) {
+  return (key && CAT_COLORS[key]) || '#95a5a6';
+}

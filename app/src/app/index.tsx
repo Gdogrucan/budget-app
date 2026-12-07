@@ -8,46 +8,19 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, catLabel } from '../categories';
+import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, catLabel, catColor } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
 
-const COLORS: Record<string, string> = {
-  salary: '#2e9e5b',
-  rent_in: '#1f8a8a',
-  side: '#6aa84f',
-  invest_in: '#3d85c6',
-  housing: '#8e44ad',
-  grocery: '#e67e22',
-  bills: '#2980b9',
-  transport: '#16a085',
-  car: '#34495e',
-  fuel: '#e67e22',
-  electronics: '#2980b9',
-  clothing: '#c0392b',
-  card: '#c0392b',
-  invest: '#27ae60',
-  health: '#e84393',
-  education: '#6c5ce7',
-  fun: '#f39c12',
-  leisure: '#d35d8a',
-  savings: '#1e8449',
-  subs: '#00a8c6',
-  debt: '#7f8c8d',
-  other: '#95a5a6',
-};
 function moneyShort(n: number, cur: string) {
   try {
     return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
   } catch {
     return `${Math.round(n)} ${cur}`;
   }
-}
-function catColor(key?: string) {
-  return (key && COLORS[key]) || '#95a5a6';
 }
 
 export default function Home() {
@@ -68,6 +41,15 @@ export default function Home() {
   const [inst, setInst] = useState(1); // taksit sayısı (kredi kartı)
   const [subsMore, setSubsMore] = useState(false); // abonelik listesinin tamamı
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
+
+  // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
+  function takenSubs(ym: string) {
+    const norm = (x?: string) => (x ?? '').trim().toLocaleLowerCase();
+    const skipRec = edit?.rid;
+    const fromRecs = data.recs.filter((r) => r.cat === 'subs' && r.id !== skipRec).map((r) => norm(r.tag));
+    const fromTxs = data.txs.filter((x) => x.cat === 'subs' && !x.rid && x.id !== edit?.id && x.date.startsWith(ym)).map((x) => norm(x.tag));
+    return new Set([...fromRecs, ...fromTxs].filter(Boolean));
+  }
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
   const [photo, setPhoto] = useState('');
@@ -248,6 +230,10 @@ export default function Home() {
       return;
     }
     const tg = tag.trim();
+    if ((cat || 'other') === 'subs' && tg && takenSubs(date.slice(0, 7)).has(tg.toLocaleLowerCase())) {
+      setErr(L(`${tg} zaten ekli. Değiştirmek için Abonelikler kartından aç.`, `${tg} is already added. Open it from the Subscriptions card to change it.`));
+      return;
+    }
     // Henüz gelmemiş tekrar kalemi: kuralın kendisi değişir
     if (edit?.virtual) {
       const dayNum = Number(day);
@@ -670,18 +656,25 @@ export default function Home() {
                 <>
                   <Text style={s.fieldLabel}>{L('Servis', 'Service')}</Text>
                   <View style={s.chips}>
-                    {(subsMore || (tag && !SUBS_PRESETS.slice(0, 8).includes(tag) && SUBS_PRESETS.includes(tag)) ? SUBS_PRESETS : SUBS_PRESETS.slice(0, 8)).map((x) => (
-                      <TouchableOpacity
-                        key={x}
-                        style={[s.chip, tag === x && s.chipOn]}
-                        onPress={() => {
-                          setTag(x);
-                          setSubsOther(false);
-                        }}
-                      >
-                        <Text style={[s.chipText, tag === x && s.chipTextOn]}>{x}</Text>
-                      </TouchableOpacity>
-                    ))}
+                    {(() => {
+                      const taken = takenSubs(date.slice(0, 7));
+                      return (subsMore || (tag && !SUBS_PRESETS.slice(0, 8).includes(tag) && SUBS_PRESETS.includes(tag)) ? SUBS_PRESETS : SUBS_PRESETS.slice(0, 8)).map((x) => {
+                        const has = taken.has(x.toLocaleLowerCase()) && tag !== x;
+                        return (
+                          <TouchableOpacity
+                            key={x}
+                            disabled={has}
+                            style={[s.chip, tag === x && s.chipOn, has && { opacity: 0.45 }]}
+                            onPress={() => {
+                              setTag(x);
+                              setSubsOther(false);
+                            }}
+                          >
+                            <Text style={[s.chipText, tag === x && s.chipTextOn]}>{has ? `✓ ${x}` : x}</Text>
+                          </TouchableOpacity>
+                        );
+                      });
+                    })()}
                     {!subsMore ? (
                       <TouchableOpacity style={s.chip} onPress={() => setSubsMore(true)}>
                         <Text style={s.chipText}>{L('Daha fazla ›', 'More ›')}</Text>
