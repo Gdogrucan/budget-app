@@ -9,6 +9,7 @@ import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
+import { SuggestPanel } from '../Suggest';
 
 const COLORS: Record<string, string> = {
   salary: '#2e9e5b',
@@ -24,6 +25,8 @@ const COLORS: Record<string, string> = {
   health: '#e84393',
   education: '#6c5ce7',
   fun: '#f39c12',
+  leisure: '#d35d8a',
+  savings: '#1e8449',
   subs: '#00a8c6',
   debt: '#7f8c8d',
   other: '#95a5a6',
@@ -36,7 +39,8 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec } = useStore();
+  const { data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan } = useStore();
+  const [suggest, setSuggest] = useState(false);
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
   const [edit, setEdit] = useState<Item | null>(null);
   const [day, setDay] = useState('');
@@ -281,6 +285,13 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity style={[s.sugBtn, suggest && s.sugBtnOn]} onPress={() => setSuggest(!suggest)}>
+          <Text style={[s.sugText, suggest && { color: 'white' }]}>
+            {suggest ? L('Öneriyi gizle', 'Hide suggestion') : L('💡 Öner', '💡 Suggest')}
+          </Text>
+        </TouchableOpacity>
+        {suggest && <SuggestPanel items={items} plan={data.plan} setPlan={setPlan} currency={data.currency} lang={lang} />}
+
         {income > 0 && (
           <Text style={s.legend}>
             {L('⚠ = toplam gelirin %30\'undan büyük gider', '⚠ = expense over 30% of total income')}
@@ -432,6 +443,9 @@ const s = StyleSheet.create({
   mid: { color: 'white', fontSize: 18, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
+  sugBtn: { marginTop: 10, padding: 12, borderRadius: 12, alignItems: 'center', borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed', backgroundColor: '#f3efff' },
+  sugBtnOn: { backgroundColor: '#6c4fd8', borderStyle: 'solid' },
+  sugText: { color: '#6c4fd8', fontWeight: '700', fontSize: 16 },
   legend: { fontSize: 12, color: '#d35400', marginTop: 12 },
   cols: { flexDirection: 'row', gap: 8, marginTop: 14, alignItems: 'flex-start' },
   col: { flex: 1 },

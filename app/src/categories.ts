@@ -18,10 +18,17 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'health', en: 'Health', tr: 'Sağlık' },
   { key: 'education', en: 'Education', tr: 'Eğitim' },
   { key: 'fun', en: 'Entertainment', tr: 'Eğlence' },
+  { key: 'leisure', en: 'Leisure & travel', tr: 'Gezi / Keyif' },
+  { key: 'savings', en: 'Savings', tr: 'Birikim' },
   { key: 'subs', en: 'Subscriptions', tr: 'Abonelikler' },
   { key: 'debt', en: 'Loans & debt', tr: 'Borç / Kredi' },
   { key: 'other', en: 'Other', tr: 'Diğer' },
 ];
+
+// Öneri: sabit gelir ve giderlerden sonra kalan paranın bu kalemlere yüzdeyle dağıtımı.
+// Kullanıcı yüzdeleri değiştirebilir; toplam 100'ü geçemez.
+export const PLAN_CATS = ['grocery', 'fun', 'leisure', 'savings'];
+export const DEFAULT_PLAN: Record<string, number> = { grocery: 40, fun: 15, leisure: 15, savings: 30 };
 
 export function catLabel(key: string | undefined, lang: string): string {
   if (!key) return '';

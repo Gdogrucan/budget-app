@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import i18n from './i18n';
-import { catLabel } from './categories';
+import { catLabel, DEFAULT_PLAN, PLAN_CATS } from './categories';
 
 export type Tx = {
   id: string;
@@ -40,7 +40,17 @@ export type Asset = {
   manual?: number; // elle girilen güncel fiyat (cur cinsinden)
   by: string;
 };
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[] };
+export type Plan = Record<string, number>; // kalem -> yüzde
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan };
+
+function cleanPlan(p: unknown): Plan {
+  const out: Plan = {};
+  for (const k of PLAN_CATS) {
+    const v = (p as Plan | undefined)?.[k];
+    out[k] = typeof v === 'number' && isFinite(v) && v >= 0 ? v : DEFAULT_PLAN[k];
+  }
+  return out;
+}
 type Ctx = {
   data: Data;
   loaded: boolean;
@@ -56,6 +66,7 @@ type Ctx = {
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;
+  setPlan: (p: Plan) => void;
 };
 
 const KEY = 'budget-data-v1';
@@ -162,7 +173,15 @@ function applyRecs(d: Data): Data {
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [data, setData] = useState<Data>({ lang: i18n.language, currency: 'USD', me: '', txs: [], recs: [], assets: [] });
+  const [data, setData] = useState<Data>({
+    lang: i18n.language,
+    currency: 'USD',
+    me: '',
+    txs: [],
+    recs: [],
+    assets: [],
+    plan: { ...DEFAULT_PLAN },
+  });
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -178,6 +197,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '' })),
               recs: d.recs ?? [],
               assets: d.assets ?? [],
+              plan: cleanPlan(d.plan),
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -224,6 +244,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setData((d) => ({ ...d, lang: l }));
     },
     setMe: (name) => setData((d) => ({ ...d, me: name })),
+    setPlan: (p) => setData((d) => ({ ...d, plan: cleanPlan(p) })),
   };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
