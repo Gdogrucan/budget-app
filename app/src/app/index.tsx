@@ -12,7 +12,8 @@ import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
-import { pickReceipt, deleteReceipt } from '../receipts';
+import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
+import { DocThumb } from '../DocThumb';
 
 const COLORS: Record<string, string> = {
   salary: '#2e9e5b',
@@ -159,16 +160,22 @@ export default function Home() {
     close();
   }
 
-  async function addPhoto() {
+  // Belge ekle: galeriden fotoğraf ya da dosyalardan PDF (e-fatura)
+  async function addDoc(kind: 'image' | 'pdf') {
     setErr('');
     try {
-      const uri = await pickReceipt();
+      const uri = kind === 'pdf' ? (await pickPdf())?.uri : await pickReceipt();
       if (!uri) return;
       if (photo && photo !== (edit?.photo ?? '')) deleteReceipt(photo);
       setPhoto(uri);
     } catch (e) {
-      setErr(L('Fotoğraf eklenemedi', 'Could not add the photo') + ': ' + String(e));
+      setErr(L('Belge eklenemedi', 'Could not add the document') + ': ' + String(e instanceof Error ? e.message : e));
     }
+  }
+
+  function openDoc(uri: string) {
+    if (isPdfDoc(uri)) openPdf(uri).catch(() => {});
+    else setViewPhoto(uri);
   }
 
   // Harcama önerisi onaylanınca kalemler o aya gider olarak yazılır (tekrar onaylanırsa eskileri yenilenir)
@@ -622,15 +629,15 @@ export default function Home() {
               )}
               {!edit?.virtual && !(repeat && !editRec) ? (
                 <>
-                  <Text style={s.fieldLabel}>{L('Fiş / fatura (isteğe bağlı)', 'Receipt / bill (optional)')}</Text>
+                  <Text style={s.fieldLabel}>{L('Belge: fiş, fatura (isteğe bağlı)', 'Document: receipt, bill (optional)')}</Text>
                   {photo ? (
                     <View style={s.photoRow}>
-                      <TouchableOpacity onPress={() => setViewPhoto(photo)}>
-                        <Image source={{ uri: photo }} style={s.thumb} />
+                      <TouchableOpacity onPress={() => openDoc(photo)}>
+                        <DocThumb uri={photo} />
                       </TouchableOpacity>
                       <View style={{ flex: 1, gap: 8 }}>
-                        <TouchableOpacity style={s.photoBtn} onPress={addPhoto}>
-                          <Text style={s.photoBtnText}>{L('Değiştir', 'Replace')}</Text>
+                        <TouchableOpacity style={s.photoBtn} onPress={() => openDoc(photo)}>
+                          <Text style={s.photoBtnText}>{L('Aç', 'Open')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[s.photoBtn, { borderColor: '#c0392b' }]}
@@ -644,9 +651,14 @@ export default function Home() {
                       </View>
                     </View>
                   ) : (
-                    <TouchableOpacity style={[s.photoBtn, { marginTop: 8 }]} onPress={addPhoto}>
-                      <Text style={s.photoBtnText}>{L('🖼 Galeriden fotoğraf ekle', '🖼 Add photo from gallery')}</Text>
-                    </TouchableOpacity>
+                    <View style={[s.row, { marginTop: 8 }]}>
+                      <TouchableOpacity style={[s.photoBtn, { flex: 1 }]} onPress={() => addDoc('image')}>
+                        <Text style={s.photoBtnText}>{L('🖼 Fotoğraf', '🖼 Photo')}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={[s.photoBtn, { flex: 1 }]} onPress={() => addDoc('pdf')}>
+                        <Text style={s.photoBtnText}>{L('📄 PDF', '📄 PDF')}</Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </>
               ) : null}

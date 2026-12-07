@@ -20,6 +20,11 @@ export default function Settings() {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>{t('settings.title')}</Text>
+        <Text style={s.dataNote}>
+          {lang === 'tr'
+            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Kaybolmaması için telefonunun iCloud ya da Google yedeği açık olsun.'
+            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Keep your phone\'s iCloud or Google backup on so you don\'t lose them.'}
+        </Text>
 
         <Text style={s.h2}>{t('settings.name')}</Text>
         <TextInput
@@ -106,6 +111,7 @@ export default function Settings() {
 const s = StyleSheet.create({
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   h2: { fontSize: 16, fontWeight: '600', color: '#0B1F4B', marginTop: 20, marginBottom: 8 },
+  dataNote: { fontSize: 12, color: '#5b6785', backgroundColor: '#eef2fb', borderRadius: 10, padding: 10, marginTop: 4 },
   hint: { fontSize: 12, color: '#7a859f', marginTop: -4, marginBottom: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { backgroundColor: 'white', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, fontSize: 16 },

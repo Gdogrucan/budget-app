@@ -1,5 +1,5 @@
 {
-  "tabs": { "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
+  "tabs": { "documents": "Belgeler", "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
   "home": {
     "title": "Bu ay",
     "income": "Gelir",
