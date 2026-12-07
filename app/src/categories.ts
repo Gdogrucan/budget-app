@@ -12,7 +12,7 @@ export const INCOME_CATS: CatDef[] = [
 // Sabit'te tür zorunlu (kira, kredi, fatura... sabit gider hesabı buna dayanır); diğerlerinde isteğe bağlı.
 export type Group = { key: string; tr: string; en: string; color: string; subs: string[]; subRequired?: boolean };
 export const GROUPS: Group[] = [
-  { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'bills', 'subs', 'education', 'loan_fee'], subRequired: true },
+  { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'bills', 'subs', 'education', 'loan_fee'], subRequired: true },
   { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
   { key: 'joy', tr: 'Keyif', en: 'Leisure', color: '#e84393', subs: ['travel', 'leisure', 'fun', 'dining'] },
   { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: ['savings', 'invest'] },
@@ -23,6 +23,8 @@ export const GROUPS: Group[] = [
 export const EXPENSE_CATS: CatDef[] = [
   { key: 'housing', en: 'Rent & housing', tr: 'Kira / Konut' },
   { key: 'debt', en: 'Loan', tr: 'Kredi' },
+  { key: 'advance', en: 'Cash advance', tr: 'Nakit avans' },
+  { key: 'advance_in', en: 'Cash advance', tr: 'Nakit avans' }, // gelir tarafı: çekilen nakit (formda seçilmez)
   { key: 'bills', en: 'Bills', tr: 'Faturalar' },
   { key: 'subs', en: 'Subscriptions', tr: 'Abonelikler' },
   { key: 'education', en: 'Education', tr: 'Eğitim' },
@@ -55,7 +57,9 @@ export function groupOf(key?: string): string {
 // Kullanıcı yüzdeleri değiştirebilir; toplam 100'ü geçemez.
 export const PLAN_CATS = ['life', 'joy', 'save'];
 // Sabit gider türleri: tutarı ve vadesi belli, kaçınılmaz ödemeler. Sadece bunlarda 'Her ay tekrarla' çıkar.
-export const FIXED_CATS = ['housing', 'bills', 'subs', 'debt', 'education'];
+export const FIXED_CATS = ['housing', 'bills', 'subs', 'debt', 'advance', 'education'];
+// Taksitleri kendiliğinden gelen borçlar (kredi, kredi kartından nakit avans)
+export const LOAN_CATS = ['debt', 'advance'];
 export const DEFAULT_PLAN: Record<string, number> = { life: 60, joy: 20, save: 20, extra: 30 };
 // Ekstra gelir (tekrarlanmayan gelir): yüzde 'extra' kadarı harcama kutularına eklenir, kalanı yatırım önerisi olur
 export const EXTRA_KEY = 'extra';
@@ -84,9 +88,10 @@ const INCOME_COLORS: Record<string, string> = {
   rent_in: '#1f8a8a',
   side: '#6aa84f',
   invest_in: '#3d85c6',
+  advance_in: '#d4ac0d',
 };
 const SUB_COLORS: Record<string, string> = {
-  housing: '#8e44ad', debt: '#5b2c6f', bills: '#a569bd', subs: '#00a8c6', education: '#6c5ce7', loan_fee: '#4a235a',
+  housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', bills: '#a569bd', subs: '#00a8c6', education: '#6c5ce7', loan_fee: '#4a235a',
   grocery: '#e67e22', fuel: '#d35400', transport: '#f5b041', health: '#ca6f1e', clothing: '#eb984e', electronics: '#a04000', car: '#784212',
   travel: '#e84393', leisure: '#f1948a', fun: '#c0392b', dining: '#ff7675',
   savings: '#1e8449', invest: '#27ae60',

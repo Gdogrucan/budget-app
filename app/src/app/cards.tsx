@@ -19,6 +19,14 @@ export default function Cards() {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx } = useStore();
   const cur = data.currency;
+  // Kartın içindeki küçük kutular için kuruşsuz
+  const fmt0 = (n: number) => {
+    try {
+      return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+    } catch {
+      return `${Math.round(n)} ${cur}`;
+    }
+  };
 
   const [form, setForm] = useState<Form | null>(null); // kart ekle / düzenle
   const [editId, setEditId] = useState<string | null>(null);
@@ -27,6 +35,7 @@ export default function Cards() {
   const [amount, setAmount] = useState('');
   const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
   const [err, setErr] = useState('');
+  const [showAllTx, setShowAllTx] = useState(false);
 
   const open = data.cards.find((c) => c.id === openId) ?? null;
 
@@ -34,8 +43,8 @@ export default function Cards() {
   const now = today();
   const loanMap: Record<string, { bank: string; n: number; monthly: number; left: number; rest: number; next?: string; last: string }> = {};
   for (const x of data.txs) {
-    if (x.cat !== 'debt' || !x.inst) continue;
-    const g = (loanMap[x.inst.g] ??= { bank: x.tag || L('Kredi', 'Loan'), n: x.inst.n, monthly: x.amount, left: 0, rest: 0, last: x.date });
+    if ((x.cat !== 'debt' && x.cat !== 'advance') || !x.inst) continue;
+    const g = (loanMap[x.inst.g] ??= { bank: (x.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : '') + (x.tag || L('Kredi', 'Loan')), n: x.inst.n, monthly: x.amount, left: 0, rest: 0, last: x.date });
     if (x.date > g.last) g.last = x.date;
     if (x.date >= now) {
       g.left += 1;
@@ -126,7 +135,7 @@ export default function Cards() {
     const st = cardStat(data, c);
     const credit = c.kind === 'credit';
     return (
-      <TouchableOpacity key={c.id} style={[s.card, { backgroundColor: credit ? '#0B1F4B' : '#0f5c55' }]} onPress={() => setOpenId(c.id)} activeOpacity={0.85}>
+      <TouchableOpacity key={c.id} style={[s.card, { backgroundColor: credit ? '#0B1F4B' : '#0f5c55' }]} onPress={() => { setOpenId(c.id); setShowAllTx(false); }} activeOpacity={0.85}>
         <View style={s.cardTop}>
           <Text style={s.bank} numberOfLines={1}>
             {c.bank}
@@ -166,7 +175,14 @@ export default function Cards() {
   }
 
   const openTxs = open
-    ? data.txs.filter((x) => x.pay === open.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 30)
+    ? (() => {
+        // Önce bugüne kadar olanlar (en yenisi üstte), sonra gelecek taksitler (en yakını önce)
+        const all = data.txs.filter((x) => x.pay === open.id);
+        const t = today();
+        const past = all.filter((x) => x.date <= t).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+        const future = all.filter((x) => x.date > t).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        return [...past, ...future];
+      })()
     : [];
   const openPays = open ? data.cardPays.filter((x) => x.cardId === open.id).slice(0, 10) : [];
   const st = open ? cardStat(data, open) : null;
@@ -218,7 +234,7 @@ export default function Cards() {
                 </View>
               </View>
             ))}
-            <Text style={s.loanNote}>{L('Kredi eklemek için Ana sayfa → Gider → Borç / Kredi.', 'To add a loan: Home → Expense → Loans & debt.')}</Text>
+            <Text style={s.loanNote}>{L('Kredi ya da nakit avans eklemek için: Ana sayfa → Gider → Sabit → Kredi / Nakit avans.', 'To add a loan or cash advance: Home → Expense → Fixed → Loan / Cash advance.')}</Text>
           </>
         ) : null}
       </ScrollView>
@@ -285,40 +301,59 @@ export default function Cards() {
       </Modal>
 
       {/* Kart detayı */}
-      <Modal visible={open !== null && form === null} transparent animationType="slide" onRequestClose={() => { setOpenId(null); setAction(null); }}>
-        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+      <Modal visible={open !== null && form === null} transparent animationType="fade" onRequestClose={() => { setOpenId(null); setAction(null); }}>
+        <KeyboardAvoidingView style={s.backdropCenter} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.pop}>
             <ScrollView keyboardShouldPersistTaps="handled">
               {open && st ? (
                 <>
-                  <Text style={s.sheetTitle}>
-                    {open.bank}
-                    {open.name ? ` · ${open.name}` : ''}
-                  </Text>
-                  {open.kind === 'credit' ? (
-                    <View style={s.grid}>
-                      {[
-                        [L('Kalan limit', 'Available'), money(st.available, cur)],
-                        [L('Kullanılan', 'Used'), money(st.used, cur)],
-                        [L('Son ekstre', 'Last statement'), money(st.lastStatement, cur)],
-                        [L('Ödenecek', 'To pay'), money(st.toPay, cur)],
-                        [L('Son ödeme', 'Due'), `${showDate(st.due)}${st.toPay > 0 ? (st.daysToDue >= 0 ? L(` · ${st.daysToDue} gün`, ` · ${st.daysToDue} d`) : L(' · gecikti', ' · overdue')) : ''}`],
-                        [L('Bu dönem', 'This period'), `${money(st.openPeriod, cur)} · ${L('kesim', 'cut')} ${showDate(st.nextCut)}`],
-                      ].map(([k, v]) => (
-                        <View key={k} style={s.cell}>
-                          <Text style={s.cellK}>{k}</Text>
-                          <Text style={s.cellV}>{v}</Text>
+                  {/* Kartın kendisi: aynı renk ve düzen, içinde temel bilgiler */}
+                  <View style={[s.face, { backgroundColor: open.kind === 'credit' ? '#0B1F4B' : '#0f5c55' }]}>
+                    <View style={s.cardTop}>
+                      <Text style={s.bank} numberOfLines={1}>
+                        {open.bank}
+                        {open.name ? <Text style={s.cardName}> · {open.name}</Text> : null}
+                      </Text>
+                      <TouchableOpacity onPress={() => { setOpenId(null); setAction(null); }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Text style={s.faceX}>×</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {open.kind === 'credit' ? (
+                      <>
+                        <Text style={s.lbl}>{L('Kalan limit', 'Available')}</Text>
+                        <Text style={[s.big, st.available < 0 && { color: '#ff6b6b' }]}>{money(st.available, cur)}</Text>
+                        <View style={s.track}>
+                          <View style={{ width: `${Math.min(100, st.ratio * 100)}%`, height: '100%', backgroundColor: limitColor(st.ratio), borderRadius: 4 }} />
                         </View>
-                      ))}
-                    </View>
-                  ) : (
-                    <View style={s.grid}>
-                      <View style={s.cell}>
-                        <Text style={s.cellK}>{L('Bakiye', 'Balance')}</Text>
-                        <Text style={s.cellV}>{money(st.balance, cur)}</Text>
-                      </View>
-                    </View>
-                  )}
+                        <Text style={s.small}>
+                          {L('Limit', 'Limit')} {money(open.limit ?? 0, cur)} · {L('kullanılan', 'used')} {money(st.used, cur)}
+                        </Text>
+                        <View style={s.faceRow}>
+                          <View style={s.faceCell}>
+                            <Text style={s.faceK}>{L('Ödenecek', 'To pay')}</Text>
+                            <Text style={s.faceV} numberOfLines={1} adjustsFontSizeToFit>{fmt0(st.toPay)}</Text>
+                          </View>
+                          <View style={s.faceCell}>
+                            <Text style={s.faceK}>{L('Son ödeme', 'Due')}</Text>
+                            <Text style={[s.faceV, st.toPay > 0 && st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
+                              {showDate(st.due).slice(0, 5)}
+                              {st.toPay > 0 ? (st.daysToDue >= 0 ? L(` · ${st.daysToDue} gün`, ` · ${st.daysToDue}d`) : L(' · gecikti', ' · late')) : ''}
+                            </Text>
+                          </View>
+                          <View style={s.faceCell}>
+                            <Text style={s.faceK}>{L('Bu dönem', 'This period')}</Text>
+                            <Text style={s.faceV} numberOfLines={1} adjustsFontSizeToFit>{fmt0(st.openPeriod)}</Text>
+                          </View>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={s.lbl}>{L('Bakiye', 'Balance')}</Text>
+                        <Text style={[s.big, st.balance < 0 && { color: '#ff6b6b' }]}>{money(st.balance, cur)}</Text>
+                      </>
+                    )}
+                  </View>
+                  <View style={{ padding: 16 }}>
 
                   {action ? (
                     <View style={s.actionBox}>
@@ -376,7 +411,7 @@ export default function Cards() {
 
                   <Text style={s.section}>{L('Bu kartla yapılanlar', 'On this card')}</Text>
                   {openTxs.length === 0 ? <Text style={s.small2}>{L('Henüz harcama yok', 'Nothing yet')}</Text> : null}
-                  {openTxs.map((x) => (
+                  {(showAllTx ? openTxs : openTxs.slice(0, 5)).map((x) => (
                     <View key={x.id} style={s.line}>
                       <Text style={s.lineDate}>{showDate(x.date)}</Text>
                       <Text style={s.lineText} numberOfLines={1}>
@@ -387,6 +422,11 @@ export default function Cards() {
                       <Text style={[s.lineAmt, x.type === 'income' && { color: '#2e9e5b' }]}>{money(x.amount, cur)}</Text>
                     </View>
                   ))}
+                  {openTxs.length > 5 && !showAllTx ? (
+                    <TouchableOpacity onPress={() => setShowAllTx(true)} style={{ paddingVertical: 8 }}>
+                      <Text style={s.more}>{L(`Tümünü gör (${openTxs.length}) ›`, `See all (${openTxs.length}) ›`)}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {openPays.length ? <Text style={s.section}>{L('Ödemeler', 'Payments')}</Text> : null}
                   {openPays.map((p) => (
                     <View key={p.id} style={s.line}>
@@ -421,6 +461,7 @@ export default function Cards() {
                       <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kapat', 'Close')}</Text>
                     </TouchableOpacity>
                   </View>
+                  </View>
                 </>
               ) : null}
             </ScrollView>
@@ -448,6 +489,15 @@ const s = StyleSheet.create({
   track: { height: 8, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4, marginTop: 8, overflow: 'hidden' },
   small: { color: '#c9d3ee', fontSize: 12, marginTop: 6 },
   due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
+  backdropCenter: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 14 },
+  pop: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden', maxHeight: '90%' },
+  face: { padding: 18, borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
+  faceX: { color: '#c9d3ee', fontSize: 22, fontWeight: '700', paddingLeft: 8 },
+  faceRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  faceCell: { flex: 1, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 10, padding: 8 },
+  faceK: { color: '#aab6d6', fontSize: 10, fontWeight: '700' },
+  faceV: { color: 'white', fontSize: 13, fontWeight: '700', marginTop: 2 },
+  more: { color: '#6c4fd8', fontWeight: '700', fontSize: 13 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%' },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 10 },

@@ -44,6 +44,8 @@ export default function Home() {
   const [subsMore, setSubsMore] = useState(false); // abonelik listesinin tamamı
   const [loanN, setLoanN] = useState(''); // kredi: toplam taksit
   const [loanK, setLoanK] = useState('1'); // kredi: kaçıncı taksitte
+  const [advCash, setAdvCash] = useState(''); // nakit avans: çekilen tutar (gelir olarak yazılır)
+  const [instText, setInstText] = useState(''); // kart taksiti: elle yazılan sayı
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
@@ -132,7 +134,9 @@ export default function Home() {
   // Düzenlenen kaydın hâlâ çalışan tekrar kuralı (varsa)
   const editRec = edit?.rid ? data.recs.find((r) => r.id === edit.rid) : undefined;
   // Yeni kredi girişi: Borç/Kredi seçilince taksit bilgileri sorulur
-  const loanMode = modal === 'expense' && cat === 'debt' && !edit;
+  const loanMode = modal === 'expense' && (cat === 'debt' || cat === 'advance') && !edit;
+  const isAdvance = cat === 'advance';
+  const creditCards = data.cards.filter((c) => c.kind === 'credit');
   // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
 
@@ -169,6 +173,8 @@ export default function Home() {
     setSubsOther(false);
     setLoanN('');
     setLoanK('1');
+    setAdvCash('');
+    setInstText('');
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -267,7 +273,12 @@ export default function Home() {
       if (loanMode) {
         const total = Number(loanN);
         const at = Number(loanK || '1');
-        if (!tg) {
+        const advCard = isAdvance ? creditCards.find((c) => c.id === pay) : undefined;
+        if (isAdvance && !advCard) {
+          setErr(L('Nakit avansı çektiğin kredi kartını seç', 'Pick the credit card you took the advance from'));
+          return;
+        }
+        if (!isAdvance && !tg) {
           setErr(L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
           return;
         }
@@ -279,7 +290,15 @@ export default function Home() {
           setErr(L(`Kaçıncı taksitte olduğun 1 ile ${total} arasında olmalı`, `Current installment must be between 1 and ${total}`));
           return;
         }
-        addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p }, total, at);
+        if (isAdvance && advCard) {
+          const bank = advCard.bank + (advCard.name ? ` ${advCard.name}` : '');
+          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id }, total, at);
+          // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
+          const cash = parseNum(advCash, lang);
+          if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date });
+        } else {
+          addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p }, total, at);
+        }
         const k0 = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
@@ -735,11 +754,43 @@ export default function Home() {
                   <Text style={s.loanHint}>
                     {L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
                   </Text>
-                  <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
-                  <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                  {isAdvance ? (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Hangi kredi kartından?', 'From which credit card?')}</Text>
+                      {creditCards.length ? (
+                        <View style={s.chips}>
+                          {creditCards.map((c) => (
+                            <TouchableOpacity key={c.id} style={[s.chip, pay === c.id && s.chipOn]} onPress={() => setPay(c.id)}>
+                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{c.bank + (c.name ? ` ${c.name}` : '')}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      ) : (
+                        <Text style={s.note}>{L('Önce Kartlar sekmesinden kredi kartını ekle.', 'Add the credit card in the Cards tab first.')}</Text>
+                      )}
+                      <Text style={s.fieldLabel}>{L('Çekilen nakit (yeni çektiysen)', 'Cash received (if just taken)')}</Text>
+                      <TextInput style={s.input} value={advCash} onChangeText={setAdvCash} keyboardType="decimal-pad" placeholder="20000" />
+                      <Text style={s.note}>
+                        {L('Çekilen para gelir olarak yazılır. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as income. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
+                      <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                    </>
+                  )}
+                  <Text style={s.fieldLabel}>{L('Toplam taksit', 'Total installments')}</Text>
+                  <View style={[s.chips, { marginBottom: 6 }]}>
+                    {(isAdvance ? [3, 6, 9, 12] : [12, 24, 36, 48]).map((k) => (
+                      <TouchableOpacity key={k} style={[s.chip, loanN === String(k) && s.chipOn]} onPress={() => setLoanN(String(k))}>
+                        <Text style={[s.chipText, loanN === String(k) && s.chipTextOn]}>{k}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
                   <View style={s.chips}>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.fieldLabel}>{L('Toplam taksit', 'Total installments')}</Text>
+                      <Text style={s.fieldLabel}>{L('Ya da yaz', 'Or type')}</Text>
                       <TextInput style={s.input} value={loanN} onChangeText={setLoanN} keyboardType="number-pad" placeholder="36" maxLength={3} />
                     </View>
                     <View style={{ flex: 1 }}>
@@ -874,18 +925,32 @@ export default function Home() {
                         <>
                           <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
                           <View style={s.chips}>
-                            {[1, 2, 3, 4, 6, 9, 12].map((k) => (
+                            {[1, 3, 6, 9, 12, 18, 24, 36].map((k) => (
                               <TouchableOpacity
                                 key={k}
-                                style={[s.chip, inst === k && s.chipOn]}
+                                style={[s.chip, inst === k && !instText && s.chipOn]}
                                 onPress={() => {
                                   setInst(k);
+                                  setInstText('');
                                   if (k > 1) setRepeat(false);
                                 }}
                               >
-                                <Text style={[s.chipText, inst === k && s.chipTextOn]}>{k === 1 ? L('Tek çekim', 'Single') : String(k)}</Text>
+                                <Text style={[s.chipText, inst === k && !instText && s.chipTextOn]}>{k === 1 ? L('Tek çekim', 'Single') : String(k)}</Text>
                               </TouchableOpacity>
                             ))}
+                            <TextInput
+                              style={[s.instInput, instText ? { borderColor: '#0B1F4B', borderWidth: 2 } : null]}
+                              value={instText}
+                              onChangeText={(v) => {
+                                const d = v.replace(/[^0-9]/g, '');
+                                setInstText(d);
+                                const k = Number(d);
+                                setInst(Number.isInteger(k) && k >= 1 && k <= 60 ? k : 1);
+                              }}
+                              keyboardType="number-pad"
+                              placeholder={L('Diğer', 'Other')}
+                              maxLength={2}
+                            />
                           </View>
                           {inst > 1 ? (
                             <Text style={s.note}>
@@ -1054,6 +1119,7 @@ const s = StyleSheet.create({
   planNoteText: { fontSize: 11, color: '#4a3d8f', lineHeight: 15 },
   redoBtn: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#6c4fd8' },
   redoText: { color: 'white', fontWeight: '700', fontSize: 12 },
+  instInput: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 18, paddingVertical: 6, paddingHorizontal: 12, width: 70, fontSize: 14, textAlign: 'center' },
   loanBox: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#f4f6fb' },
   loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
