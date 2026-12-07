@@ -302,7 +302,12 @@ export default function Home() {
                 <Text style={s.sub}>{monthName(target)}</Text>
               )}
             </View>
-            <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} />
+            <View style={{ alignItems: 'flex-start' }}>
+              <View style={{ alignSelf: 'center' }}>
+                <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={70} />
+              </View>
+              <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
+            </View>
           </View>
           <View style={s.row}>
             <View style={s.half}>
@@ -312,7 +317,6 @@ export default function Home() {
               <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
             </View>
             <View style={s.half}>
-              <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
               <Text style={s.label}>{t('home.expenses')}</Text>
               <Text style={s.mid}>{money(expense, data.currency)}</Text>
               <Text style={s.small}>{L('Sabit gider', 'Fixed expenses')}</Text>
@@ -517,9 +521,9 @@ const s = StyleSheet.create({
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
   label: { color: '#aab6d6', fontSize: 13 },
-  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 6 },
   big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 4 },
-  sub: { color: '#FFD60A', fontSize: 13, marginBottom: 14 },
+  sub: { color: '#FFD60A', fontSize: 12, marginBottom: 14 },
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
   mid: { color: 'white', fontSize: 18, fontWeight: '600' },
