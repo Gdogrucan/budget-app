@@ -75,6 +75,13 @@ export default function Home() {
   const items = monthItems(data, target);
   const incItems = items.filter((x) => x.type === 'income');
   const expItems = items.filter((x) => x.type === 'expense');
+  // Onaylanmış bütçesi olan kalemlerin harcamaları, bütçe kartının hemen arkasında, içeriden başlayarak dizilir
+  const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
+  const expCards: Item[] = [];
+  for (const x of expItems) {
+    if (x.fromPlan) expCards.push(x, ...expItems.filter((y) => !y.fromPlan && y.cat === x.cat));
+    else if (!planCats.has(x.cat)) expCards.push(x);
+  }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   const expense = expItems.reduce((s, x) => s + x.amount, 0);
   const left = income - expense;
@@ -276,7 +283,7 @@ export default function Home() {
         key={item.id}
         activeOpacity={0.7}
         onPress={() => openEdit(item)}
-        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}
+        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, !item.fromPlan && planCats.has(item.cat) && s.cUnder]}
       >
         <TouchableOpacity onPress={() => remove(item)} style={s.cDel} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={{ fontSize: 16, color: '#999' }}>×</Text>
@@ -291,7 +298,8 @@ export default function Home() {
             </Text>
           </View>
         ) : null}
-        <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
+        {item.fromPlan ? <Text style={s.cKalan}>{L('Kalan bütçe', 'Budget left')}</Text> : null}
+        <Text style={[s.cAmt, item.fromPlan && { marginTop: 0 }, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
         {item.fromPlan && item.budget !== undefined ? (
           <Text style={[s.cShare, (item.spent ?? 0) > item.budget && { color: '#c0392b' }]}>
             {L(`Bütçe ${money(item.budget, data.currency)} · harcanan ${money(item.spent ?? 0, data.currency)}`, `Budget ${money(item.budget, data.currency)} · spent ${money(item.spent ?? 0, data.currency)}`)}
@@ -417,7 +425,7 @@ export default function Home() {
               />
             )}
             {expItems.length === 0 && <Text style={s.empty}>—</Text>}
-            {expItems.map(card)}
+            {expCards.map(card)}
           </View>
         </View>
       </ScrollView>
@@ -607,6 +615,8 @@ const s = StyleSheet.create({
   pill: { alignSelf: 'flex-start', borderRadius: 10, paddingVertical: 2, paddingHorizontal: 8, marginTop: 4, maxWidth: '100%' },
   pillText: { fontSize: 12, fontWeight: '600' },
   cAmt: { fontSize: 16, fontWeight: '700', marginTop: 6 },
+  cUnder: { marginLeft: 12 },
+  cKalan: { fontSize: 11, color: '#7a859f', marginTop: 6 },
   cShare: { fontSize: 12, fontWeight: '600', color: '#5b6785', marginTop: 2 },
   cMeta: { fontSize: 11, color: '#7a859f', marginTop: 2 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
