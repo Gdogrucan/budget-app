@@ -296,16 +296,19 @@ export default function Home() {
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {money(left, data.currency)}
               </Text>
+            </View>
+            <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={70} />
+          </View>
+          {/* Günlük harcama solda; "Gelirin dağılımı" sağda, Gider sütunuyla aynı sol hizada */}
+          <View style={[s.row, { marginBottom: 12 }]}>
+            <View style={s.half}>
               {off === 0 ? (
                 <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
               ) : (
                 <Text style={s.sub}>{monthName(target)}</Text>
               )}
             </View>
-            <View style={{ alignItems: 'flex-start' }}>
-              <View style={{ alignSelf: 'center' }}>
-                <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={70} />
-              </View>
+            <View style={s.half}>
               <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
             </View>
           </View>
@@ -521,9 +524,9 @@ const s = StyleSheet.create({
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
   label: { color: '#aab6d6', fontSize: 13 },
-  topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 6 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
   big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 4 },
-  sub: { color: '#FFD60A', fontSize: 12, marginBottom: 14 },
+  sub: { color: '#FFD60A', fontSize: 13 },
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
   mid: { color: 'white', fontSize: 18, fontWeight: '600' },
