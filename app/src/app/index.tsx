@@ -10,6 +10,7 @@ import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, SUBS_PRESETS, catLabel, catColor } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
+import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
@@ -29,6 +30,7 @@ export default function Home() {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { addInstallments, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
+  const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
   const [edit, setEdit] = useState<Item | null>(null);
@@ -499,6 +501,9 @@ export default function Home() {
               <Text style={[s.tabText, off === x.off && s.tabTextOn]}>{x.label}</Text>
             </TouchableOpacity>
           ))}
+          <TouchableOpacity style={s.analysisBtn} onPress={() => setShowAnalysis(true)}>
+            <Text style={s.analysisText}>📊 {L('Analiz', 'Analysis')}</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={s.card}>
@@ -902,6 +907,10 @@ export default function Home() {
         </View>
       </Modal>
 
+      <Modal visible={showAnalysis} animationType="slide" onRequestClose={() => setShowAnalysis(false)}>
+        {showAnalysis ? <AnalysisView start={target} onClose={() => setShowAnalysis(false)} /> : null}
+      </Modal>
+
       <Modal visible={viewPhoto !== ''} transparent animationType="fade" onRequestClose={() => setViewPhoto('')}>
         <TouchableOpacity style={s.viewer} activeOpacity={1} onPress={() => setViewPhoto('')}>
           {viewPhoto ? <Image source={{ uri: viewPhoto }} style={s.viewerImg} resizeMode="contain" /> : null}
@@ -917,6 +926,8 @@ const s = StyleSheet.create({
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'white', borderWidth: 1.5, borderColor: '#0B1F4B' },
   tabOn: { backgroundColor: '#0B1F4B' },
+  analysisBtn: { marginLeft: 'auto', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 18, backgroundColor: '#6c4fd8' },
+  analysisText: { color: 'white', fontWeight: '700', fontSize: 14 },
   tabText: { color: '#0B1F4B', fontSize: 14, fontWeight: '700' },
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
