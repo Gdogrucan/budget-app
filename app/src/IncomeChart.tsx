@@ -77,7 +77,7 @@ export function IncomeLegend({ income, fixed, other, currency, lang }: P & { cur
         {PARTS.map((p) => (
           <View key={p.key} style={s.item}>
             <View style={[s.dot, { backgroundColor: p.color }]} />
-            <Text style={s.itemText}>
+            <Text style={s.itemText} numberOfLines={1}>
               {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
             </Text>
           </View>
@@ -94,13 +94,13 @@ export function IncomeLegend({ income, fixed, other, currency, lang }: P & { cur
 
 const s = StyleSheet.create({
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  centerPct: { color: 'white', fontSize: 15, fontWeight: '800' },
-  centerLbl: { color: '#aab6d6', fontSize: 10, marginTop: -2 },
+  centerPct: { color: 'white', fontSize: 12, fontWeight: '800' },
+  centerLbl: { color: '#aab6d6', fontSize: 8, marginTop: -2 },
   legend: {},
   title: { color: '#aab6d6', fontSize: 12, fontWeight: '700', marginBottom: 3 },
   legendRow: { gap: 2 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  itemText: { color: '#aab6d6', fontSize: 12 },
+  itemText: { color: '#aab6d6', fontSize: 11, flexShrink: 1 },
   warn: { color: '#ff6b6b', fontSize: 12, fontWeight: '600', marginTop: 4 },
 });

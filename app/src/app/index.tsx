@@ -33,6 +33,13 @@ const COLORS: Record<string, string> = {
   debt: '#7f8c8d',
   other: '#95a5a6',
 };
+function moneyShort(n: number, cur: string) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return `${Math.round(n)} ${cur}`;
+  }
+}
 function catColor(key?: string) {
   return (key && COLORS[key]) || '#95a5a6';
 }
@@ -77,8 +84,9 @@ export default function Home() {
   const daysLeft = lastDay - now.getDate() + 1;
   const perDay = left > 0 ? left / daysLeft : 0;
   // Uzun tutarlar pastanın yanına sığsın (web'de adjustsFontSizeToFit çalışmıyor)
-  const leftText = money(left, data.currency);
-  const bigSize = leftText.length <= 12 ? 30 : leftText.length <= 14 ? 25 : leftText.length <= 16 ? 21 : 18;
+  // Kartın sol yarısına sığsın diye kuruşsuz yazılır ve uzunluğuna göre küçülür (web'de adjustsFontSizeToFit çalışmıyor)
+  const leftText = moneyShort(left, data.currency);
+  const bigSize = Math.max(18, Math.min(30, Math.floor(160 / (leftText.length * 0.6))));
 
   function monthName(ym: string) {
     const m = Number(ym.slice(5, 7)) - 1;
@@ -290,20 +298,19 @@ export default function Home() {
         </View>
 
         <View style={s.card}>
-          <View style={s.topRow}>
-            <View style={{ flex: 1, minWidth: 0 }}>
+          {/* Üst sıra: solda Harcanabilir, sağda Gider sütunuyla aynı hizada "Gelirin dağılımı" ve pasta */}
+          <View style={[s.row, { marginBottom: 14, alignItems: 'flex-start' }]}>
+            <View style={s.half}>
               <Text style={s.label}>{t('home.remaining')}</Text>
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
-                {money(left, data.currency)}
+                {leftText}
               </Text>
             </View>
-            <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={70} />
-          </View>
-          {/* "Gelirin dağılımı" sağda, Gider sütunuyla aynı sol hizada */}
-          <View style={[s.row, { marginBottom: 12 }]}>
-            <View style={s.half} />
-            <View style={s.half}>
-              <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
+            <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
+              </View>
+              <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
             </View>
           </View>
           <View style={s.row}>
