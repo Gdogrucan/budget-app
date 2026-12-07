@@ -81,7 +81,9 @@ export default function Home() {
   const expCards: Item[] = [];
   for (const x of expItems) if (x.fromPlan || !planCats.has(x.cat)) expCards.push(x);
   const income = incItems.reduce((s, x) => s + x.amount, 0);
-  const expense = expItems.reduce((s, x) => s + x.amount, 0);
+  // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
+  const expense = expItems.filter((x) => !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+  const budgetLeft = expItems.filter((x) => x.fromPlan).reduce((s, x) => s + x.amount, 0);
   const left = income - expense;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
   const fixedInc = incItems.filter((x) => x.rid).reduce((s, x) => s + x.amount, 0);
@@ -184,8 +186,8 @@ export default function Home() {
     confirmAction({
       title: planConfirmed ? L('Öneri güncellensin mi?', 'Update the suggestion?') : L('Öneri onaylansın mı?', 'Confirm the suggestion?'),
       message: L(
-        `${lines.length} kalem, toplam ${money(total, data.currency)} bu ayın bütçesi olarak gidere yazılacak. Bu kalemlere gerçek harcama girdikçe öneri tutarı o kadar azalır.` + (planConfirmed ? ' Önceki onaylanan kalemler silinip yenileri yazılır.' : ''),
-        `${lines.length} items, ${money(total, data.currency)} in total, will be added as this month's budget. Real spending in these categories reduces them.` + (planConfirmed ? ' Previously confirmed items are replaced.' : '')
+        `${lines.length} kalem, toplam ${money(total, data.currency)} bu ayın bütçesi olarak ayrılacak. Bütçe gider sayılmaz; bu kalemlere gerçek harcama girdikçe kalan bütçe azalır.` + (planConfirmed ? ' Önceki onaylanan kalemler silinip yenileri yazılır.' : ''),
+        `${lines.length} items, ${money(total, data.currency)} in total, will be set aside as this month's budget. Budgets are not counted as expenses; real spending reduces what's left.` + (planConfirmed ? ' Previously confirmed items are replaced.' : '')
       ),
       yes: L('Onayla', 'Confirm'),
       no: L('Vazgeç', 'Cancel'),
@@ -414,6 +416,11 @@ export default function Home() {
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {leftText}
               </Text>
+              {budgetLeft > 0 ? (
+                <Text style={s.budgetLeft} numberOfLines={1}>
+                  {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
+                </Text>
+              ) : null}
             </View>
             <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -715,6 +722,7 @@ const s = StyleSheet.create({
   smallAmt: { color: '#dfe5f5', fontSize: 14, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
+  budgetLeft: { color: '#FFD60A', fontSize: 12, marginTop: 2 },
   planNote: { marginBottom: 8, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#d9d0fb', backgroundColor: '#f7f4ff' },
   planNoteText: { fontSize: 11, color: '#4a3d8f', lineHeight: 15 },
   redoBtn: { marginTop: 6, alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#6c4fd8' },
