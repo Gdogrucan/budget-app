@@ -45,7 +45,10 @@ export type Asset = {
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
 export type ChartKind = 'pie' | 'bar';
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
+// Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
+export type DocKind = 'receipt' | 'invoice' | 'policy';
+export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
+type Data = { looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -61,6 +64,8 @@ type Ctx = {
   addTx: (t: Omit<Tx, 'id' | 'by'>) => void;
   updateTx: (id: string, p: Partial<Omit<Tx, 'id'>>) => void;
   removeTx: (id: string) => void;
+  addLooseDoc: (x: Omit<LooseDoc, 'id' | 'by'>) => void;
+  removeLooseDoc: (id: string) => void;
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
   updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day'>>) => void;
   removeRec: (id: string) => void;
@@ -194,6 +199,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     txs: [],
     recs: [],
     assets: [],
+    looseDocs: [],
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
     autoPlan: null,
@@ -214,6 +220,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               txs: (d.txs ?? []).map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
               recs: d.recs ?? [],
               assets: d.assets ?? [],
+              looseDocs: d.looseDocs ?? [],
               plan: cleanPlan(d.plan),
               chart: d.chart === 'bar' ? 'bar' : 'pie',
               // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
@@ -242,6 +249,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     updateTx: (id, p) =>
       setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     removeTx: (id) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.id !== id) })),
+    addLooseDoc: (x) => setData((d) => ({ ...d, looseDocs: [{ ...x, id: newId(), by: d.me }, ...d.looseDocs] })),
+    removeLooseDoc: (id) => setData((d) => ({ ...d, looseDocs: d.looseDocs.filter((x) => x.id !== id) })),
     addRec: (r, replaceTxId) =>
       setData((d) => {
         const old = d.txs.find((x) => x.id === replaceTxId);
