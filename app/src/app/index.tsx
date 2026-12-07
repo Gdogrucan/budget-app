@@ -10,7 +10,7 @@ import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, EXPENSE_CATS, catLabel } from '../categories';
 import { SuggestPanel, computeSuggestion } from '../Suggest';
-import { IncomeDonut, IncomeLegend } from '../IncomeChart';
+import { SummaryChart, CHART_COLORS } from '../IncomeChart';
 import { pickReceipt, deleteReceipt } from '../receipts';
 
 const COLORS: Record<string, string> = {
@@ -78,7 +78,7 @@ export default function Home() {
   const perDay = left > 0 ? left / daysLeft : 0;
   // Uzun tutarlar pastanın yanına sığsın (web'de adjustsFontSizeToFit çalışmıyor)
   const leftText = money(left, data.currency);
-  const bigSize = leftText.length <= 12 ? 30 : leftText.length <= 14 ? 25 : leftText.length <= 16 ? 21 : 18;
+  const bigSize = leftText.length <= 16 ? 32 : 26;
 
   function monthName(ym: string) {
     const m = Number(ym.slice(5, 7)) - 1;
@@ -290,35 +290,41 @@ export default function Home() {
         </View>
 
         <View style={s.card}>
-          <View style={s.topRow}>
+          <Text style={s.label}>{t('home.remaining')}</Text>
+          <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
+            {money(left, data.currency)}
+          </Text>
+          {off === 0 ? (
+            <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
+          ) : (
+            <Text style={s.sub}>{monthName(target)}</Text>
+          )}
+          <View style={s.sumRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={s.label}>{t('home.remaining')}</Text>
-              <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
-                {money(left, data.currency)}
-              </Text>
-              {off === 0 ? (
-                <Text style={s.sub}>{t('home.perDay', { amount: money(perDay, data.currency), days: daysLeft })}</Text>
-              ) : (
-                <Text style={s.sub}>{monthName(target)}</Text>
-              )}
+              {[
+                { k: 'inc', label: t('home.income'), v: income, bold: true },
+                { k: 'finc', label: L('Sabit gelir', 'Fixed income'), v: fixedInc, sub: true },
+                { k: 'exp', label: t('home.expenses'), v: expense, bold: true },
+                { k: 'fexp', label: L('Sabit gider', 'Fixed exp.'), v: fixedExp, dot: CHART_COLORS.fixed },
+                { k: 'oexp', label: L('Diğer gider', 'Other exp.'), v: expense - fixedExp, dot: CHART_COLORS.other },
+                { k: 'left', label: L('Kalan', 'Left'), v: left, dot: CHART_COLORS.left, bold: true },
+              ].map((r) => (
+                <View key={r.k} style={s.sumLine}>
+                  {r.dot ? <View style={[s.sumDot, { backgroundColor: r.dot }]} /> : null}
+                  <Text style={[s.sumLabel, r.sub && { paddingLeft: 8, fontSize: 12 }, r.bold && { color: 'white', fontWeight: '700' }]} numberOfLines={1}>
+                    {r.label}
+                  </Text>
+                  <Text
+                    style={[s.sumAmt, r.sub && { fontSize: 12, color: '#aab6d6' }, r.bold && { fontWeight: '700' }, r.k === 'left' && left < 0 && { color: '#ff6b6b' }]}
+                    numberOfLines={1}
+                  >
+                    {money(r.v, data.currency)}
+                  </Text>
+                </View>
+              ))}
             </View>
-            <IncomeDonut income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} />
+            <SummaryChart kind={data.chart} income={income} fixed={fixedExp} other={expense - fixedExp} lang={lang} />
           </View>
-          <View style={s.row}>
-            <View style={s.half}>
-              <Text style={s.label}>{t('home.income')}</Text>
-              <Text style={s.mid}>{money(income, data.currency)}</Text>
-              <Text style={s.small}>{L('Sabit gelir', 'Fixed income')}</Text>
-              <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
-            </View>
-            <View style={s.half}>
-              <Text style={s.label}>{t('home.expenses')}</Text>
-              <Text style={s.mid}>{money(expense, data.currency)}</Text>
-              <Text style={s.small}>{L('Sabit gider', 'Fixed expenses')}</Text>
-              <Text style={s.smallAmt}>{money(fixedExp, data.currency)}</Text>
-            </View>
-          </View>
-          <IncomeLegend income={income} fixed={fixedExp} other={expense - fixedExp} currency={data.currency} lang={lang} />
         </View>
 
         <View style={[s.row, { marginTop: 14 }]}>
@@ -517,7 +523,11 @@ const s = StyleSheet.create({
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
   label: { color: '#aab6d6', fontSize: 13 },
-  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sumRow: { flexDirection: 'row', alignItems: 'center', gap: 14, borderTopWidth: 1, borderTopColor: '#2a3f7a', paddingTop: 12 },
+  sumLine: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
+  sumDot: { width: 8, height: 8, borderRadius: 4 },
+  sumLabel: { flex: 1, color: '#aab6d6', fontSize: 13 },
+  sumAmt: { color: 'white', fontSize: 13 },
   big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 4 },
   sub: { color: '#FFD60A', fontSize: 13, marginBottom: 14 },
   row: { flexDirection: 'row', gap: 8 },

@@ -1,43 +1,48 @@
 import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { money } from './store';
 
-// Lacivert özet kartındaki küçük pasta: gelirin ne kadarı sabit gidere, ne kadarı diğer giderlere gitti, ne kaldı.
-// Pasta "Harcanabilir" rakamının sağında durur, açıklaması kartın altında tek satırdır; kart uzamasın diye.
-const PARTS = [
-  { key: 'fixed', color: '#9b8cff', tr: 'Sabit gider', en: 'Fixed' },
-  { key: 'other', color: '#ff9f6b', tr: 'Diğer gider', en: 'Other' },
-  { key: 'left', color: '#3ddc84', tr: 'Kalan', en: 'Left' },
-] as const;
+// Lacivert özet kartının sağındaki grafik: gelirin ne kadarı sabit gidere, ne kadarı diğer giderlere gitti, ne kaldı.
+// Kullanıcı Ayarlar'dan pasta ya da çubuk seçer. Renkler soldaki listedeki noktalarla aynı.
+export const CHART_COLORS = { fixed: '#9b8cff', other: '#ff9f6b', left: '#3ddc84' };
+export type ChartKind = 'pie' | 'bar';
 
-type P = { income: number; fixed: number; other: number };
+type P = { income: number; fixed: number; other: number; lang: 'tr' | 'en'; size?: number };
 
-function parts({ income, fixed, other }: P) {
+function split({ income, fixed, other }: { income: number; fixed: number; other: number }) {
   const left = Math.max(0, income - fixed - other);
-  const values: Record<string, number> = { fixed, other, left };
   const pct = (v: number) => {
+    if (income <= 0) return '0';
     const p = (v / income) * 100;
     return p > 0 && p < 1 ? '<1' : String(Math.round(p));
   };
-  return { values, pct, spent: fixed + other };
+  return { parts: [
+    { key: 'fixed', v: fixed, color: CHART_COLORS.fixed },
+    { key: 'other', v: other, color: CHART_COLORS.other },
+    { key: 'left', v: left, color: CHART_COLORS.left },
+  ], left, pct, over: fixed + other > income };
 }
 
-export function IncomeDonut({ income, fixed, other, lang, size = 76 }: P & { lang: 'tr' | 'en'; size?: number }) {
-  if (income <= 0) return null;
-  const { values, pct, spent } = parts({ income, fixed, other });
-  const stroke = Math.round(size * 0.15);
+export function SummaryChart({ kind, ...p }: P & { kind: ChartKind }) {
+  if (p.income <= 0 && p.fixed + p.other <= 0) return <View style={{ width: p.size ?? 120 }} />;
+  return kind === 'bar' ? <Bars {...p} /> : <Pie {...p} />;
+}
+
+function Pie({ income, fixed, other, lang, size = 120 }: P) {
+  const { parts, left, pct, over } = split({ income, fixed, other });
+  const stroke = Math.round(size * 0.16);
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   // Gider gelirden fazlaysa daire gelire değil toplam gidere göre çizilir
-  const whole = Math.max(income, spent);
+  const whole = Math.max(income, fixed + other);
   let offset = 0;
-  const arcs = PARTS.map((p) => {
-    const len = (values[p.key] / whole) * c;
-    const arc = { ...p, len, offset };
-    offset += len;
-    return arc;
-  }).filter((a) => a.len > 0);
-
+  const arcs = parts
+    .map((a) => {
+      const len = whole > 0 ? (a.v / whole) * c : 0;
+      const arc = { ...a, len, offset };
+      offset += len;
+      return arc;
+    })
+    .filter((a) => a.len > 0);
   return (
     <View style={{ width: size, height: size }}>
       <Svg width={size} height={size}>
@@ -59,46 +64,37 @@ export function IncomeDonut({ income, fixed, other, lang, size = 76 }: P & { lan
         ))}
       </Svg>
       <View style={s.center} pointerEvents="none">
-        <Text style={[s.centerPct, spent > income && { color: '#ff6b6b' }]}>%{pct(values.left)}</Text>
+        <Text style={[s.centerPct, over && { color: '#ff6b6b' }]}>%{pct(left)}</Text>
         <Text style={s.centerLbl}>{lang === 'tr' ? 'kalan' : 'left'}</Text>
       </View>
     </View>
   );
 }
 
-export function IncomeLegend({ income, fixed, other, currency, lang }: P & { currency: string; lang: 'tr' | 'en' }) {
-  if (income <= 0) return null;
-  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { values, pct, spent } = parts({ income, fixed, other });
+function Bars({ income, fixed, other, size = 120 }: P) {
+  const { parts, pct } = split({ income, fixed, other });
+  const max = Math.max(income, fixed + other, 1);
+  const barArea = size - 18; // üstte yüzde yazısına yer
   return (
-    <View style={s.legend}>
-      <View style={s.legendRow}>
-        {PARTS.map((p) => (
-          <View key={p.key} style={s.item}>
-            <View style={[s.dot, { backgroundColor: p.color }]} />
-            <Text style={s.itemText}>
-              {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
-            </Text>
+    <View style={[s.bars, { width: size, height: size }]}>
+      {parts.map((a) => (
+        <View key={a.key} style={s.barCol}>
+          <Text style={s.barPct}>%{pct(a.v)}</Text>
+          <View style={[s.barTrack, { height: barArea }]}>
+            <View style={{ height: Math.max(2, (a.v / max) * barArea), backgroundColor: a.color, borderRadius: 4 }} />
           </View>
-        ))}
-      </View>
-      {spent > income ? (
-        <Text style={s.warn}>
-          {L(`Gider gelirden ${money(spent - income, currency)} fazla`, `Spending is ${money(spent - income, currency)} over income`)}
-        </Text>
-      ) : null}
+        </View>
+      ))}
     </View>
   );
 }
 
 const s = StyleSheet.create({
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  centerPct: { color: 'white', fontSize: 15, fontWeight: '800' },
-  centerLbl: { color: '#aab6d6', fontSize: 10, marginTop: -2 },
-  legend: { marginTop: 10 },
-  legendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  itemText: { color: '#aab6d6', fontSize: 12 },
-  warn: { color: '#ff6b6b', fontSize: 12, fontWeight: '600', marginTop: 4 },
+  centerPct: { color: 'white', fontSize: 20, fontWeight: '800' },
+  centerLbl: { color: '#aab6d6', fontSize: 11, marginTop: -2 },
+  bars: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
+  barCol: { flex: 1, alignItems: 'center' },
+  barPct: { color: 'white', fontSize: 11, fontWeight: '700', marginBottom: 3 },
+  barTrack: { width: '100%', justifyContent: 'flex-end', backgroundColor: '#14275c', borderRadius: 4 },
 });

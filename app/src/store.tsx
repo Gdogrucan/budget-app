@@ -42,7 +42,8 @@ export type Asset = {
   by: string;
 };
 export type Plan = Record<string, number>; // kalem -> yüzde
-type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan };
+export type ChartKind = 'pie' | 'bar';
+type Data = { lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind };
 
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
@@ -68,6 +69,7 @@ type Ctx = {
   setLang: (l: string) => void;
   setMe: (name: string) => void;
   setPlan: (p: Plan) => void;
+  setChart: (c: ChartKind) => void;
 };
 
 const KEY = 'budget-data-v1';
@@ -182,6 +184,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     recs: [],
     assets: [],
     plan: { ...DEFAULT_PLAN },
+    chart: 'pie',
   });
   const [loaded, setLoaded] = useState(false);
 
@@ -199,6 +202,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               recs: d.recs ?? [],
               assets: d.assets ?? [],
               plan: cleanPlan(d.plan),
+              chart: d.chart === 'bar' ? 'bar' : 'pie',
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -246,6 +250,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     setMe: (name) => setData((d) => ({ ...d, me: name })),
     setPlan: (p) => setData((d) => ({ ...d, plan: cleanPlan(p) })),
+    setChart: (c) => setData((d) => ({ ...d, chart: c })),
   };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
