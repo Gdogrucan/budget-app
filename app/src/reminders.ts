@@ -39,6 +39,7 @@ const TITLES: Record<string, { tr: string; en: string }> = {
   subs: { tr: 'Abonelik ödeme günü', en: 'Subscription payment due' },
   debt: { tr: 'Kredi taksiti son ödeme günü', en: 'Loan installment due' },
   advance: { tr: 'Nakit avans taksiti günü', en: 'Cash advance installment due' },
+  finance: { tr: 'Finansman taksiti son ödeme günü', en: 'Savings finance installment due' },
 };
 
 type Entry = { type: 'income' | 'expense'; cat: string; tag: string; amount: number };
@@ -110,7 +111,7 @@ export function upcoming(recs: Rec[]) {
 export function upcomingLoans(txs: Tx[]) {
   const end = occurrence(monthAdd(today().slice(0, 7), 12), 1);
   return txs
-    .filter((x) => (x.cat === 'debt' || x.cat === 'advance') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
+    .filter((x) => (x.cat === 'debt' || x.cat === 'advance' || x.cat === 'finance') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
     .map((x) => ({ tx: x, date: x.date }));
 }
 

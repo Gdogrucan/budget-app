@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate } from '../store';
 import type { Card, CardKind } from '../store';
 import { cardStat, limitColor } from '../cards';
-import { catLabel } from '../categories';
+import { catLabel, LOAN_CATS } from '../categories';
 import { confirmAction } from '../confirm';
 
 // Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
@@ -40,15 +41,17 @@ export default function Cards() {
   const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
   const [err, setErr] = useState('');
   const [showAllTx, setShowAllTx] = useState(false);
+  const [addMenu, setAddMenu] = useState(false);
 
   const open = data.cards.find((c) => c.id === openId) ?? null;
 
   // Krediler: Borç/Kredi kaleminde taksitli kayıtlar, bankaya göre; kalan taksit ve kalan borç
   const now = today();
-  const loanMap: Record<string, { g: string; advance: boolean; tag: string; bank: string; n: number; monthly: number; left: number; rest: number; next?: string; last: string }> = {};
+  const loanMap: Record<string, { g: string; advance: boolean; tag: string; bank: string; n: number; monthly: number; left: number; rest: number; next?: string; last: string; deliver?: number; color: string }> = {};
   for (const x of data.txs) {
-    if ((x.cat !== 'debt' && x.cat !== 'advance') || !x.inst) continue;
-    const g = (loanMap[x.inst.g] ??= { g: x.inst.g, advance: x.cat === 'advance', tag: x.tag ?? '', bank: (x.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : '') + (x.tag || L('Kredi', 'Loan')), n: x.inst.n, monthly: x.amount, left: 0, rest: 0, last: x.date });
+    if (!LOAN_CATS.includes(x.cat ?? '') || !x.inst) continue;
+    const kind = x.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : x.cat === 'finance' ? L('Finansman · ', 'Finance · ') : '';
+    const g = (loanMap[x.inst.g] ??= { g: x.inst.g, advance: x.cat === 'advance', tag: x.tag ?? '', bank: kind + (x.tag || L('Kredi', 'Loan')), n: x.inst.n, monthly: x.amount, left: 0, rest: 0, last: x.date, deliver: x.deliver, color: x.cat === 'finance' ? '#6c3483' : x.cat === 'advance' ? '#7d3c98' : '#7f8c8d' });
     if (x.date > g.last) g.last = x.date;
     if (x.date >= now) {
       g.left += 1;
@@ -149,8 +152,10 @@ export default function Cards() {
         </View>
         {credit ? (
           <>
-            <Text style={s.lbl}>{L('Kalan limit', 'Available')}</Text>
-            <Text style={[s.big, st.available < 0 && { color: '#ff6b6b' }]}>{money(st.available, cur)}</Text>
+            <View style={s.amtRow}>
+              <Text style={[s.big, st.available < 0 && { color: '#ff6b6b' }]}>{money(st.available, cur)}</Text>
+              <Text style={s.lbl}>{L('kalan limit', 'available')}</Text>
+            </View>
             <View style={s.track}>
               <View style={{ width: `${Math.min(100, st.ratio * 100)}%`, height: '100%', backgroundColor: limitColor(st.ratio), borderRadius: 4 }} />
             </View>
@@ -170,8 +175,10 @@ export default function Cards() {
           </>
         ) : (
           <>
-            <Text style={s.lbl}>{L('Bakiye', 'Balance')}</Text>
-            <Text style={[s.big, st.balance < 0 && { color: '#ff6b6b' }]}>{money(st.balance, cur)}</Text>
+            <View style={s.amtRow}>
+              <Text style={[s.big, st.balance < 0 && { color: '#ff6b6b' }]}>{money(st.balance, cur)}</Text>
+              <Text style={s.lbl}>{L('bakiye', 'balance')}</Text>
+            </View>
           </>
         )}
       </TouchableOpacity>
@@ -196,17 +203,20 @@ export default function Cards() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <View style={s.headRow}>
           <Text style={s.h1}>{L('Kart / Kredi', 'Cards & loans')}</Text>
-          <TouchableOpacity style={s.addBtn} onPress={startAdd}>
-            <Text style={s.addText}>{L('+ Kart ekle', '+ Add card')}</Text>
+          <TouchableOpacity style={s.addBtn} onPress={() => setAddMenu(true)}>
+            <Text style={s.addText}>{L('+ Ekle', '+ Add')}</Text>
           </TouchableOpacity>
         </View>
-        <Text style={s.note}>
-          {L(
-            'Kartla yaptığın harcama, harcadığın gün gider sayılır. Ekstre ödemesi gider değildir, kartın borcunu kapatır.',
-            'Card spending counts as an expense on the day you spend. Paying the statement is not an expense; it clears the card balance.'
-          )}
-        </Text>
+        {/* Açıklama sadece ilk kullanımda; kart eklendikten sonra yer kaplamasın */}
         {data.cards.length === 0 ? (
+          <Text style={s.note}>
+            {L(
+              'Kartla yaptığın harcama, harcadığın gün gider sayılır. Ekstre ödemesi gider değildir, kartın borcunu kapatır.',
+              'Card spending counts as an expense on the day you spend. Paying the statement is not an expense; it clears the card balance.'
+            )}
+          </Text>
+        ) : null}
+        {data.cards.length === 0 && loans.length === 0 ? (
           <Text style={s.empty}>
             {L(
               'Henüz kart yok. Kredi kartını eklersen kalan limitini ve son ödeme gününü takip edersin; harcama girerken ödemeyi o kartla seçebilirsin.',
@@ -222,7 +232,7 @@ export default function Cards() {
             {loans.map((x) => (
               <TouchableOpacity
                 key={x.g}
-                style={s.loan}
+                style={[s.loan, { borderLeftColor: x.color }]}
                 activeOpacity={0.7}
                 onPress={() => {
                   setLoanId(x.g);
@@ -231,27 +241,50 @@ export default function Cards() {
                   setLoanErr('');
                 }}
               >
-                <View style={{ flex: 1 }}>
-                  <Text style={s.loanBank}>{x.bank}</Text>
-                  <Text style={s.loanSub}>
-                    {L(`${x.left} taksit kaldı · aylık ${money(x.monthly, cur)}`, `${x.left} left · ${money(x.monthly, cur)}/month`)}
-                    {x.next ? L(` · sıradaki ${showDate(x.next)}`, ` · next ${showDate(x.next)}`) : ''}
-                  </Text>
-                  <View style={s.loanTrack}>
-                    <View style={{ width: `${Math.round(((x.n - x.left) / x.n) * 100)}%`, height: '100%', backgroundColor: '#2e9e5b', borderRadius: 3 }} />
-                  </View>
-                  <Text style={s.loanSub}>{L(`${x.n - x.left}/${x.n} ödendi · bitiş ${showDate(x.last)}`, `${x.n - x.left}/${x.n} paid · ends ${showDate(x.last)}`)}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={s.loanK}>{L('Kalan borç', 'Remaining')}</Text>
+                <View style={s.loanTop}>
+                  <Text style={s.loanBank} numberOfLines={1}>{x.bank}</Text>
                   <Text style={s.loanV}>{money(x.rest, cur)}</Text>
+                </View>
+                <Text style={s.loanSub} numberOfLines={1}>
+                  {`${x.n - x.left}/${x.n} · ${money(x.monthly, cur)}${L('/ay', '/mo')}`}
+                  {x.next ? L(` · sıradaki ${showDate(x.next).slice(0, 5)}`, ` · next ${showDate(x.next).slice(0, 5)}`) : ''}
+                  {x.deliver ? (x.n - x.left >= x.deliver ? L(' · teslim alındı', ' · delivered') : L(` · teslim ${x.deliver}. taksit`, ` · delivery at #${x.deliver}`)) : ''}
+                </Text>
+                <View style={s.loanTrack}>
+                  <View style={{ width: `${Math.round(((x.n - x.left) / x.n) * 100)}%`, height: '100%', backgroundColor: '#2e9e5b', borderRadius: 2 }} />
                 </View>
               </TouchableOpacity>
             ))}
-            <Text style={s.loanNote}>{L('Kredi ya da nakit avans eklemek için: Ana sayfa → Gider → Sabit → Kredi / Nakit avans.', 'To add a loan or cash advance: Home → Expense → Fixed → Loan / Cash advance.')}</Text>
           </>
         ) : null}
       </ScrollView>
+
+      {/* + Ekle: kart burada eklenir; kredi, nakit avans ve finansman gider formunu o modda açar (taksitler gider olduğu için tek giriş yolu) */}
+      <Modal visible={addMenu} transparent animationType="fade" onRequestClose={() => setAddMenu(false)}>
+        <TouchableOpacity style={s.backdropCenter} activeOpacity={1} onPress={() => setAddMenu(false)}>
+          <View style={[s.pop, { padding: 12 }]}>
+            {[
+              { k: 'card', t: L('Kart', 'Card'), d: L('Kredi kartı ya da banka kartı', 'Credit or debit card') },
+              { k: 'debt', t: L('Kredi', 'Loan'), d: L('İhtiyaç, taşıt, konut kredisi', 'Personal, car or home loan') },
+              { k: 'advance', t: L('Nakit avans', 'Cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
+              { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
+            ].map((o) => (
+              <TouchableOpacity
+                key={o.k}
+                style={s.menuItem}
+                onPress={() => {
+                  setAddMenu(false);
+                  if (o.k === 'card') startAdd();
+                  else router.navigate({ pathname: '/', params: { add: o.k } });
+                }}
+              >
+                <Text style={s.menuT}>{o.t}</Text>
+                <Text style={s.small2}>{o.d}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
       {/* Kredi yönetimi: taksit tutarı, ödeme günü, erken kapatma, silme */}
       <Modal visible={loanId !== null} transparent animationType="fade" onRequestClose={() => setLoanId(null)}>
@@ -272,7 +305,7 @@ export default function Cards() {
                 <>
                   <Text style={s.sheetTitle}>{x.bank}</Text>
                   <Text style={s.small2}>
-                    {L(`${x.n - x.left}/${x.n} taksit ödendi · kalan borç ${money(x.rest, cur)}`, `${x.n - x.left}/${x.n} paid · ${money(x.rest, cur)} remaining`)}
+                    {L(`${x.n - x.left}/${x.n} taksit ödendi · kalan borç ${money(x.rest, cur)} · bitiş ${showDate(x.last)}`, `${x.n - x.left}/${x.n} paid · ${money(x.rest, cur)} remaining · ends ${showDate(x.last)}`)}
                   </Text>
                   <Text style={s.label}>{L('Aylık taksit', 'Monthly installment')}</Text>
                   <TextInput style={s.input} value={loanAmt} onChangeText={setLoanAmt} keyboardType="decimal-pad" />
@@ -571,14 +604,15 @@ const s = StyleSheet.create({
   addText: { color: 'white', fontWeight: '700', fontSize: 14 },
   note: { fontSize: 13, color: '#7a859f', marginBottom: 12 },
   empty: { fontSize: 14, color: '#7a859f', marginTop: 24, textAlign: 'center' },
-  card: { borderRadius: 16, padding: 16, marginBottom: 12 },
-  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
+  card: { borderRadius: 14, padding: 14, marginBottom: 10 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 },
   bank: { color: 'white', fontSize: 16, fontWeight: '800', flex: 1 },
   cardName: { fontWeight: '500', color: '#c9d3ee' },
   kind: { color: '#aab6d6', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   lbl: { color: '#aab6d6', fontSize: 12 },
-  big: { color: 'white', fontSize: 26, fontWeight: '800' },
-  track: { height: 8, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4, marginTop: 8, overflow: 'hidden' },
+  amtRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  big: { color: 'white', fontSize: 22, fontWeight: '800' },
+  track: { height: 6, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4, marginTop: 8, overflow: 'hidden' },
   small: { color: '#c9d3ee', fontSize: 12, marginTop: 6 },
   due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
   backdropCenter: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 14 },
@@ -617,11 +651,14 @@ const s = StyleSheet.create({
   lineAmt: { fontSize: 14, fontWeight: '700', color: '#c0392b' },
   x: { fontSize: 16, color: '#999', paddingLeft: 4 },
   loansTitle: { fontSize: 18, fontWeight: '700', color: '#0B1F4B', marginTop: 10, marginBottom: 8 },
-  loan: { flexDirection: 'row', gap: 10, backgroundColor: 'white', borderRadius: 14, padding: 14, marginBottom: 10, borderLeftWidth: 5, borderLeftColor: '#7f8c8d' },
-  loanBank: { fontSize: 16, fontWeight: '800', color: '#0B1F4B' },
-  loanSub: { fontSize: 12, color: '#7a859f', marginTop: 3 },
-  loanTrack: { height: 6, backgroundColor: '#eef0f6', borderRadius: 3, marginTop: 8, overflow: 'hidden' },
+  loan: { backgroundColor: 'white', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 8, borderLeftWidth: 4, borderLeftColor: '#7f8c8d' },
+  loanTop: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+  loanBank: { fontSize: 15, fontWeight: '800', color: '#0B1F4B', flex: 1 },
+  loanSub: { fontSize: 12, color: '#7a859f', marginTop: 2 },
+  loanTrack: { height: 4, backgroundColor: '#eef0f6', borderRadius: 2, marginTop: 6, overflow: 'hidden' },
+  menuItem: { paddingVertical: 12, paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
+  menuT: { fontSize: 16, fontWeight: '700', color: '#0B1F4B' },
   loanK: { fontSize: 11, color: '#7a859f' },
-  loanV: { fontSize: 16, fontWeight: '800', color: '#c0392b' },
+  loanV: { fontSize: 15, fontWeight: '800', color: '#c0392b' },
   loanNote: { fontSize: 12, color: '#7a859f', marginTop: 2 },
 });

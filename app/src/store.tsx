@@ -16,6 +16,7 @@ export type Tx = {
   budget?: number; // öneri giderinin onaylanan bütçesi; ekranda (bütçe − o ay o kalemde gerçek harcama) gösterilir
   pay?: string; // ödeme: kart id'si; yoksa nakit
   inst?: { g: string; i: number; n: number }; // taksit: grup, kaçıncı, toplam
+  deliver?: number; // tasarruf finansmanı: kaçıncı taksitte teslim (ev/araç)
   ts?: number; // giriliş zamanı (banka kartı bakiyesi için)
   amount: number;
   date: string;

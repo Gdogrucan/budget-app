@@ -1,5 +1,6 @@
 import '../i18n';
 import { Tabs } from 'expo-router';
+import { View, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StoreProvider } from '../store';
 import { MoneyIcon, DocIcon, ChartIcon, GearIcon, CardIcon } from '../TabIcons';
@@ -8,6 +9,8 @@ export default function RootLayout() {
   const { t } = useTranslation();
   return (
     <StoreProvider>
+      {/* Web'de bilgisayar ekranında her şey tüm genişliğe yayılmasın: telefon genişliğinde ortala */}
+      <View style={Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#f4f6fb' } : { flex: 1 }}>
       <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: '#0B1F4B' }}>
         <Tabs.Screen name="index" options={{ title: t('tabs.home'), tabBarIcon: ({ color }) => <MoneyIcon color={color} /> }} />
         <Tabs.Screen name="cards" options={{ title: t('tabs.cards'), tabBarIcon: ({ color }) => <CardIcon color={color} /> }} />
@@ -15,6 +18,7 @@ export default function RootLayout() {
         <Tabs.Screen name="invest" options={{ title: t('tabs.invest'), tabBarIcon: ({ color }) => <ChartIcon color={color} /> }} />
         <Tabs.Screen name="settings" options={{ title: t('tabs.settings'), tabBarIcon: ({ color }) => <GearIcon color={color} /> }} />
       </Tabs>
+      </View>
     </StoreProvider>
   );
 }

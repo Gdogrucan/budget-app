@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,7 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, catLabel, catColor, groupOf } from '../categories';
+import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, catLabel, catColor, groupOf } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
@@ -44,6 +45,8 @@ export default function Home() {
   const [subsMore, setSubsMore] = useState(false); // abonelik listesinin tamamı
   const [loanN, setLoanN] = useState(''); // kredi: toplam taksit
   const [loanK, setLoanK] = useState('1'); // kredi: kaçıncı taksitte
+  const [orgFee, setOrgFee] = useState(''); // tasarruf finansmanı: organizasyon ücreti (bir kez)
+  const [deliver, setDeliver] = useState(''); // tasarruf finansmanı: kaçıncı taksitte teslim
   const [advCash, setAdvCash] = useState(''); // nakit avans: çekilen tutar (gelir olarak yazılır)
   const [instText, setInstText] = useState(''); // kart taksiti: elle yazılan sayı
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
@@ -65,7 +68,7 @@ export default function Home() {
   // Tekrarlanan gelir/giderlerin ve kredi taksitlerinin hatırlatmalarını güncel tut.
   // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
   const loanKey = data.txs
-    .filter((x) => (x.cat === 'debt' || x.cat === 'advance') && x.inst)
+    .filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst)
     .map((x) => `${x.id}:${x.date}:${x.amount}`)
     .join('|');
   useEffect(() => {
@@ -140,8 +143,18 @@ export default function Home() {
   // Düzenlenen kaydın hâlâ çalışan tekrar kuralı (varsa)
   const editRec = edit?.rid ? data.recs.find((r) => r.id === edit.rid) : undefined;
   // Yeni kredi girişi: Borç/Kredi seçilince taksit bilgileri sorulur
-  const loanMode = modal === 'expense' && (cat === 'debt' || cat === 'advance') && !edit;
+  const loanMode = modal === 'expense' && LOAN_CATS.includes(cat) && !edit;
   const isAdvance = cat === 'advance';
+  const isFinance = cat === 'finance';
+
+  // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
+  const params = useLocalSearchParams<{ add?: string }>();
+  useEffect(() => {
+    if (!loaded || !params.add || !LOAN_CATS.includes(params.add)) return;
+    setCat(params.add);
+    setModal('expense');
+    router.setParams({ add: '' });
+  }, [loaded, params.add]);
   const creditCards = data.cards.filter((c) => c.kind === 'credit');
   // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
@@ -180,6 +193,8 @@ export default function Home() {
     setLoanN('');
     setLoanK('1');
     setAdvCash('');
+    setOrgFee('');
+    setDeliver('');
     setInstText('');
   }
 
@@ -285,7 +300,12 @@ export default function Home() {
           return;
         }
         if (!isAdvance && !tg) {
-          setErr(L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
+          setErr(isFinance ? L('Firmayı seç ya da yaz', 'Pick or type the company') : L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
+          return;
+        }
+        const dlv = deliver.trim() ? Number(deliver) : undefined;
+        if (isFinance && dlv !== undefined && (!Number.isInteger(dlv) || dlv < 1 || dlv > total)) {
+          setErr(L(`Teslim taksiti 1 ile ${total} arasında olmalı`, `Delivery installment must be between 1 and ${total}`));
           return;
         }
         if (!Number.isInteger(total) || total < 2 || total > 360) {
@@ -302,6 +322,11 @@ export default function Home() {
           // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
           const cash = parseNum(advCash, lang);
           if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date });
+        } else if (isFinance) {
+          addLoan({ type: 'expense', title: catLabel('finance', lang), cat: 'finance', tag: tg, amount: n, date, pay: p, deliver: dlv }, total, at);
+          // Organizasyon ücreti bir kez ödenir; ayrı masraf olarak bugüne yazılır
+          const fee = parseNum(orgFee, lang);
+          if (isFinite(fee) && fee > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${tg} ${L('organizasyon ücreti', 'organisation fee')}`, amount: fee, date: today() });
         } else {
           addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p }, total, at);
         }
@@ -758,7 +783,9 @@ export default function Home() {
               {loanMode ? (
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>
-                    {L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
+                    {isFinance
+                      ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
+                      : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
                   </Text>
                   {isAdvance ? (
                     <>
@@ -781,14 +808,38 @@ export default function Home() {
                       </Text>
                     </>
                   ) : (
-                    <>
-                      <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
-                      <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
-                    </>
+                    isFinance ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Firma', 'Company')}</Text>
+                        <View style={[s.chips, { marginBottom: 6 }]}>
+                          {FINANCE_PRESETS.map((f) => (
+                            <TouchableOpacity key={f} style={[s.chip, tag === f && s.chipOn]} onPress={() => setTag(f)}>
+                              <Text style={[s.chipText, tag === f && s.chipTextOn]}>{f}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('Listede yoksa yaz', 'Or type the name')} maxLength={30} />
+                        <View style={s.chips}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={s.fieldLabel}>{L('Kaçıncı taksitte teslim', 'Delivery at installment')}</Text>
+                            <TextInput style={s.input} value={deliver} onChangeText={setDeliver} keyboardType="number-pad" placeholder={L('bilmiyorsan boş', 'blank if unknown')} maxLength={3} />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={s.fieldLabel}>{L('Organizasyon ücreti', 'Organisation fee')}</Text>
+                            <TextInput style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" placeholder={L('yeni katıldıysan', 'if just joined')} />
+                          </View>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
+                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                      </>
+                    )
                   )}
                   <Text style={s.fieldLabel}>{L('Toplam taksit', 'Total installments')}</Text>
                   <View style={[s.chips, { marginBottom: 6 }]}>
-                    {(isAdvance ? [3, 6, 9, 12] : [12, 24, 36, 48]).map((k) => (
+                    {(isAdvance ? [3, 6, 9, 12] : isFinance ? [60, 84, 96, 120] : [12, 24, 36, 48]).map((k) => (
                       <TouchableOpacity key={k} style={[s.chip, loanN === String(k) && s.chipOn]} onPress={() => setLoanN(String(k))}>
                         <Text style={[s.chipText, loanN === String(k) && s.chipTextOn]}>{k}</Text>
                       </TouchableOpacity>
