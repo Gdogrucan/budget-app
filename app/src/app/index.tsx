@@ -217,8 +217,11 @@ export default function Home() {
     if (!loaded || !params.add || !LOAN_CATS.includes(params.add)) return;
     setCat(params.add);
     setModal('expense');
+    setBackTo('/cards');
     router.setParams({ add: '' });
   }, [loaded, params.add]);
+  // Kart / Kredi'den gelindiyse form kapanınca oraya geri dönülür
+  const [backTo, setBackTo] = useState('');
   const creditCards = data.cards.filter((c) => c.kind === 'credit');
   // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
@@ -246,6 +249,10 @@ export default function Home() {
   }
 
   function close() {
+    if (backTo) {
+      router.navigate(backTo as '/cards');
+      setBackTo('');
+    }
     setModal(null);
     setEdit(null);
     setDay('');
