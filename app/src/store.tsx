@@ -88,6 +88,8 @@ type Ctx = {
   addInstallments: (t: Omit<Tx, 'id' | 'by'>, n: number) => void;
   addLoan: (t: Omit<Tx, 'id' | 'by'>, n: number, from: number) => void;
   removeTxGroup: (g: string) => void;
+  updateLoan: (g: string, p: { amount?: number; day?: number; tag?: string }) => void;
+  closeLoan: (g: string) => void;
   addCard: (c: Omit<Card, 'id'>) => void;
   updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
   removeCard: (id: string) => void;
@@ -332,6 +334,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }));
         return { ...d, txs: [...list, ...d.txs] };
       }),
+    // Kredi: değişiklik sadece bugünden sonraki (ödenmemiş) taksitlere uygulanır
+    updateLoan: (g, p) =>
+      setData((d) => {
+        const t = today();
+        return {
+          ...d,
+          txs: d.txs.map((x) =>
+            x.inst?.g === g && x.date >= t
+              ? {
+                  ...x,
+                  ...(p.amount !== undefined ? { amount: p.amount } : {}),
+                  ...(p.tag !== undefined ? { tag: p.tag } : {}),
+                  ...(p.day !== undefined ? { date: occurrence(x.date.slice(0, 7), p.day) } : {}),
+                }
+              : x
+          ),
+        };
+      }),
+    // Erken kapatma: ödenmiş taksitler kalır, bugünden sonrakiler silinir
+    closeLoan: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => !(x.inst?.g === g && x.date > today())) })),
     removeTxGroup: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.inst?.g !== g) })),
     addCard: (c) => setData((d) => ({ ...d, cards: [...d.cards, { ...c, id: newId() }] })),
     updateCard: (id, p) => setData((d) => ({ ...d, cards: d.cards.map((x) => (x.id === id ? { ...x, ...p } : x)) })),

@@ -62,10 +62,16 @@ export default function Home() {
   const [viewPhoto, setViewPhoto] = useState('');
   const [off, setOff] = useState(0);
 
-  // Tekrarlanan gelir ve giderlerin hatırlatmalarını güncel tut
+  // Tekrarlanan gelir/giderlerin ve kredi taksitlerinin hatırlatmalarını güncel tut.
+  // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
+  const loanKey = data.txs
+    .filter((x) => (x.cat === 'debt' || x.cat === 'advance') && x.inst)
+    .map((x) => `${x.id}:${x.date}:${x.amount}`)
+    .join('|');
   useEffect(() => {
-    if (loaded) syncReminders(data.recs, lang, data.currency);
-  }, [loaded, data.recs, lang, data.currency]);
+    if (loaded) syncReminders(data.recs, data.txs, lang, data.currency);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, data.recs, loanKey, lang, data.currency]);
 
   const now = new Date();
   const cur = today().slice(0, 7);
@@ -885,19 +891,27 @@ export default function Home() {
                 </>
               ) : (
                 <>
-                  <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
-                  <DateField value={date} onChange={setDate} lang={lang} />
-                  <View style={[s.chips, { marginTop: 8 }]}>
-                    <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
-                      <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
-                      <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yesterday')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[s.chip, date === ago(-1) && s.chipOn]} onPress={() => setDate(ago(-1))}>
-                      <Text style={[s.chipText, date === ago(-1) && s.chipTextOn]}>{L('Yarın', 'Tomorrow')}</Text>
-                    </TouchableOpacity>
-                  </View>
+                  <Text style={s.fieldLabel}>{loanMode ? L('Bu taksitin son ödeme tarihi', 'Due date of this installment') : L('Tarih', 'Date')}</Text>
+                  <DateField
+                    value={date}
+                    onChange={setDate}
+                    lang={lang}
+                    extra={
+                      loanMode ? null : (
+                        <>
+                          <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
+                            <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
+                            <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yest.')}</Text>
+                          </TouchableOpacity>
+                        </>
+                      )
+                    }
+                  />
+                  {loanMode && REMINDERS ? (
+                    <Text style={s.note}>{L('🔔 Her ay bu günün sabahı 09:00\'da taksit hatırlatması gelir', '🔔 You\'ll get a reminder at 09:00 on this day every month')}</Text>
+                  ) : null}
                   {REMINDERS && !repeat && !editRec && date > today() ? (
                     <Text style={s.note}>
                       {L('🔔 O gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 that day')}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Keyboard } from 'react-native';
 import { monthAdd, occurrence, showDate, today } from './store';
 
@@ -16,9 +17,10 @@ type Props = {
   onChange: (iso: string) => void;
   lang: 'tr' | 'en';
   max?: string; // bundan sonrası seçilemez
+  extra?: ReactNode; // alanın yanında duran kısa seçenekler (Bugün, Dün...)
 };
 
-export function DateField({ value, onChange, lang, max }: Props) {
+export function DateField({ value, onChange, lang, max, extra }: Props) {
   const [open, setOpen] = useState(false);
   const [ym, setYm] = useState(value.slice(0, 7));
 
@@ -49,10 +51,13 @@ export function DateField({ value, onChange, lang, max }: Props) {
 
   return (
     <View>
-      <TouchableOpacity style={[s.field, open && s.fieldOn]} onPress={toggle}>
-        <Text style={s.value}>{showDate(value)}</Text>
-        <Text style={s.icon}>📅</Text>
-      </TouchableOpacity>
+      <View style={s.row}>
+        <TouchableOpacity style={[s.field, open && s.fieldOn]} onPress={toggle}>
+          <Text style={s.value}>{showDate(value)}</Text>
+          <Text style={s.icon}>📅</Text>
+        </TouchableOpacity>
+        {extra}
+      </View>
       {open ? (
         <View style={s.box}>
           <View style={s.head}>
@@ -103,22 +108,24 @@ export function DateField({ value, onChange, lang, max }: Props) {
 }
 
 const s = StyleSheet.create({
-  field: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8 },
+  // Kompakt: alan sadece tarih kadar, yanında kısa seçenekler; takvim en fazla 300 piksel
+  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
   fieldOn: { borderColor: '#0B1F4B' },
-  value: { fontSize: 16, color: '#0B1F4B' },
-  icon: { fontSize: 16 },
-  box: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 8, marginTop: 6 },
+  value: { fontSize: 15, color: '#0B1F4B' },
+  icon: { fontSize: 14 },
+  box: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 6, marginTop: 6, maxWidth: 300 },
   head: { flexDirection: 'row', alignItems: 'center' },
-  nav: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  navText: { fontSize: 24, color: '#0B1F4B' },
-  month: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700', color: '#0B1F4B' },
+  nav: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  navText: { fontSize: 20, color: '#0B1F4B' },
+  month: { flex: 1, textAlign: 'center', fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
   week: { flexDirection: 'row' },
-  dayName: { flex: 1, textAlign: 'center', fontSize: 12, color: '#7a859f', paddingVertical: 4 },
-  cell: { flex: 1, height: 40, alignItems: 'center', justifyContent: 'center' },
-  dot: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  dayName: { flex: 1, textAlign: 'center', fontSize: 11, color: '#7a859f', paddingVertical: 4 },
+  cell: { flex: 1, height: 32, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   today: { borderWidth: 1.5, borderColor: '#0B1F4B' },
   dotOn: { backgroundColor: '#0B1F4B' },
-  day: { fontSize: 15, color: '#0B1F4B' },
+  day: { fontSize: 13, color: '#0B1F4B' },
   dayOn: { color: 'white', fontWeight: '700' },
   off: { color: '#c5ccdc' },
 });

@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { money, monthAdd, occurrence, today } from './store';
-import type { Rec } from './store';
+import type { Rec, Tx } from './store';
 
 // Web'de zamanlanmış bildirim yok
 export const REMINDERS = Platform.OS !== 'web';
@@ -37,7 +37,8 @@ const TITLES: Record<string, { tr: string; en: string }> = {
   education: { tr: 'Eğitim ödemesi günü', en: 'Education payment due' },
   fun: { tr: 'Eğlence ödemesi günü', en: 'Entertainment payment due' },
   subs: { tr: 'Abonelik ödeme günü', en: 'Subscription payment due' },
-  debt: { tr: 'Kredi / borç son ödeme günü', en: 'Loan payment due' },
+  debt: { tr: 'Kredi taksiti son ödeme günü', en: 'Loan installment due' },
+  advance: { tr: 'Nakit avans taksiti günü', en: 'Cash advance installment due' },
 };
 
 type Entry = { type: 'income' | 'expense'; cat: string; tag: string; amount: number };
@@ -105,19 +106,37 @@ export function upcoming(recs: Rec[]) {
   return out.sort((a, b) => a.date.localeCompare(b.date)).slice(0, MAX_RECURRING);
 }
 
-async function sync(recs: Rec[], lang: string, currency: string) {
+// Kredi ve nakit avans taksitleri: önümüzdeki 12 ay içindekiler
+export function upcomingLoans(txs: Tx[]) {
+  const end = occurrence(monthAdd(today().slice(0, 7), 12), 1);
+  return txs
+    .filter((x) => (x.cat === 'debt' || x.cat === 'advance') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
+    .map((x) => ({ tx: x, date: x.date }));
+}
+
+async function sync(recs: Rec[], txs: Tx[], lang: string, currency: string) {
   if (!REMINDERS) return;
   try {
     const old = await Notifications.getAllScheduledNotificationsAsync();
     for (const n of old) {
       if (n.identifier.startsWith(PREFIX)) await Notifications.cancelScheduledNotificationAsync(n.identifier);
     }
-    const list = upcoming(recs);
+    // Tekrarlayan kayıtlar ve kredi taksitleri birlikte, en yakın tarihten başlayarak (iOS sınırı yüzünden en fazla MAX_RECURRING)
+    const list = [
+      ...upcoming(recs).map(({ rec, date }) => ({ id: `${rec.id}-${date}`, e: rec as Entry, date })),
+      ...upcomingLoans(txs).map(({ tx, date }) => ({
+        id: `loan-${tx.id}`,
+        e: { type: 'expense' as const, cat: tx.cat ?? 'debt', tag: `${tx.tag ?? ''}${tx.inst ? ` ${tx.inst.i}/${tx.inst.n}` : ''}`.trim(), amount: tx.amount },
+        date,
+      })),
+    ]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, MAX_RECURRING);
     if (!list.length || !(await ready())) return;
-    for (const { rec, date } of list) {
+    for (const { id, e, date } of list) {
       await Notifications.scheduleNotificationAsync({
-        identifier: `${PREFIX}${rec.id}-${date}`,
-        content: content(rec, lang, currency),
+        identifier: `${PREFIX}${id}`,
+        content: content(e, lang, currency),
         trigger: trigger(at(date)),
       });
     }
@@ -128,7 +147,7 @@ async function sync(recs: Rec[], lang: string, currency: string) {
 
 // Art arda gelen değişiklikler birbirine karışmasın diye sırayla çalışır
 let queue: Promise<void> = Promise.resolve();
-export function syncReminders(recs: Rec[], lang: string, currency: string) {
-  queue = queue.then(() => sync(recs, lang, currency));
+export function syncReminders(recs: Rec[], txs: Tx[], lang: string, currency: string) {
+  queue = queue.then(() => sync(recs, txs, lang, currency));
   return queue;
 }
