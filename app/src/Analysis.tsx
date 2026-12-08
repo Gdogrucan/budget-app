@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { webNarrow } from './web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, monthItems, monthAdd, today, carryFor, showDate } from './store';
@@ -119,7 +120,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   const empty = now.income === 0 && now.expense === 0;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb', ...webNarrow }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <View style={s.headRow}>
           <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>

@@ -69,3 +69,93 @@ export function limitColor(ratio: number) {
   if (ratio >= 0.5) return '#f1c40f';
   return '#3b82f6';
 }
+
+// Kredi, avans, finansman ve gün grupları: taksit kayıtlarından özet
+export type LoanGroup = {
+  g: string;
+  cat: string;
+  tag: string;
+  n: number;
+  monthly: number; // sıradaki (yoksa son) taksit
+  left: number; // bugünden sonraki taksit sayısı
+  rest: number; // kalan taksitler toplamı
+  next?: string;
+  first: string;
+  last: string;
+  minI: number; // uygulamaya girilen ilk taksitin sırası (öncekiler girilmemiş)
+  paidSum: number; // bugüne kadar ödenen taksitler (girilmemiş eski taksitler ilk taksit tutarında sayılır)
+  payoff: number; // erken kapama ödemesi
+  payDate?: string;
+  principal?: number;
+  fee?: number;
+  late: number;
+  deliver?: number;
+  gunTurn?: number;
+  gunGot?: { amount: number; date: string }; // gün: sıra gelince alınan para
+  pay?: string;
+};
+export function loanGroups(d: Data, now = today()): LoanGroup[] {
+  const map: Record<string, LoanGroup> = {};
+  for (const x of d.txs) {
+    if (!x.inst || !['debt', 'advance', 'finance', 'gun'].includes(x.cat ?? '')) continue;
+    const g = (map[x.inst.g] ??= {
+      g: x.inst.g,
+      cat: x.cat ?? 'debt',
+      tag: x.tag ?? '',
+      n: x.inst.n,
+      monthly: x.amount,
+      left: 0,
+      rest: 0,
+      first: x.date,
+      last: x.date,
+      minI: x.inst.i,
+      paidSum: 0,
+      payoff: 0,
+      principal: x.principal,
+      fee: x.fee,
+      late: x.late ?? 0,
+      deliver: x.deliver,
+      gunTurn: x.gunTurn,
+      pay: x.pay,
+    });
+    if (x.date > g.last) g.last = x.date;
+    if (x.date < g.first) g.first = x.date;
+    if (x.inst.i < g.minI) g.minI = x.inst.i;
+    if (x.date >= now) {
+      g.left += 1;
+      g.rest += x.amount;
+      if (!g.next || x.date < g.next) {
+        g.next = x.date;
+        g.monthly = x.amount;
+      }
+    } else g.paidSum += x.amount;
+  }
+  for (const x of d.txs) {
+    // Bütün taksitleri silinmiş (kapama günü ya da sonrası) kredi: kapama kaydındaki özetten
+    if (x.closeOf && !map[x.closeOf] && x.snap) {
+      map[x.closeOf] = { g: x.closeOf, cat: x.cat ?? 'debt', tag: (x.tag ?? '').replace(/ · (erken kapama|early payoff)$/, ''), n: x.snap.n, monthly: x.snap.monthly, left: 0, rest: 0, first: x.snap.first, last: x.date, minI: x.snap.minI, paidSum: 0, payoff: 0, principal: x.snap.principal, fee: x.snap.fee, late: 0, pay: x.pay };
+    }
+    if (x.closeOf && map[x.closeOf]) {
+      map[x.closeOf].payoff += x.amount;
+      map[x.closeOf].payDate = x.date;
+    }
+    if (x.gunG && map[x.gunG]) map[x.gunG].gunGot = { amount: x.amount, date: x.date };
+  }
+  for (const g of Object.values(map)) {
+    if (!g.next) g.monthly = d.txs.find((x) => x.inst?.g === g.g && x.date === g.last)?.amount ?? g.monthly;
+    // Uygulamaya ortadan başlandıysa önceki taksitler ödenmiş ve aynı tutarda sayılır
+    const firstAmt = d.txs.filter((x) => x.inst?.g === g.g).sort((a, b) => a.inst!.i - b.inst!.i)[0]?.amount ?? g.monthly;
+    g.paidSum += (g.minI - 1) * firstAmt;
+    // Gecikmedeki taksitler henüz ödenmedi
+    g.paidSum -= g.late * g.monthly;
+  }
+  return Object.values(map);
+}
+
+// Gün: sıradan önce alacak (koyduğun para), sıradan sonra borç (alınanın kalanı)
+export function gunPosition(g: LoanGroup, now = today()) {
+  const got = g.gunGot && g.gunGot.date <= now ? g.gunGot.amount : 0;
+  // Sıran uygulamaya girmeden geçtiyse para önceden alınmıştır
+  const before = !g.gunGot && (g.gunTurn ?? 0) < g.minI ? g.monthly * g.n : 0;
+  return g.paidSum - got - before;
+}

@@ -18,7 +18,7 @@ import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
 import { KINDS, choices, isLive, isMoney } from '../assets';
-import { cachedPrices, autoExtras } from '../prices';
+import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset } from '../store';
 
 function moneyShort(n: number, cur: string) {
@@ -60,6 +60,9 @@ export default function Home() {
   const [invName, setInvName] = useState('');
   const [invRate, setInvRate] = useState('');
   const [principal, setPrincipal] = useState(''); // kredi: çekilen tutar
+  const [gunTurn, setGunTurn] = useState(''); // gün: senin sıran
+  const [gunUnit, setGunUnit] = useState(''); // gün: '' = para, yoksa altın kodu (quarter, gram)
+  const [gunQty, setGunQty] = useState('1');
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
@@ -80,7 +83,7 @@ export default function Home() {
   // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
   const loanKey = data.txs
     .filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst)
-    .map((x) => `${x.id}:${x.date}:${x.amount}`)
+    .map((x) => `${x.id}:${x.date}:${x.amount}:${x.late ?? 0}`)
     .join('|');
   useEffect(() => {
     if (loaded) syncReminders(data.recs, data.txs, lang, data.currency);
@@ -158,6 +161,7 @@ export default function Home() {
   const loanMode = modal === 'expense' && LOAN_CATS.includes(cat) && !edit;
   const isAdvance = cat === 'advance';
   const isFinance = cat === 'finance';
+  const isGun = cat === 'gun';
   const invMode = modal === 'expense' && !edit && !loanMode && groupOf(cat) === 'save';
 
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
@@ -220,6 +224,9 @@ export default function Home() {
     setInvName('');
     setInvRate('');
     setPrincipal('');
+    setGunTurn('');
+    setGunUnit('');
+    setGunQty('1');
     setInstText('');
   }
 
@@ -325,7 +332,7 @@ export default function Home() {
           return;
         }
         if (!isAdvance && !tg) {
-          setErr(isFinance ? L('Firmayı seç ya da yaz', 'Pick or type the company') : L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
+          setErr(isGun ? L('Güne bir ad ver (ör. Kuzenler altın günü)', 'Name the group') : isFinance ? L('Firmayı seç ya da yaz', 'Pick or type the company') : L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
           return;
         }
         const dlv = deliver.trim() ? Number(deliver) : undefined;
@@ -347,8 +354,23 @@ export default function Home() {
           addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}) }, total, at);
           // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
           if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date });
+        } else if (isGun) {
+          const turn = Number(gunTurn);
+          if (!Number.isInteger(turn) || turn < 1 || turn > total) {
+            setErr(L(`Sıran 1 ile ${total} arasında olmalı`, `Your turn must be between 1 and ${total}`));
+            return;
+          }
+          const g = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+          addLoan({ type: 'expense', title: catLabel('gun', lang), cat: 'gun', tag: tg, amount: n, date, pay: p, gunTurn: turn, ...(gunUnit ? { gunGold: { code: gunUnit, qty: parseNum(gunQty, lang) || 1 } } : {}) }, total, at, g);
+          // Sıra henüz gelmediyse o ay toplu para gelir olarak yazılır (herkesin payı, seninki dahil)
+          if (turn >= at) {
+            const turnDate = occurrenceOf(monthAdd(date.slice(0, 7), turn - at), Number(date.slice(8, 10)));
+            addTx({ type: 'income', title: catLabel('gun_in', lang), cat: 'gun_in', tag: tg, amount: Math.round(n * total * 100) / 100, date: turnDate, gunG: g });
+          }
         } else if (isFinance) {
-          addLoan({ type: 'expense', title: catLabel('finance', lang), cat: 'finance', tag: tg, amount: n, date, pay: p, deliver: dlv }, total, at);
+          const pr = parseNum(principal, lang);
+          const fee0 = parseNum(orgFee, lang);
+          addLoan({ type: 'expense', title: catLabel('finance', lang), cat: 'finance', tag: tg, amount: n, date, pay: p, deliver: dlv, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}), ...(isFinite(fee0) && fee0 > 0 ? { fee: fee0 } : {}) }, total, at);
           // Organizasyon ücreti bir kez ödenir; ayrı masraf olarak bugüne yazılır
           const fee = parseNum(orgFee, lang);
           if (isFinite(fee) && fee > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${tg} ${L('organizasyon ücreti', 'organisation fee')}`, amount: fee, date: today() });
@@ -923,7 +945,9 @@ export default function Home() {
               {loanMode ? (
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>
-                    {isFinance
+                    {isGun
+                      ? L('Yukarıya aylık ödediğin tutarı yaz. Her ay sabit gider olarak gelir; sıran gelince herkesin payı (kişi sayısı × tutar) gelir olarak yazılır. Sıran gelmeden alacaklısın, sonra borçlusun; net durumda öyle görünür.', 'Enter your monthly contribution. On your turn the payout (members × amount) is added as income.')
+                      : isFinance
                       ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
                       : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
                   </Text>
@@ -948,7 +972,56 @@ export default function Home() {
                       </Text>
                     </>
                   ) : (
-                    isFinance ? (
+                    isGun ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Günün adı', 'Group name')}</Text>
+                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Kuzenler altın günü', 'e.g. Office paluwagan')} maxLength={30} />
+                        <Text style={s.fieldLabel}>{L('Ne ile dönüyor', 'Paid in')}</Text>
+                        <View style={s.chips}>
+                          {[
+                            { k: '', t: L('Para', 'Cash') },
+                            { k: 'quarter', t: L('Çeyrek altın', 'Quarter gold') },
+                            { k: 'gram', t: L('Gram altın', 'Gram gold') },
+                          ].map((o) => (
+                            <TouchableOpacity
+                              key={o.k}
+                              style={[s.chip, gunUnit === o.k && s.chipOn]}
+                              onPress={async () => {
+                                setGunUnit(o.k);
+                                // Altınla dönüyorsa aylık tutar güncel fiyattan hesaplanır (yukarıdaki tutar alanı dolar)
+                                if (o.k) {
+                                  const pr = await cachedPrices();
+                                  const unit = goldSpot(o.k, data.currency, pr);
+                                  if (unit) setAmount(numText(Math.round(unit * (parseNum(gunQty, lang) || 1)), lang));
+                                }
+                              }}
+                            >
+                              <Text style={[s.chipText, gunUnit === o.k && s.chipTextOn]}>{o.t}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        {gunUnit ? (
+                          <>
+                            <Text style={s.fieldLabel}>{L('Ayda kaç adet', 'How many per month')}</Text>
+                            <TextInput
+                              style={s.input}
+                              value={gunQty}
+                              onChangeText={async (v) => {
+                                setGunQty(v);
+                                const pr = await cachedPrices();
+                                const unit = goldSpot(gunUnit, data.currency, pr);
+                                const q = parseNum(v, lang);
+                                if (unit && q > 0) setAmount(numText(Math.round(unit * q), lang));
+                              }}
+                              keyboardType="decimal-pad"
+                            />
+                            <Text style={s.note}>{L('Tutar güncel altın fiyatından hesaplandı; her ay aynı tutar yazılır, gerekirse o ayın kaydından düzeltirsin.', 'Amount uses today’s gold price; edit a month’s entry if needed.')}</Text>
+                          </>
+                        ) : null}
+                        <Text style={s.fieldLabel}>{L('Senin sıran (kaçıncı ay)', 'Your turn (month #)')}</Text>
+                        <TextInput style={s.input} value={gunTurn} onChangeText={setGunTurn} keyboardType="number-pad" placeholder="3" maxLength={3} />
+                      </>
+                    ) : isFinance ? (
                       <>
                         <Text style={s.fieldLabel}>{L('Firma', 'Company')}</Text>
                         <View style={[s.chips, { marginBottom: 6 }]}>
@@ -969,6 +1042,9 @@ export default function Home() {
                             <TextInput style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" placeholder={L('yeni katıldıysan', 'if just joined')} />
                           </View>
                         </View>
+                        <Text style={s.fieldLabel}>{L('Finansman tutarı (isteğe bağlı)', 'Financing amount (optional)')}</Text>
+                        <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" placeholder="1000000" />
+                        <Text style={s.note}>{L('Yazarsan toplam maliyetini görürsün (taksitler + organizasyon ücreti − finansman tutarı).', 'Shows the total cost (installments + fee − amount).')}</Text>
                       </>
                     ) : (
                       <>
@@ -980,9 +1056,9 @@ export default function Home() {
                       </>
                     )
                   )}
-                  <Text style={s.fieldLabel}>{L('Toplam taksit', 'Total installments')}</Text>
+                  <Text style={s.fieldLabel}>{isGun ? L('Kaç kişisiniz (kaç ay sürer)', 'Members (months)') : L('Toplam taksit', 'Total installments')}</Text>
                   <View style={[s.chips, { marginBottom: 6 }]}>
-                    {(isAdvance ? [3, 6, 9, 12] : isFinance ? [60, 84, 96, 120] : [12, 24, 36, 48]).map((k) => (
+                    {(isAdvance ? [3, 6, 9, 12] : isFinance ? [60, 84, 96, 120] : isGun ? [5, 8, 10, 12] : [12, 24, 36, 48]).map((k) => (
                       <TouchableOpacity key={k} style={[s.chip, loanN === String(k) && s.chipOn]} onPress={() => setLoanN(String(k))}>
                         <Text style={[s.chipText, loanN === String(k) && s.chipTextOn]}>{k}</Text>
                       </TouchableOpacity>
@@ -994,7 +1070,7 @@ export default function Home() {
                       <TextInput style={s.input} value={loanN} onChangeText={setLoanN} keyboardType="number-pad" placeholder="36" maxLength={3} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.fieldLabel}>{L('Şu an kaçıncı taksit', 'Current installment')}</Text>
+                      <Text style={s.fieldLabel}>{isGun ? L('Şu an kaçıncı ay', 'Current month #') : L('Şu an kaçıncı taksit', 'Current installment')}</Text>
                       <TextInput style={s.input} value={loanK} onChangeText={setLoanK} keyboardType="number-pad" placeholder="1" maxLength={3} />
                     </View>
                   </View>

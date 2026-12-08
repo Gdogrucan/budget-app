@@ -40,6 +40,7 @@ const TITLES: Record<string, { tr: string; en: string }> = {
   debt: { tr: 'Kredi taksiti son ödeme günü', en: 'Loan installment due' },
   advance: { tr: 'Nakit avans taksiti günü', en: 'Cash advance installment due' },
   finance: { tr: 'Finansman taksiti son ödeme günü', en: 'Savings finance installment due' },
+  gun: { tr: 'Gün ödemesi', en: 'Paluwagan contribution due' },
 };
 
 type Entry = { type: 'income' | 'expense'; cat: string; tag: string; amount: number };
@@ -111,7 +112,7 @@ export function upcoming(recs: Rec[]) {
 export function upcomingLoans(txs: Tx[]) {
   const end = occurrence(monthAdd(today().slice(0, 7), 12), 1);
   return txs
-    .filter((x) => (x.cat === 'debt' || x.cat === 'advance' || x.cat === 'finance') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
+    .filter((x) => (x.cat === 'debt' || x.cat === 'advance' || x.cat === 'finance' || x.cat === 'gun') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
     .map((x) => ({ tx: x, date: x.date }));
 }
 
@@ -127,7 +128,7 @@ async function sync(recs: Rec[], txs: Tx[], lang: string, currency: string) {
       ...upcoming(recs).map(({ rec, date }) => ({ id: `${rec.id}-${date}`, e: rec as Entry, date })),
       ...upcomingLoans(txs).map(({ tx, date }) => ({
         id: `loan-${tx.id}`,
-        e: { type: 'expense' as const, cat: tx.cat ?? 'debt', tag: `${tx.tag ?? ''}${tx.inst ? ` ${tx.inst.i}/${tx.inst.n}` : ''}`.trim(), amount: tx.amount },
+        e: { type: 'expense' as const, cat: tx.cat ?? 'debt', tag: `${tx.tag ?? ''}${tx.inst ? ` ${tx.inst.i}/${tx.inst.n}` : ''}${tx.late ? (lang === 'tr' ? ` · ${tx.late} taksit gecikmede, bunu da ödedin mi?` : ` · ${tx.late} overdue`) : ''}`.trim(), amount: tx.amount },
         date,
       })),
     ]

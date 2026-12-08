@@ -1,6 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import i18n from './i18n';
+import { getLocales } from 'expo-localization';
+
+// İlk açılışta para birimi telefonun bölgesinden: Türkiye TRY, Filipinler PHP
+function deviceCurrency() {
+  const l = getLocales()[0];
+  const c = l?.currencyCode ?? (l?.regionCode === 'TR' ? 'TRY' : l?.regionCode === 'PH' ? 'PHP' : l?.languageCode === 'tr' ? 'TRY' : 'USD');
+  return ['TRY', 'USD', 'EUR', 'GBP', 'PHP'].includes(c) ? c : 'USD';
+}
 import { catLabel, DEFAULT_PLAN, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
 
 export type Tx = {
@@ -20,6 +28,13 @@ export type Tx = {
   ts?: number; // giriliş zamanı (banka kartı bakiyesi için)
   assetId?: string; // yatırım gideri: Yatırım ekranındaki bağlı varlık
   principal?: number; // kredi: çekilen tutar (maliyet hesabı için, gruptaki bütün taksitlerde aynı)
+  fee?: number; // finansman: organizasyon ücreti (maliyete eklenir)
+  late?: number; // kredi: gecikmedeki taksit sayısı (gruptaki bütün taksitlerde aynı)
+  closeOf?: string; // erken kapama ödemesi: hangi kredi grubunu kapattı
+  snap?: { n: number; minI: number; first: string; monthly: number; principal?: number; fee?: number }; // kapama anında kredinin özeti (taksit kaydı kalmasa da arşivde görünsün)
+  gunG?: string; // gün: sıra gelince alınan toplu para (gelir), bağlı gün grubu
+  gunTurn?: number; // gün: senin sıran (kaçıncı ay)
+  gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
   amount: number;
   date: string;
   by: string;
@@ -106,10 +121,11 @@ type Ctx = {
   addLooseDoc: (x: Omit<LooseDoc, 'id' | 'by'>) => void;
   removeLooseDoc: (id: string) => void;
   addInstallments: (t: Omit<Tx, 'id' | 'by'>, n: number) => void;
-  addLoan: (t: Omit<Tx, 'id' | 'by'>, n: number, from: number) => void;
+  addLoan: (t: Omit<Tx, 'id' | 'by'>, n: number, from: number, g?: string) => void;
   removeTxGroup: (g: string) => void;
   updateLoan: (g: string, p: { amount?: number; day?: number; tag?: string }) => void;
-  closeLoan: (g: string) => void;
+  // Erken kapama: bu tarihten sonraki taksitler silinir; tutar verilirse o gün kapama ödemesi gider olarak yazılır
+  closeLoan: (g: string, payoff?: number, date?: string) => void;
   addCard: (c: Omit<Card, 'id'>) => void;
   updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
   removeCard: (id: string) => void;
@@ -127,7 +143,7 @@ type Ctx = {
   sellAsset: (id: string, qty: number, sale: { sellPrice: number; sellCur: string; sellDate: string }, income: Omit<Tx, 'id' | 'by'> | null) => void;
   removeSold: (id: string) => void;
   depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
-  setLoanPrincipal: (g: string, principal: number | undefined) => void;
+  setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number }) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;
@@ -270,7 +286,7 @@ function applyRecs(d: Data): Data {
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<Data>({
     lang: i18n.language,
-    currency: 'USD',
+    currency: deviceCurrency(),
     me: '',
     txs: [],
     recs: [],
@@ -296,7 +312,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setData(
             applyRecs({
               lang: d.lang ?? i18n.language,
-              currency: d.currency ?? 'USD',
+              currency: d.currency ?? deviceCurrency(),
               me: d.me ?? '',
               // Bütçe alanı eklenmeden önce onaylanmış öneri giderleri: o anki tutar bütçe sayılır
               // Eski kategori yapısında onaylanmış bütçeler (Market, Eğlence...) atılır; yeni ana kalemlerle yeniden oluşur
@@ -356,9 +372,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...d, txs: [...list, ...d.txs] };
       }),
     // Kredi: aylık taksit tutarı sabit; kaçıncı taksitten başlanıyorsa oradan son taksite kadar her ay bir gider
-    addLoan: (t, n, from) =>
+    addLoan: (t, n, from, gid) =>
       setData((d) => {
-        const g = newId();
+        const g = gid ?? newId();
         const day = Number(t.date.slice(8, 10));
         const ym = t.date.slice(0, 7);
         const list: Tx[] = Array.from({ length: n - from + 1 }, (_, k) => ({
@@ -390,8 +406,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     // Erken kapatma: ödenmiş taksitler kalır, bugünden sonrakiler silinir
-    closeLoan: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => !(x.inst?.g === g && x.date > today())) })),
-    removeTxGroup: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.inst?.g !== g) })),
+    closeLoan: (g, payoff, date) =>
+      setData((d) => {
+        const on = date ?? today();
+        const grp = d.txs.filter((x) => x.inst?.g === g).sort((a, b) => a.inst!.i - b.inst!.i);
+        const first = grp[0];
+        // Kapama ödemesi o gün vadesi gelen taksiti de kapsar
+        const kept = d.txs.filter((x) => !(x.inst?.g === g && x.date >= on)).map((x) => (x.inst?.g === g ? { ...x, late: 0 } : x));
+        if (!first || !payoff || !(payoff > 0)) return { ...d, txs: kept };
+        const pay: Tx = { type: 'expense', title: first.title, cat: first.cat, tag: `${first.tag ?? ''} · ${i18n.language.startsWith('tr') ? 'erken kapama' : 'early payoff'}`.trim(), amount: payoff, date: on, pay: first.pay, closeOf: g, id: newId() + 'c', by: d.me, ts: Date.now(), snap: { n: first.inst!.n, minI: first.inst!.i, first: grp.reduce((m, x) => (x.date < m ? x.date : m), first.date), monthly: first.amount, principal: first.principal, fee: first.fee } };
+        return { ...d, txs: [pay, ...kept] };
+      }),
+    removeTxGroup: (g) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.inst?.g !== g && x.gunG !== g && x.closeOf !== g) })),
     addCard: (c) => setData((d) => ({ ...d, cards: [...d.cards, { ...c, id: newId() }] })),
     updateCard: (id, p) => setData((d) => ({ ...d, cards: d.cards.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     // Kart silinince o kartla yapılan harcamalar nakit sayılır, ödemeleri silinir
@@ -474,7 +500,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }),
         txs: mode === 'income' && income ? [{ ...income, id: newId() + 'f', by: d.me, ts: Date.now() }, ...d.txs] : d.txs,
       })),
-    setLoanPrincipal: (g, principal) => setData((d) => ({ ...d, txs: d.txs.map((x) => (x.inst?.g === g ? { ...x, principal } : x)) })),
+    setLoanMeta: (g, p) => setData((d) => ({ ...d, txs: d.txs.map((x) => (x.inst?.g === g ? { ...x, ...p } : x)) })),
     setCurrency: (c) => setData((d) => ({ ...d, currency: c })),
     setLang: (l) => {
       i18n.changeLanguage(l);

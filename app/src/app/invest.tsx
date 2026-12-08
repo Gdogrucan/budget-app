@@ -11,8 +11,8 @@ import { DateField } from '../DateField';
 import { KINDS, assetName, choices, isLive, isMoney } from '../assets';
 import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, unitPrice, usdRateOn } from '../prices';
 import type { Prices } from '../prices';
-import { catLabel, LOAN_CATS } from '../categories';
-import { cardStat } from '../cards';
+import { catLabel } from '../categories';
+import { cardStat, loanGroups, gunPosition } from '../cards';
 
 const GREEN = '#2e9e5b';
 const RED = '#c0392b';
@@ -280,9 +280,22 @@ export default function Invest() {
   // Net durum: varlıklar − (kalan kredi/finansman taksitleri + kredi kartı borcu). Kartla ödenen nakit avans kart borcunda sayılır.
   const t0 = today();
   const creditIds = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
-  const loanDebt = data.txs.filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst && x.date >= t0 && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.amount, 0);
+  // Gün: sıradan önce alacak (varlığa), sonra borç. Gecikmedeki taksitler de borca eklenir.
+  let loanDebt = 0;
+  let gunCredit = 0;
+  for (const g of loanGroups(data, t0)) {
+    if (g.cat === 'gun') {
+      const pos = gunPosition(g, t0);
+      if (pos > 0) gunCredit += pos;
+      else loanDebt += -pos;
+      continue;
+    }
+    if (!(g.pay && creditIds.has(g.pay))) loanDebt += g.rest;
+    loanDebt += g.late * g.monthly;
+  }
   const cardDebt = data.cards.filter((c) => c.kind === 'credit').reduce((n, c) => n + Math.max(0, cardStat(data, c).used), 0);
   const debt = loanDebt + cardDebt;
+  const assetsAll = total + gunCredit;
 
   // Arşiv: kâr/zarar satışın para biriminde
   const soldRows = data.sold.map((x) => {
@@ -366,20 +379,21 @@ export default function Invest() {
           {missing > 0 ? (
             <Text style={s.warn}>{L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}</Text>
           ) : null}
-          {debt > 0 || total > 0 ? (
+          {debt > 0 || assetsAll > 0 ? (
             <View style={s.net}>
               <View style={{ flex: 1 }}>
                 <Text style={s.label}>{L('Net durum', 'Net worth')}</Text>
                 {debt > 0 ? (
                   <Text style={s.netSub}>
-                    {L('Varlık', 'Assets')} {money(total, currency)}
+                    {L('Varlık', 'Assets')} {money(assetsAll, currency)}
+                    {gunCredit > 0 ? L(` (günden alacak ${money(gunCredit, currency)} dahil)`, ` (incl. ${money(gunCredit, currency)} owed by paluwagan)`) : ''}
                     {'\n'}− {L('Borç', 'Debt')} {money(debt, currency)}
                   </Text>
                 ) : (
                   <Text style={s.netSub}>{L('Borç yok', 'No debt')}</Text>
                 )}
               </View>
-              <Text style={[s.netV, total - debt < 0 && { color: '#ff8a80' }]}>{money(total - debt, currency)}</Text>
+              <Text style={[s.netV, assetsAll - debt < 0 && { color: '#ff8a80' }]}>{money(assetsAll - debt, currency)}</Text>
             </View>
           ) : null}
         </View>
@@ -586,6 +600,26 @@ export default function Invest() {
                     onChangeText={setName}
                     placeholder={moneyKind ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu, arsa', 'e.g. AAPL, fund code, land')}
                   />
+                  {kind === 'deposit' && formCur === 'PHP' ? (
+                    <View style={s.chips}>
+                      {[
+                        { n: 'Pag-IBIG MP2', t: 365 },
+                        { n: 'Time deposit', t: 92 },
+                      ].map((o) => (
+                        <TouchableOpacity
+                          key={o.n}
+                          style={[s.chip, name === o.n && s.chipOn]}
+                          onPress={() => {
+                            setName(o.n);
+                            setTerm(o.t);
+                            if (!edit) setNext('');
+                          }}
+                        >
+                          <Text style={[s.chipText, name === o.n && s.chipTextOn]}>{o.n}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  ) : null}
                 </>
               )}
 

@@ -9,7 +9,7 @@ const LANGS = [
   { code: 'en', name: 'English' },
   { code: 'tr', name: 'Türkçe' },
 ];
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY', 'PHP'];
+const CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP', 'PHP'];
 
 export default function Settings() {
   const { t, i18n } = useTranslation();
