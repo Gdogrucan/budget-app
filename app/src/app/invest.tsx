@@ -295,7 +295,9 @@ export default function Invest() {
   }
   const cardDebt = data.cards.filter((c) => c.kind === 'credit').reduce((n, c) => n + Math.max(0, cardStat(data, c).used), 0);
   const debt = loanDebt + cardDebt;
-  const assetsAll = total + gunCredit;
+  // Banka hesaplarındaki para da varlıktır (banka kartı bakiyeleri)
+  const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + Math.max(0, cardStat(data, c).balance), 0);
+  const assetsAll = total + gunCredit + bankCash;
 
   // Arşiv: kâr/zarar satışın para biriminde
   const soldRows = data.sold.map((x) => {
@@ -386,7 +388,8 @@ export default function Invest() {
                 {debt > 0 ? (
                   <Text style={s.netSub}>
                     {L('Varlık', 'Assets')} {money(assetsAll, currency)}
-                    {gunCredit > 0 ? L(` (günden alacak ${money(gunCredit, currency)} dahil)`, ` (incl. ${money(gunCredit, currency)} owed by paluwagan)`) : ''}
+                    {bankCash > 0 ? L(` · hesaplarda ${money(bankCash, currency)}`, ` · ${money(bankCash, currency)} in accounts`) : ''}
+                    {gunCredit > 0 ? L(` · günden alacak ${money(gunCredit, currency)}`, ` · ${money(gunCredit, currency)} owed by paluwagan`) : ''}
                     {'\n'}− {L('Borç', 'Debt')} {money(debt, currency)}
                   </Text>
                 ) : (

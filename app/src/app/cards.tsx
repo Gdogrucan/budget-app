@@ -13,8 +13,8 @@ import { confirmAction } from '../confirm';
 
 // Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
 // Kartla yapılan harcama gider sayılır; ekstre ödemesi gider değil, borç kapatmadır.
-type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay: string; dueDay: string; balance: string };
-const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '' };
+type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay: string; dueDay: string; balance: string; used: string; carry: string };
+const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '', used: '', carry: '' };
 
 export default function Cards() {
   const { i18n } = useTranslation();
@@ -105,6 +105,8 @@ export default function Cards() {
       cutDay: c.cutDay ? String(c.cutDay) : '',
       dueDay: c.dueDay ? String(c.dueDay) : '',
       balance: c.balance !== undefined ? String(c.balance) : '',
+      used: c.kind === 'credit' ? String(Math.round(cardStat(data, c).used * 100) / 100) : '',
+      carry: c.kind === 'credit' && cardStat(data, c).carryLeft > 0 ? String(Math.round(cardStat(data, c).carryLeft * 100) / 100) : '',
     });
     setErr('');
   }
@@ -122,7 +124,24 @@ export default function Cards() {
       if (!isFinite(limit) || limit <= 0) return setErr(L('Kart limitini yaz', 'Enter the card limit'));
       if (!isFinite(cutDay)) return setErr(L('Hesap kesim günü 1-31 arası olmalı', 'Statement day must be 1-31'));
       if (!isFinite(dueDay)) return setErr(L('Son ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
-      const c = { kind: 'credit' as const, bank: form.bank.trim(), name: form.name.trim(), limit, cutDay, dueDay };
+      const usedN = form.used.trim() ? parseNum(form.used, lang) : undefined;
+      const carryN = form.carry.trim() ? parseNum(form.carry, lang) : 0;
+      if (usedN !== undefined && !(usedN >= 0)) return setErr(L('Kullanılan limiti sayı olarak yaz', 'Enter the used amount as a number'));
+      if (!(carryN >= 0)) return setErr(L('Ekstre borcunu sayı olarak yaz', 'Enter the unpaid statement as a number'));
+      const old = editId ? data.cards.find((x) => x.id === editId) : undefined;
+      // Kullanılan limit bankadakiyle eşitlenir: uygulamadaki harcamalar dışındaki kısım açılış borcu olur
+      const base = old ? cardStat(data, old).base : 0;
+      const oldCarry = old ? cardStat(data, old).carryLeft : 0;
+      const c = {
+        kind: 'credit' as const,
+        bank: form.bank.trim(),
+        name: form.name.trim(),
+        limit,
+        cutDay,
+        dueDay,
+        ...(usedN !== undefined ? { opening: Math.round((usedN - base) * 100) / 100 } : {}),
+        ...(Math.abs(carryN - oldCarry) > 0.005 ? { carry: carryN, carryAt: today() } : {}),
+      };
       if (editId) updateCard(editId, c);
       else addCard(c);
     } else {
@@ -187,6 +206,9 @@ export default function Cards() {
             <Text style={s.small}>
               {L('Limit', 'Limit')} {money(c.limit ?? 0, cur)} · {L('kullanılan', 'used')} {money(st.used, cur)}
             </Text>
+            {st.carryLeft > 0 ? (
+              <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
+            ) : null}
             {st.toPay > 0 ? (
               <Text style={[s.due, st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
                 {L('Ödenecek', 'To pay')} {money(st.toPay, cur)} · {L('son ödeme', 'due')} {showDate(st.due)}{' '}
@@ -550,6 +572,12 @@ export default function Cards() {
                           <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" placeholder="15" maxLength={2} />
                         </View>
                       </View>
+                      <Text style={s.label}>{L('Şu an kullanılan limit (bankadaki güncel borç)', 'Currently used (balance at the bank)')}</Text>
+                      <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" placeholder="0" />
+                      <Text style={s.small2}>{L('Taksitler dahil. Yeni başlıyorsan bankadaki rakamı yaz; sonra girdiğin harcamalar üstüne eklenir.', 'Including installments. New spending you enter is added on top.')}</Text>
+                      <Text style={s.label}>{L('Ödenmemiş ekstre borcu (isteğe bağlı)', 'Unpaid statement balance (optional)')}</Text>
+                      <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" placeholder="0" />
+                      <Text style={s.small2}>{L('Ekstrenin bir kısmını ödediysen kalanı yaz; kartta "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'If you paid part of the statement, enter the rest; a warning shows until paid.')}</Text>
                     </>
                   ) : (
                     <>
@@ -762,6 +790,7 @@ const s = StyleSheet.create({
   big: { color: 'white', fontSize: 22, fontWeight: '800' },
   track: { height: 6, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 4, marginTop: 8, overflow: 'hidden' },
   small: { color: '#c9d3ee', fontSize: 12, marginTop: 6 },
+  carryWarn: { color: 'white', backgroundColor: '#c0392b', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 8, fontSize: 12, fontWeight: '800', marginTop: 8, alignSelf: 'flex-start', overflow: 'hidden' },
   due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
   backdropCenter: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 14 },
   pop: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden', maxHeight: '90%', ...webNarrow },

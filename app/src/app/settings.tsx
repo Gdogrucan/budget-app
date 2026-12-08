@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, monthItems, today } from '../store';
 import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
+import { exportBackup, pickBackup } from '../backup';
+import { confirmAction } from '../confirm';
 
 const LANGS = [
   { code: 'en', name: 'English' },
@@ -14,7 +16,8 @@ const CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn } = useStore();
+  const { data, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn, replaceAll } = useStore();
+  const [bmsg, setBmsg] = useState('');
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
   const base = computeSuggestion(monthItems(data, today().slice(0, 7)), data.plan, amtOf(data)).base;
@@ -23,11 +26,51 @@ export default function Settings() {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>{t('settings.title')}</Text>
-        <Text style={s.dataNote}>
+        <Text style={[s.dataNote, { marginBottom: 10 }]}>
           {lang === 'tr'
-            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Kaybolmaması için telefonunun iCloud ya da Google yedeği açık olsun.'
-            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Keep your phone\'s iCloud or Google backup on so you don\'t lose them.'}
+            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Ara sıra yedeği indir; telefon değişirse ya da kaybolursa onunla geri yüklersin.'
+            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Download a backup now and then.'}
         </Text>
+
+        {/* Yedek: veriler sadece telefonda; telefon değişince ya da kaybolunca bu dosyayla geri gelir */}
+        <View style={s.row}>
+          <TouchableOpacity
+            style={[s.chip, { flex: 1, alignItems: 'center' }]}
+            onPress={() => exportBackup(data).then(() => setBmsg(L('Yedek dosyası hazırlandı ✓', 'Backup file ready ✓'))).catch(() => setBmsg(L('Yedek alınamadı', 'Backup failed')))}
+          >
+            <Text style={s.chipText}>⬇ {L('Yedeği indir', 'Download backup')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.chip, { flex: 1, alignItems: 'center' }]}
+            onPress={async () => {
+              setBmsg('');
+              try {
+                const raw = await pickBackup();
+                if (raw === null) return;
+                confirmAction({
+                  title: L('Yedek yüklensin mi?', 'Load this backup?'),
+                  message: L('Bu telefondaki bütün kayıtların yerine yedekteki kayıtlar gelir. Önce mevcut verinin yedeğini almak istersen Vazgeç de.', 'All records on this device are replaced by the backup.'),
+                  yes: L('Yükle', 'Load'),
+                  no: L('Vazgeç', 'Cancel'),
+                  onYes: () => {
+                    try {
+                      replaceAll(raw);
+                      setBmsg(L('Yedek yüklendi ✓', 'Backup loaded ✓'));
+                    } catch {
+                      setBmsg(L('Bu dosya bir yedek değil', 'Not a backup file'));
+                    }
+                  },
+                });
+              } catch {
+                setBmsg(L('Dosya okunamadı', 'Could not read the file'));
+              }
+            }}
+          >
+            <Text style={s.chipText}>⬆ {L('Yedeği yükle', 'Load backup')}</Text>
+          </TouchableOpacity>
+        </View>
+        {bmsg ? <Text style={s.saved}>{bmsg}</Text> : null}
+        <Text style={s.hint2}>{L('Fiş ve belge fotoğrafları yedeğe girmez, telefonda kalır.', 'Receipt photos are not included.')}</Text>
 
         <Text style={s.h2}>{t('settings.name')}</Text>
         <TextInput

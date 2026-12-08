@@ -15,6 +15,8 @@ export type CardStat = {
   due: string;
   daysToDue: number;
   balance: number; // banka kartı
+  carryLeft: number; // ödenmemiş ekstreden kalan (faiz işliyor)
+  base: number; // uygulamaya girilen harcamalar − ödemeler (açılış borcu hariç)
 };
 
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + 'T12:00:00') - Date.parse(b + 'T12:00:00')) / 86400000);
@@ -29,7 +31,7 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     const after = txs.filter((x) => (x.ts ?? 0) > at);
     const out = d.cardPays.filter((x) => x.from === c.id && x.ts > at);
     const balance = (c.balance ?? 0) + sum(after.filter((x) => x.type === 'income')) - sum(after.filter((x) => x.type === 'expense')) - sum(out);
-    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', daysToDue: 0, balance };
+    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', daysToDue: 0, balance, carryLeft: 0, base: 0 };
   }
 
   const cut = c.cutDay ?? 1;
@@ -46,7 +48,10 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
   const lastStatement = sum(exp.filter((x) => x.date > prevCut && x.date <= lastCut));
   const paidSince = sum(pays.filter((x) => x.date > lastCut));
   const openPeriod = sum(exp.filter((x) => x.date > lastCut && x.date <= now));
-  const used = Math.max(0, sum(exp) - sum(pays));
+  const base = sum(exp) - sum(pays);
+  const used = Math.max(0, (c.opening ?? 0) + base);
+  // Ödenmemiş ekstre: girildiği günden sonraki kart ödemeleri önce bundan düşer
+  const carryLeft = Math.max(0, (c.carry ?? 0) - sum(pays.filter((x) => x.date >= (c.carryAt ?? ''))));
   const limit = c.limit ?? 0;
   return {
     used,
@@ -60,6 +65,8 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     due,
     daysToDue: dayDiff(due, now),
     balance: 0,
+    carryLeft,
+    base,
   };
 }
 

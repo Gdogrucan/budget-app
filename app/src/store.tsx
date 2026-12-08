@@ -86,6 +86,9 @@ export type Card = {
   dueDay?: number;
   balance?: number; // banka kartı: son girilen bakiye
   balanceAt?: number; // o bakiyenin girildiği an
+  opening?: number; // kredi kartı: uygulamaya girilmemiş eski borç (kullanılan limiti bankayla eşitlemek için)
+  carry?: number; // kredi kartı: ödenmemiş ekstre borcu (asgari ödenip kalan; faiz işler)
+  carryAt?: string; // o tutarın girildiği gün (sonraki kart ödemeleri bundan düşer)
 };
 // Kredi kartı borç ödemesi: gider değil, borç kapatma (çift sayım olmasın diye)
 export type CardPay = { id: string; cardId: string; amount: number; date: string; from?: string; ts: number };
@@ -153,7 +156,37 @@ type Ctx = {
   setSuggestOn: (on: boolean) => void;
   setPlanCfg: (c: { plan: Plan; planMode: PlanMode; planAmt: Plan }) => void;
   replacePlanTxs: (ym: string, list: Omit<Tx, 'id' | 'by'>[]) => void;
+  // Yedekten yükleme: bütün veri değişir. Geçersizse hata fırlatır.
+  replaceAll: (raw: unknown) => void;
 };
+
+// Kayıtlı ya da yedekten gelen veriyi güncel yapıya çevirir (eksik alanlar varsayılanla)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalize(d: any): Data {
+  return {
+    lang: d.lang ?? i18n.language,
+    currency: d.currency ?? deviceCurrency(),
+    me: d.me ?? '',
+    // Bütçe alanı eklenmeden önce onaylanmış öneri giderleri: o anki tutar bütçe sayılır
+    // Eski kategori yapısında onaylanmış bütçeler (Market, Eğlence...) atılır; yeni ana kalemlerle yeniden oluşur
+    txs: (d.txs ?? [])
+      .filter((x: Tx) => !x.fromPlan || PLAN_CATS.includes(x.cat ?? ''))
+      .map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
+    recs: d.recs ?? [],
+    assets: d.assets ?? [],
+    sold: d.sold ?? [],
+    looseDocs: d.looseDocs ?? [],
+    cards: d.cards ?? [],
+    cardPays: d.cardPays ?? [],
+    plan: cleanPlan(d.plan),
+    chart: d.chart === 'bar' ? 'bar' : 'pie',
+    // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
+    autoPlan: typeof d.autoPlan === 'boolean' ? d.autoPlan : (d.txs ?? []).some((x: Tx) => x.fromPlan) ? true : null,
+    suggestOn: d.suggestOn !== false,
+    planMode: d.planMode === 'amt' ? 'amt' : 'pct',
+    planAmt: cleanAmt(d.planAmt),
+  };
+}
 
 const KEY = 'budget-data-v1';
 const StoreCtx = createContext<Ctx | null>(null);
@@ -309,31 +342,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         try {
           const d = JSON.parse(raw);
-          setData(
-            applyRecs({
-              lang: d.lang ?? i18n.language,
-              currency: d.currency ?? deviceCurrency(),
-              me: d.me ?? '',
-              // Bütçe alanı eklenmeden önce onaylanmış öneri giderleri: o anki tutar bütçe sayılır
-              // Eski kategori yapısında onaylanmış bütçeler (Market, Eğlence...) atılır; yeni ana kalemlerle yeniden oluşur
-              txs: (d.txs ?? [])
-                .filter((x: Tx) => !x.fromPlan || PLAN_CATS.includes(x.cat ?? ''))
-                .map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
-              recs: d.recs ?? [],
-              assets: d.assets ?? [],
-              sold: d.sold ?? [],
-              looseDocs: d.looseDocs ?? [],
-              cards: d.cards ?? [],
-              cardPays: d.cardPays ?? [],
-              plan: cleanPlan(d.plan),
-              chart: d.chart === 'bar' ? 'bar' : 'pie',
-              // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
-              autoPlan: typeof d.autoPlan === 'boolean' ? d.autoPlan : (d.txs ?? []).some((x: Tx) => x.fromPlan) ? true : null,
-              suggestOn: d.suggestOn !== false,
-              planMode: d.planMode === 'amt' ? 'amt' : 'pct',
-              planAmt: cleanAmt(d.planAmt),
-            })
-          );
+          setData(applyRecs(normalize(d)));
           if (d.lang) i18n.changeLanguage(d.lang);
         } catch {}
       }
@@ -348,6 +357,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value: Ctx = {
     data,
     loaded,
+    replaceAll: (raw) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const d = raw as any;
+      if (!d || typeof d !== 'object' || !Array.isArray(d.txs)) throw new Error('invalid');
+      const n = applyRecs(normalize(d));
+      setData(n);
+      if (d.lang) i18n.changeLanguage(d.lang);
+    },
     addTx: (t) =>
       setData((d) => ({
         ...d,
