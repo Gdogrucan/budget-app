@@ -825,24 +825,50 @@ export default function Home() {
     );
   }
 
+  const [openPayCard, setOpenPayCard] = useState<Record<string, boolean>>({});
+  // Kart ödemeleri: her kart bir satır (toplam); karta dokununca o kartın ödemeleri tarihleriyle açılır
   function cardPayCard() {
     const list = [...cardPayItems].sort((a, b) => (a.date < b.date ? 1 : -1));
     const total = list.reduce((n, x) => n + x.amount, 0);
+    const byCard: { tag: string; items: Item[]; sum: number }[] = [];
+    for (const x of list) {
+      const k = x.tag ?? '';
+      let g = byCard.find((y) => y.tag === k);
+      if (!g) byCard.push((g = { tag: k, items: [], sum: 0 }));
+      g.items.push(x);
+      g.sum += x.amount;
+    }
     return (
       <View key="group-cardpay" style={[s.cItem, { borderLeftColor: catColor('card_old') }]}>
-        <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
-          {L('Kart ödemeleri', 'Card payments')} <Text style={s.subsCount}>({list.length})</Text>
-        </Text>
-        <Text style={[s.cAmt, { color: '#c0392b' }]}>{money(total, data.currency)}</Text>
-        <View style={{ marginTop: 4 }}>
-          {list.map((x) => (
-            <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
-              <Text style={s.subsName} numberOfLines={1}>
-                {x.tag} · {x.date.slice(8)}.{x.date.slice(5, 7)}
-              </Text>
-              <Text style={s.subsAmt}>{num(x.amount)}</Text>
-            </TouchableOpacity>
-          ))}
+        <View style={s.cHead}>
+          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
+            {L('Kart ödemeleri', 'Card payments')}
+          </Text>
+          <Text style={[s.cAmt, { color: '#c0392b' }]}>{moneyShort(total, data.currency)}</Text>
+        </View>
+        <View style={{ marginTop: 3 }}>
+          {byCard.map((g) => {
+            const open = !!openPayCard[g.tag];
+            return (
+              <View key={g.tag}>
+                <TouchableOpacity style={s.subsRow} onPress={() => setOpenPayCard({ ...openPayCard, [g.tag]: !open })} activeOpacity={0.6}>
+                  <Text style={s.subsName} numberOfLines={1}>
+                    {g.items.length > 1 ? (open ? '▾ ' : '▸ ') : ''}
+                    {g.tag}
+                  </Text>
+                  <Text style={s.subsAmt}>{num(g.sum)}</Text>
+                </TouchableOpacity>
+                {open
+                  ? g.items.map((x) => (
+                      <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
+                        <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>
+                        <Text style={[s.subsAmt, { fontSize: 11, fontWeight: '600' }]}>{num(x.amount)}</Text>
+                      </TouchableOpacity>
+                    ))
+                  : null}
+              </View>
+            );
+          })}
         </View>
       </View>
     );
