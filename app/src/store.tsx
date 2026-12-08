@@ -80,6 +80,7 @@ export type Asset = {
   rate?: number; // mevduat: yıllık net faiz %
   term?: number; // mevduat: vade (gün)
   next?: string; // mevduat: sıradaki faiz günü
+  costUnknown?: boolean; // alış fiyatı bilinmiyordu: ekleme günündeki fiyat maliyet sayıldı
 };
 // Satılan varlıklar arşivde kalır: alış ve satış bilgisi, kâr/zarar buradan hesaplanır
 export type Sold = Omit<Asset, 'manual' | 'txId' | 'rate' | 'term' | 'next'> & { sellPrice: number; sellCur: string; sellDate: string; incomeTxId?: string };

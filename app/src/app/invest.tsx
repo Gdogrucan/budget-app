@@ -8,8 +8,8 @@ import { useStore, money, today, showDate, parseNum, numText } from '../store';
 import type { Asset, AssetKind, Tx } from '../store';
 import { confirmAction } from '../confirm';
 import { DateField } from '../DateField';
-import { KINDS, assetName, choices, isLive, isMoney } from '../assets';
-import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, unitPrice, usdRateOn } from '../prices';
+import { KINDS, CRYPTO, assetName, choices, isLive, isMoney } from '../assets';
+import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, searchCoins, unitPrice, usdRateOn } from '../prices';
 import type { Prices } from '../prices';
 import { catLabel } from '../categories';
 import { cardStat, loanGroups, gunPosition } from '../cards';
@@ -94,6 +94,25 @@ export default function Invest() {
   const [term, setTerm] = useState(32);
   const [next, setNext] = useState('');
   const [toBudget, setToBudget] = useState(true);
+  const [buyTotal, setBuyTotal] = useState(false); // alış: 1 adet fiyatı mı, toplam ödenen mi
+  const [coinQ, setCoinQ] = useState('');
+  const [coinRes, setCoinRes] = useState<{ id: string; name: string; symbol: string }[]>([]);
+  // Formda seçilen altın / döviz / coinin güncel fiyatı yoksa hemen çek (alış fiyatı boş bırakılınca lazım)
+  useEffect(() => {
+    if (!open || !isLive(kind) || !code) return;
+    const fake = { id: '_', by: '', kind, code, name: '', qty: 1, buy: 1, cur: currency, date: today() } as Asset;
+    if (unitPrice(fake, currency, prices).price !== undefined) return;
+    refreshPrices(latest.current ?? prices, [...assets, fake], currency).then((r) => {
+      latest.current = r.prices;
+      setPrices(r.prices);
+    });
+  }, [open, kind, code]);
+  // Listede olmayan coin: CoinGecko'da ara (yazmayı bırakınca)
+  useEffect(() => {
+    if (coinQ.trim().length < 2) return setCoinRes([]);
+    const t = setTimeout(() => searchCoins(coinQ.trim()).then(setCoinRes), 400);
+    return () => clearTimeout(t);
+  }, [coinQ]);
   const [err, setErr] = useState('');
   useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date, buyCur, prem, rate]);
 
@@ -103,7 +122,11 @@ export default function Invest() {
   const formCur = buyCur || (edit ? edit.cur : sameAsAsset(currency) ? (currency === 'TRY' ? 'USD' : 'TRY') : currency);
   const curChoices = Array.from(new Set([currency, 'TRY', 'USD', 'EUR'])).filter((c) => !sameAsAsset(c));
   const qtyN = parseNum(qty, lang);
-  const buyN = moneyKind ? 1 : parseNum(buy, lang);
+  const buyRaw = moneyKind ? 1 : parseNum(buy, lang);
+  const buyGiven = moneyKind || (buy.trim() !== '' && buyRaw > 0);
+  // Alış fiyatı boşsa (eski birikim) bugünkü fiyat maliyet sayılır
+  const nowUnit = !moneyKind ? (manual.trim() ? parseNum(manual, lang) : unitPrice({ kind, code, name, qty: 1, buy: 1, cur: formCur, date, id: '', by: '' } as Asset, formCur, prices).price) : 1;
+  const buyN = moneyKind ? 1 : buyGiven ? (buyTotal && parseNum(qty, lang) > 0 ? buyRaw / parseNum(qty, lang) : buyRaw) : nowUnit ?? NaN;
   // Alış bu ay ya da geçen aydaysa gidere yazmak doğal; daha eskiyse eski birikimdir
   const recentBuy = date.slice(0, 7) >= addDays(today(), -40).slice(0, 7);
 
@@ -118,7 +141,7 @@ export default function Invest() {
     setCode(a?.code ?? 'gram');
     setName(a?.name ?? '');
     setQty(a ? numText(a.qty, lang) : '');
-    setBuy(a && !isMoney(a.kind) ? numText(a.buy, lang) : '');
+    setBuy(a && !isMoney(a.kind) && !a.costUnknown ? numText(a.buy, lang) : '');
     setManual(a?.manual !== undefined ? numText(a.manual, lang) : '');
     setDate(a?.date ?? today());
     setBuyCur('');
@@ -127,6 +150,9 @@ export default function Invest() {
     setTerm(a?.term ?? 32);
     setNext(a?.next ?? '');
     setToBudget(true);
+    setBuyTotal(false);
+    setCoinQ('');
+    setCoinRes([]);
     setErr('');
     setOpen(true);
   }
@@ -139,7 +165,7 @@ export default function Invest() {
     const man = manual.trim() ? parseNum(manual, lang) : undefined;
     if (!isLive(kind) && !moneyKind && !name.trim()) return setErr(L('Varlığın adını yaz', 'Enter a name'));
     if (!(qtyN > 0) || !isFinite(qtyN)) return setErr(moneyKind ? L('Geçerli bir tutar yaz', 'Enter a valid amount') : L('Geçerli bir miktar yaz', 'Enter a valid quantity'));
-    if (!(buyN > 0) || !isFinite(buyN)) return setErr(L('Geçerli bir alış fiyatı yaz', 'Enter a valid buy price'));
+    if (!(buyN > 0) || !isFinite(buyN)) return setErr(buyGiven ? L('Geçerli bir alış fiyatı yaz', 'Enter a valid buy price') : L('Güncel fiyat bulunamadı; alış fiyatını ya da güncel fiyatı yaz', 'No current price; enter the buy or current price'));
     if (sameAsAsset(formCur)) return setErr(L('Hangi parayla aldığını seç', 'Pick the currency you paid with'));
     if (man !== undefined && (!(man > 0) || !isFinite(man))) return setErr(L('Güncel fiyat geçersiz', 'Current price is not valid'));
     const premN = prem.trim() ? parseNum(prem, lang) : undefined;
@@ -147,7 +173,7 @@ export default function Invest() {
     const rateN = rate.trim() ? parseNum(rate, lang) : undefined;
     if (rateN !== undefined && !(rateN >= 0 && rateN < 200)) return setErr(L('Faiz oranını yüzde olarak yaz (ör. 40)', 'Enter the rate as a percent'));
 
-    const base = { kind, code: moneyKind ? formCur : code, name: isLive(kind) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: moneyKind ? undefined : man };
+    const base = { kind, code: moneyKind ? formCur : code, name: isLive(kind) && choices(kind).some((c) => c.code === code) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: moneyKind ? undefined : man, ...(!buyGiven ? { costUnknown: true } : edit ? { costUnknown: undefined } : {}) };
     const dep = kind === 'deposit' ? { rate: rateN, term, next: next || addDays(date, term) } : {};
     if (edit) {
       const moved = edit.date !== date || edit.cur !== formCur;
@@ -159,7 +185,7 @@ export default function Invest() {
     const extras = autoExtras(base, currency, prices, assets);
     const a = { ...base, ...dep, ...extras, ...(premN !== undefined ? { prem: premN / 100 } : {}) };
     let tx: Omit<Tx, 'id' | 'by' | 'assetId'> | null = null;
-    if (toBudget) {
+    if (toBudget && buyGiven) {
       const amt = convert(qtyN * buyN, formCur, currency, prices);
       if (amt === undefined) return setErr(L('Kur alınamadı, gidere yazılamıyor. İnterneti kontrol et ya da "gider olarak yaz"ı kapat.', 'Exchange rate unavailable; turn off "add as expense" or retry.'));
       tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date };
@@ -472,7 +498,8 @@ export default function Invest() {
                   )}
                 </View>
                 <Text style={s.meta}>
-                  {L('Alış: ', 'Bought: ')}
+                  {a.costUnknown ? L('Alış fiyatı bilinmiyor · ', 'Cost unknown · ') : ''}
+                  {a.costUnknown ? L('eklenme: ', 'added: ') : L('Alış: ', 'Bought: ')}
                   {showDate(a.date)}
                   {price !== undefined ? L('  ·  Şimdi: ', '  ·  Now: ') + money(price, currency) : ''}
                   {price !== undefined ? (at ? ` (${stamp(at)})` : L(' (elle)', ' (manual)')) : ''}
@@ -592,11 +619,42 @@ export default function Invest() {
                   <Text style={s.fieldLabel}>{L('Hangisi', 'Which one')}</Text>
                   <View style={s.chips}>
                     {choices(kind).map((c) => (
-                      <TouchableOpacity key={c.code} style={[s.chip, code === c.code && s.chipOn]} onPress={() => setCode(c.code)}>
+                      <TouchableOpacity key={c.code} style={[s.chip, code === c.code && s.chipOn]} onPress={() => { setCode(c.code); setName(''); }}>
                         <Text style={[s.chipText, code === c.code && s.chipTextOn]}>{c[lang]}</Text>
                       </TouchableOpacity>
                     ))}
+                    {kind === 'crypto' && code && !CRYPTO.some((c) => c.code === code) ? (
+                      <View style={[s.chip, s.chipOn]}>
+                        <Text style={[s.chipText, s.chipTextOn]}>{name || code}</Text>
+                      </View>
+                    ) : null}
                   </View>
+                  {kind === 'crypto' ? (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Listede yoksa ara', 'Not listed? Search')}</Text>
+                      <TextInput style={s.input} value={coinQ} onChangeText={setCoinQ} placeholder={L('ör. render, pepe', 'e.g. render, pepe')} autoCapitalize="none" />
+                      {coinRes.length ? (
+                        <View style={s.chips}>
+                          {coinRes.map((c) => (
+                            <TouchableOpacity
+                              key={c.id}
+                              style={[s.chip, code === c.id && s.chipOn]}
+                              onPress={() => {
+                                setCode(c.id);
+                                setName(`${c.name} (${c.symbol})`);
+                                setCoinQ('');
+                                setCoinRes([]);
+                              }}
+                            >
+                              <Text style={[s.chipText, code === c.id && s.chipTextOn]}>
+                                {c.symbol} · {c.name}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      ) : null}
+                    </>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -644,12 +702,25 @@ export default function Invest() {
 
               {!moneyKind ? (
                 <>
-                  <Text style={s.fieldLabel}>{L(`1 adedin alış fiyatı (${formCur})`, `Buy price per unit (${formCur})`)}</Text>
+                  <View style={[s.chips, { marginTop: 14 }]}>
+                    {[false, true].map((t) => (
+                      <TouchableOpacity key={String(t)} style={[s.chip, buyTotal === t && s.chipOn]} onPress={() => setBuyTotal(t)}>
+                        <Text style={[s.chipText, buyTotal === t && s.chipTextOn]}>{t ? L('Toplam ne ödedim', 'Total paid') : L('1 adedin fiyatı', 'Price per unit')}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={s.fieldLabel}>
+                    {buyTotal ? L(`Toplam ödediğin (${formCur}) · bilmiyorsan boş bırak`, `Total paid (${formCur}) · leave blank if unknown`) : L(`1 adedin alış fiyatı (${formCur}) · bilmiyorsan boş bırak`, `Buy price per unit (${formCur}) · blank if unknown`)}
+                  </Text>
                   <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" />
-                  {qtyN > 0 && buyN > 0 ? (
+                  {qtyN > 0 && buyN > 0 && buyGiven ? (
                     <Text style={s.note}>
-                      {L('Toplam maliyet: ', 'Total cost: ')}
-                      {money(qtyN * buyN, formCur)}
+                      {buyTotal ? L('1 adet: ', 'Per unit: ') + money(buyN, formCur) : L('Toplam maliyet: ', 'Total cost: ') + money(qtyN * buyN, formCur)}
+                    </Text>
+                  ) : null}
+                  {!buyGiven ? (
+                    <Text style={s.note}>
+                      {L('Alış fiyatı bilinmiyorsa bugünkü fiyat maliyet sayılır; kâr/zarar bugünden itibaren izlenir. Gidere yazılmaz.', 'If unknown, today’s price is used as cost; not added as an expense.')}
                     </Text>
                   ) : null}
                   {autoPrem !== undefined && autoPrem > -0.05 && autoPrem < 0.6 && !prem.trim() ? (

@@ -160,3 +160,16 @@ export function autoExtras(
   }
   return out;
 }
+
+// CoinGecko'da coin arama (listede olmayan coinler için): id fiyat çekmede kullanılır
+export async function searchCoins(q: string): Promise<{ id: string; name: string; symbol: string }[]> {
+  try {
+    const j = await getJson(`https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(q)}`);
+    return (Array.isArray(j?.coins) ? j.coins : [])
+      .filter((c: { id?: unknown }) => typeof c?.id === 'string')
+      .slice(0, 8)
+      .map((c: { id: string; name?: string; symbol?: string }) => ({ id: c.id, name: String(c.name ?? c.id), symbol: String(c.symbol ?? '').toUpperCase() }));
+  } catch {
+    return [];
+  }
+}
