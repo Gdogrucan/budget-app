@@ -38,6 +38,7 @@ export type Tx = {
   gunAt?: number; // gün: uygulamaya girildiği ay (kaçıncı ay); öncesi hesaplanır
   oldDebtOf?: string; // eski kart borcuna ödeme: hangi kart (uygulama öncesi harcama, ödendiği ay gider sayılır)
   payId?: string; // bağlı kart ödemesi
+  paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı
   gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
   amount: number;
   date: string;
@@ -140,6 +141,8 @@ type Ctx = {
   removeCard: (id: string) => void;
   addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
   addTxs: (list: Omit<Tx, 'id' | 'by'>[]) => void;
+  // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
+  payRec: (rid: string, date: string) => void;
   addDebt: (x: Omit<Debt, 'id' | 'by'>) => void;
   updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>) => void;
   removeDebt: (id: string) => void;
@@ -473,6 +476,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...d, cardPays: [{ ...p, id, ts: Date.now() }, ...d.cardPays], txs: [...tx, ...d.txs] };
       }),
     removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id), txs: d.txs.filter((x) => x.payId !== id) })),
+    payRec: (rid, date) =>
+      setData((d) => {
+        const r = d.recs.find((x) => x.id === rid);
+        if (!r) return d;
+        const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: r.amount, date, by: r.by, rid: r.id, pay: r.pay, ts: Date.now(), paid: true };
+        return { ...d, recs: d.recs.map((x) => (x.id === rid ? { ...x, last: date.slice(0, 7) } : x)), txs: [tx, ...d.txs] };
+      }),
     addTxs: (list) => setData((d) => ({ ...d, txs: [...list.map((t, k) => ({ ...t, id: newId() + k, by: d.me, ts: Date.now() })), ...d.txs] })),
     addDebt: (x) => setData((d) => ({ ...d, debts: [{ ...x, id: newId(), by: d.me }, ...d.debts] })),
     updateDebt: (id, p) => setData((d) => ({ ...d, debts: d.debts.map((x) => (x.id === id ? { ...x, ...p } : x)) })),

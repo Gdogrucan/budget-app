@@ -34,7 +34,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -109,6 +109,28 @@ export default function Home() {
     if (x.cat === 'subs' && !x.fromPlan) {
       if (x === subsItems[0]) expCards.push({ ...x, id: 'group-subs' });
     } else if (x.fromPlan || !planCats.has(groupOf(x.cat))) expCards.push(x);
+  }
+  // Ödenecek / ödendi: tarihi gelmemiş ya da (taksit, tekrar) tarihi geçip onaylanmamış kayıtlar 'Ödenecek'te kalır.
+  // Kredi kartıyla ödenenler ve abonelikler kendiliğinden ödenir, onay istemez.
+  const tdy = today();
+  const creditIds = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
+  const prevYm = monthAdd(cur, -1);
+  const isPending = (x: Item) =>
+    !x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm));
+  // Bu ay görünümünde geçen aydan kalmış onaylanmamış taksitler de en üstte (gecikmiş)
+  const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.date.startsWith(prevYm) && x.inst && isPending(x)) : [];
+  const pendExp = [...overdue, ...expItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const pendInc = incItems.filter(isPending).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Ödenmişlerde kart ödemeleri tek grup kartında
+  const cardPayItems = expItems.filter((x) => x.cat === 'card_old' && !isPending(x));
+  const paidExpCards: Item[] = [];
+  for (const x of expCards) {
+    if (x.id !== 'group-subs' && isPending(x)) continue;
+    if (x.cat === 'card_old') {
+      if (x === cardPayItems[0]) paidExpCards.push({ ...x, id: 'group-cardpay' });
+      continue;
+    }
+    paidExpCards.push(x);
   }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
@@ -607,6 +629,39 @@ export default function Home() {
 
   // Normal kart: başlık ve etiket bir satırda, tutar, altında tarih · kişi · oran (kart kısa kalsın)
   // Abonelikler grup kartı: toplam ve her aboneliğin adı/bedeli; en pahalı 5'i, gerisi 'Tümü' ile
+  // Ödendi / Geldi: tekrarlayan kayıt gerçek kayda çevrilir; geçen aydan kalan taksit ödenince kredinin gecikme sayacı da düşer
+  function markPaid(item: Item) {
+    if (item.virtual && item.rid) payRec(item.rid, item.date);
+    else updateTx(item.id, { paid: true });
+    if (item.inst && item.date < `${cur}-01`) {
+      const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
+      if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
+    }
+  }
+
+  function cardPayCard() {
+    const list = [...cardPayItems].sort((a, b) => (a.date < b.date ? 1 : -1));
+    const total = list.reduce((n, x) => n + x.amount, 0);
+    return (
+      <View key="group-cardpay" style={[s.cItem, { borderLeftColor: catColor('card_old') }]}>
+        <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
+          {L('Kart ödemeleri', 'Card payments')} <Text style={s.subsCount}>({list.length})</Text>
+        </Text>
+        <Text style={[s.cAmt, { color: '#c0392b' }]}>{money(total, data.currency)}</Text>
+        <View style={{ marginTop: 4 }}>
+          {list.map((x) => (
+            <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
+              <Text style={s.subsName} numberOfLines={1}>
+                {x.tag} · {x.date.slice(8)}.{x.date.slice(5, 7)}
+              </Text>
+              <Text style={s.subsAmt}>{num(x.amount)}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    );
+  }
+
   function subsCard() {
     const list = [...subsItems].sort((a, b) => b.amount - a.amount);
     const total = list.reduce((s, x) => s + x.amount, 0);
@@ -650,6 +705,7 @@ export default function Home() {
 
   function card(item: Item) {
     if (item.id === 'group-subs') return subsCard();
+    if (item.id === 'group-cardpay') return cardPayCard();
     if (item.fromPlan) return planCard(item);
     const color = catColor(item.cat);
     const isInc = item.type === 'income';
@@ -658,21 +714,25 @@ export default function Home() {
     const total = isInc ? income : expense;
     const sharePct = total > 0 ? (item.amount / total) * 100 : 0;
     const share = sharePct > 0 && sharePct < 1 ? '<1' : String(Math.round(sharePct));
-    const icon = item.virtual ? '🔁 ' : item.date > today() ? '⏰ ' : '';
+    const icon = item.virtual ? '🔁 ' : '';
+    const pend = isPending(item);
+    const late = pend ? Math.round((Date.parse(tdy + 'T12:00:00') - Date.parse(item.date + 'T12:00:00')) / 86400000) : 0;
     return (
       <TouchableOpacity
         key={item.id}
         activeOpacity={0.7}
         onPress={() => openEdit(item)}
-        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}
+        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, pend && late > 0 && s.cLate]}
       >
         {/* 1. satır: kalem · etiket · tarih; 2. satır: tutar · pay · işaretler · giren */}
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
-            {item.cat ? catLabel(item.cat, lang) : item.title}
-            {item.tag ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
+            {item.cat === 'card_old' ? item.tag : item.cat ? catLabel(item.cat, lang) : item.title}
+            {item.tag && item.cat !== 'card_old' ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
-          <Text style={s.cDate}>{item.date.slice(8)}.{item.date.slice(5, 7)}</Text>
+          <Text style={[s.cDate, pend && late > 0 && { color: '#c0392b', fontWeight: '700' }]}>
+            {pend ? (late > 0 ? L(`${late} gün gecikti`, `${late}d late`) : late === 0 ? L('bugün', 'today') : `${item.date.slice(8)}.${item.date.slice(5, 7)}`) : `${item.date.slice(8)}.${item.date.slice(5, 7)}`}
+          </Text>
           <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={s.cX}>×</Text>
           </TouchableOpacity>
@@ -690,7 +750,12 @@ export default function Home() {
             {item.by ? ' · ' + item.by : ''}
           </Text>
         </View>
-        {big ? <Text style={s.cWarn}>{L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}</Text> : null}
+        {pend && item.date.slice(0, 7) <= cur ? (
+          <TouchableOpacity style={s.paidBtn} onPress={() => markPaid(item)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+            <Text style={s.paidBtnT}>{isInc ? L('✓ Geldi', '✓ Received') : L('✓ Ödendi', '✓ Paid')}</Text>
+          </TouchableOpacity>
+        ) : null}
+                {big ? <Text style={s.cWarn}>{L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}</Text> : null}
       </TouchableOpacity>
     );
   }
@@ -803,7 +868,14 @@ export default function Home() {
             <Text style={s.colHead}>{t('home.income')}</Text>
             <Text style={[s.colTotal, { color: '#2e9e5b' }]}>{money(income, data.currency)}</Text>
             {incItems.length === 0 && <Text style={s.empty}>—</Text>}
-            {incItems.map(card)}
+            {pendInc.length ? (
+              <>
+                <Text style={s.secHead}>{L('Beklenen', 'Expected')} · {num(pendInc.reduce((n, x) => n + x.amount, 0))}</Text>
+                {pendInc.map(card)}
+                <Text style={s.secHead}>{L('Gelen', 'Received')} · {num(income - pendInc.reduce((n, x) => n + x.amount, 0))}</Text>
+              </>
+            ) : null}
+            {incItems.filter((x) => !isPending(x)).map(card)}
           </View>
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.expenses')}</Text>
@@ -835,8 +907,15 @@ export default function Home() {
                 onConfirm={confirmPlan}
               />
             )}
-            {expItems.length === 0 && <Text style={s.empty}>—</Text>}
-            {expCards.map(card)}
+            {expItems.length === 0 && pendExp.length === 0 && <Text style={s.empty}>—</Text>}
+            {pendExp.length ? (
+              <>
+                <Text style={s.secHead}>{L('Ödenecek', 'To pay')} · {num(pendExp.reduce((n, x) => n + x.amount, 0))}</Text>
+                {pendExp.map(card)}
+                <Text style={s.secHead}>{L('Ödendi', 'Paid')} · {num(expItems.filter((x) => !x.fromPlan && !isPending(x)).reduce((n, x) => n + x.amount, 0))}</Text>
+              </>
+            ) : null}
+            {paidExpCards.map(card)}
           </View>
         </View>
       </ScrollView>
@@ -1474,6 +1553,11 @@ const s = StyleSheet.create({
   loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
   subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
+  secHead: { fontSize: 12, fontWeight: '800', color: '#5b6785', marginTop: 4, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 },
+  cPend: { backgroundColor: '#fffdf3', borderStyle: 'dashed', borderWidth: 1, borderColor: '#e6c84f' },
+  cLate: { borderColor: '#c0392b', backgroundColor: '#fff5f4' },
+  paidBtn: { alignSelf: 'flex-start', marginTop: 5, backgroundColor: '#1e8449', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10 },
+  paidBtnT: { color: 'white', fontWeight: '800', fontSize: 12 },
   subsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
   subsName: { flex: 1, fontSize: 12, color: '#5b6785' },
   subsAmt: { fontSize: 12, fontWeight: '700', color: '#0B1F4B' },
