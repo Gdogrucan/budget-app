@@ -5,7 +5,7 @@ export const INCOME_CATS: CatDef[] = [
   { key: 'rent_in', en: 'Rent income', tr: 'Kira' },
   { key: 'side', en: 'Side income', tr: 'Ek gelir' },
   { key: 'invest_in', en: 'Investment return', tr: 'Yatırım getirisi' },
-  { key: 'opening', en: 'Opening balance', tr: 'Devreden para' },
+  { key: 'opening', en: 'Opening balance', tr: 'Başlangıç bakiyesi' },
   { key: 'other', en: 'Other', tr: 'Diğer' },
 ];
 

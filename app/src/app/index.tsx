@@ -99,7 +99,9 @@ export default function Home() {
   const cur = today().slice(0, 7);
   const target = monthAdd(cur, off);
   const items = monthItems(data, target);
-  const incItems = items.filter((x) => x.type === 'income');
+  // Başlangıç bakiyesi gelir değil: gelir listesinde görünmez, özet kartında 'Ay başında' satırında
+  const incItems = items.filter((x) => x.type === 'income' && x.cat !== OPENING_CAT);
+  const openingSum = items.filter((x) => x.type === 'income' && x.cat === OPENING_CAT).reduce((n, x) => n + x.amount, 0);
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
   const cardDues: Item[] = data.cards
@@ -180,7 +182,7 @@ export default function Home() {
   const budgetLeft = expItems.filter((x) => x.fromPlan).reduce((s, x) => s + x.amount, 0);
   // Geçen aylardan devreden para da harcanabilir paraya eklenir
   const carry = carryFor(data, target);
-  const left = income + carry - expense;
+  const left = income + openingSum + carry - expense;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
   const fixedInc = incItems.filter((x) => x.rid && !EXTRA_INCOME_CATS.includes(x.cat ?? '')).reduce((s, x) => s + x.amount, 0);
   const fixedExp = computeSuggestion(items, data.plan).fixed;
@@ -730,6 +732,7 @@ export default function Home() {
   const debits = data.cards.filter((c) => c.kind === 'debit');
   const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0);
   const [balOpen, setBalOpen] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
   const [balIn, setBalIn] = useState<Record<string, string>>({});
   const [diffInfo, setDiffInfo] = useState<null | { diff: number }>(null);
   const [reconMark, setReconMark] = useState(false); // fark penceresinden açılan kayıt sonraki mutabakata katılmasın
@@ -761,6 +764,19 @@ export default function Home() {
       updateCard(c.id, { balance: Math.round(b * 100) / 100, balanceAt: now });
     }
     const r = data.recon;
+    // İlk güncelleme ve uygulamanın ilk ayıysa: ay başındaki para (başlangıç bakiyesi) bugünkü paradan geriye hesaplanır
+    if (!r && !data.txs.some((x) => x.date < `${cur}-01` && !x.inst && !x.rid)) {
+      const t = today();
+      const mine = data.txs.filter((y) => y.date.startsWith(cur) && y.date <= t && !y.fromPlan && y.cat !== OPENING_CAT && !y.recon);
+      const sched = (y: Tx) => !!(y.inst || y.rid) && !y.paid;
+      const inc = mine.filter((y) => y.type === 'income' && !sched(y)).reduce((n, y) => n + y.amount, 0);
+      const out = mine.filter((y) => y.type === 'expense' && !y.oldDebtOf && !(y.pay && creditIds.has(y.pay)) && !sched(y)).reduce((n, y) => n + y.amount, 0);
+      const paid = data.cardPays.filter((y) => y.date.startsWith(cur) && y.date <= t).reduce((n, y) => n + y.amount, 0);
+      const v = Math.round((actual - inc + out + paid) * 100) / 100;
+      const old = data.txs.find((y) => y.cat === OPENING_CAT && y.date.startsWith(cur));
+      if (old) updateTx(old.id, { amount: v });
+      else addTx({ type: 'income', title: catLabel(OPENING_CAT, lang), cat: OPENING_CAT, tag: '', amount: v, date: `${cur}-01`, recon: true });
+    }
     setRecon({ ts: now, total: Math.round(actual * 100) / 100 });
     setBalOpen(false);
     if (r) {
@@ -1010,7 +1026,7 @@ export default function Home() {
             <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <IncomeLegend
-                  income={Math.max(0, income + carry)}
+                  income={Math.max(0, income + openingSum + carry)}
                   fixed={fixedExp}
                   other={expense - fixedExp}
                   currency={data.currency}
@@ -1019,7 +1035,7 @@ export default function Home() {
                 />
               </View>
               {data.chart === 'pie' ? (
-                <IncomeDonut income={Math.max(0, income + carry)} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
+                <IncomeDonut income={Math.max(0, income + openingSum + carry)} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
               ) : null}
             </View>
           </View>
@@ -1040,11 +1056,18 @@ export default function Home() {
                   <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
                 </>
               )}
-              {carry !== 0 ? (
-                <>
-                  <Text style={s.small}>{L('Geçen aydan devreden', 'Carried over')}</Text>
-                  <Text style={[s.smallAmt, carry < 0 && { color: '#ff6b6b' }]}>{money(carry, data.currency)}</Text>
-                </>
+              {carry !== 0 || openingSum !== 0 ? (
+                <TouchableOpacity onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
+                  <Text style={s.small}>{L('Ay başında', 'Start of month')} {startOpen ? '▾' : '▸'}</Text>
+                  <Text style={[s.smallAmt, carry + openingSum < 0 && { color: '#ff6b6b' }]}>{money(carry + openingSum, data.currency)}</Text>
+                  {startOpen ? (
+                    <Text style={s.small}>
+                      {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) : ''}
+                      {openingSum && carry ? '\n' : ''}
+                      {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) : ''}
+                    </Text>
+                  ) : null}
+                </TouchableOpacity>
               ) : null}
             </View>
             <View style={s.half}>
@@ -1293,7 +1316,7 @@ export default function Home() {
               {dedicated ? null : <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>}
               {dedicated ? null : modal === 'income' ? (
                 <View style={s.chips}>
-                  {INCOME_CATS.map((c) => (
+                  {INCOME_CATS.filter((c) => c.key !== OPENING_CAT || cat === OPENING_CAT).map((c) => (
                     <TouchableOpacity key={c.key} style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]} onPress={() => setCat(c.key)}>
                       <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
                     </TouchableOpacity>
@@ -1398,38 +1421,7 @@ export default function Home() {
                 </View>
               ) : null}
 
-              {modal === 'income' && cat === OPENING_CAT && !edit ? (
-                <View style={s.loanBox}>
-                  <Text style={s.fieldLabel}>{L('Bugün hesaplarındaki ve cebindeki toplam para', 'Total money you have today')}</Text>
-                  <View style={s.chips}>
-                    <TextInput style={[s.input, { flex: 1 }]} value={cashNow} onChangeText={setCashNow} keyboardType="decimal-pad" />
-                    <TouchableOpacity
-                      style={[s.chip, s.chipOn, { justifyContent: 'center' }]}
-                      onPress={() => {
-                        // Ay başındaki para = bugünkü para − bu ayki gelirler + bu ay nakit çıkanlar (kartla ödenenler hariç, kart ödemeleri dahil)
-                        const x = parseNum(cashNow, lang);
-                        if (!isFinite(x)) return setErr(L('Bugünkü toplam parayı yaz', 'Enter today’s total'));
-                        const t = today();
-                        const ym = t.slice(0, 7);
-                        const mine = data.txs.filter((y) => y.date.startsWith(ym) && y.date <= t && !y.fromPlan && y.cat !== OPENING_CAT);
-                        const credit = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
-                        const inc = mine.filter((y) => y.type === 'income').reduce((n, y) => n + y.amount, 0);
-                        const out = mine.filter((y) => y.type === 'expense' && !y.oldDebtOf && !(y.pay && credit.has(y.pay))).reduce((n, y) => n + y.amount, 0);
-                        const paid = data.cardPays.filter((y) => y.date.startsWith(ym) && y.date <= t).reduce((n, y) => n + y.amount, 0);
-                        const v = Math.round((x - inc + out + paid) * 100) / 100;
-                        setAmount(numText(v, lang));
-                        setDate(`${ym}-01`);
-                      }}
-                    >
-                      <Text style={s.chipTextOn}>{L('Hesapla', 'Calculate')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={s.note}>{L('Bu ay girdiğin gelir ve ödemelerden geriye giderek ay başındaki parayı bulur ve tutara yazar.', 'Works back from this month’s entries to the start of the month.')}</Text>
-                </View>
-              ) : null}
-              {modal === 'income' && cat === OPENING_CAT ? (
-                <Text style={s.note}>{L('Uygulamaya yeni başladıysan elindeki parayı buraya yaz; geçmiş ayları tek tek girmen gerekmez. Harcanabilire eklenir, harcama önerisinin dağıtımına girmez.', 'New to the app? Enter the money you have now instead of entering past months. It adds to what you can spend but is not split by the suggestion.')}</Text>
-              ) : null}
+
 
               {loanMode ? (
                 <View style={s.loanBox}>
