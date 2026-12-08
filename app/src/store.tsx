@@ -39,12 +39,13 @@ export type Tx = {
   oldDebtOf?: string; // eski kart borcuna ödeme: hangi kart (uygulama öncesi harcama, ödendiği ay gider sayılır)
   payId?: string; // bağlı kart ödemesi
   paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı
+  deferred?: string; // ertelendiyse asıl tarihi
   gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
   amount: number;
   date: string;
   by: string;
 };
-export type Item = Tx & { virtual?: boolean; spent?: number }; // spent: öneri giderinde o kalemdeki gerçek harcama
+export type Item = Tx & { virtual?: boolean; spent?: number; cardDue?: string }; // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -94,6 +95,7 @@ export type Card = {
   opening?: number; // kredi kartı: uygulamaya girilmemiş eski borç (kullanılan limiti bankayla eşitlemek için)
   carry?: number; // kredi kartı: ödenmemiş ekstre borcu (asgari ödenip kalan; faiz işler)
   carryAt?: string; // o tutarın girildiği gün (sonraki kart ödemeleri bundan düşer)
+  deferYm?: string; // ödenmemiş ekstre bu aya ertelendi (o aya kadar ödeneceklerde görünmez)
 };
 // Kredi kartı borç ödemesi: gider değil, borç kapatma (çift sayım olmasın diye)
 export type CardPay = { id: string; cardId: string; amount: number; date: string; from?: string; ts: number };

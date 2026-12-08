@@ -34,7 +34,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -99,7 +99,24 @@ export default function Home() {
   const items = monthItems(data, target);
   const incItems = items.filter((x) => x.type === 'income');
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
-  const expItems = items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan));
+  // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
+  const cardDues: Item[] = data.cards
+    .filter((c) => c.kind === 'credit')
+    .map((c) => ({ c, st: cardStat(data, c) }))
+    .filter(({ c, st }) => st.carryLeft > 0.005 && target === (c.deferYm && c.deferYm > cur ? c.deferYm : cur))
+    .map(({ c, st }) => ({
+      id: 'carddue-' + c.id,
+      type: 'expense' as const,
+      title: c.bank,
+      cat: 'card_old',
+      tag: c.bank + (c.name ? ` ${c.name}` : ''),
+      amount: Math.round(st.carryLeft * 100) / 100,
+      date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : st.carryLate ? today() : st.due,
+      by: '',
+      cardDue: c.id,
+      ...(st.carryLate ? { late: 1 } : {}),
+    }));
+  const expItems = [...items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan)), ...cardDues];
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
   const expCards: Item[] = [];
@@ -116,7 +133,8 @@ export default function Home() {
   const creditIds = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
   const prevYm = monthAdd(cur, -1);
   const isPending = (x: Item) =>
-    !x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm));
+    !!x.cardDue ||
+    (!x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
   // Bu ay görünümünde geçen aydan kalmış onaylanmamış taksitler de en üstte (gecikmiş)
   const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.date.startsWith(prevYm) && x.inst && isPending(x)) : [];
   const pendExp = [...overdue, ...expItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -631,12 +649,25 @@ export default function Home() {
   // Abonelikler grup kartı: toplam ve her aboneliğin adı/bedeli; en pahalı 5'i, gerisi 'Tümü' ile
   // Ödendi / Geldi: tekrarlayan kayıt gerçek kayda çevrilir; geçen aydan kalan taksit ödenince kredinin gecikme sayacı da düşer
   function markPaid(item: Item) {
+    if (item.cardDue) {
+      addCardPay({ cardId: item.cardDue, amount: item.amount, date: today() });
+      updateCard(item.cardDue, { deferYm: undefined });
+      return;
+    }
     if (item.virtual && item.rid) payRec(item.rid, item.date);
     else updateTx(item.id, { paid: true });
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
     }
+  }
+
+  // Ertele: bir sonraki aya taşır, asıl tarihi saklar (borç kaybolmaz, ödenecekte kalır)
+  function defer(item: Item) {
+    const nextYm = monthAdd(cur, 1);
+    if (item.cardDue) return updateCard(item.cardDue, { deferYm: nextYm });
+    if (item.virtual) return;
+    updateTx(item.id, { date: occurrenceOf(nextYm, Number(item.date.slice(8, 10))), deferred: item.deferred ?? item.date });
   }
 
   function cardPayCard() {
@@ -717,45 +748,64 @@ export default function Home() {
     const icon = item.virtual ? '🔁 ' : '';
     const pend = isPending(item);
     const late = pend ? Math.round((Date.parse(tdy + 'T12:00:00') - Date.parse(item.date + 'T12:00:00')) / 86400000) : 0;
+    const dateLabel = item.cardDue
+      ? item.late
+        ? L('faiz işliyor', 'accruing')
+        : `${item.date.slice(8)}.${item.date.slice(5, 7)}`
+      : pend
+        ? late > 0
+          ? L(`${late} gün gecikti`, `${late}d late`)
+          : late === 0
+            ? L('bugün', 'today')
+            : `${item.date.slice(8)}.${item.date.slice(5, 7)}`
+        : `${item.date.slice(8)}.${item.date.slice(5, 7)}`;
+    const isLate = pend && (late > 0 || !!(item.cardDue && item.late));
+    // Tek kutu, iki ince satır: üstte ad ve tutar; altta tarih, işaretler ve (ödenecekse) Öde / Ertele
     return (
       <TouchableOpacity
         key={item.id}
         activeOpacity={0.7}
-        onPress={() => openEdit(item)}
-        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, pend && late > 0 && s.cLate]}
+        onPress={() => (item.cardDue ? router.navigate('/cards') : openEdit(item))}
+        style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, isLate && s.cLate]}
       >
-        {/* 1. satır: kalem · etiket · tarih; 2. satır: tutar · pay · işaretler · giren */}
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
-            {item.cat === 'card_old' ? item.tag : item.cat ? catLabel(item.cat, lang) : item.title}
-            {item.tag && item.cat !== 'card_old' ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
+            {/* Kart ödemesi, kredi ve finansmanda banka / firma adı yeter (dar sütunda kategori adı yer kaplıyor) */}
+            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? item.tag : item.cat ? catLabel(item.cat, lang) : item.title}
+            {item.tag && item.cat !== 'card_old' && !LOAN_CATS.includes(item.cat ?? '') ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
-          <Text style={[s.cDate, pend && late > 0 && { color: '#c0392b', fontWeight: '700' }]}>
-            {pend ? (late > 0 ? L(`${late} gün gecikti`, `${late}d late`) : late === 0 ? L('bugün', 'today') : `${item.date.slice(8)}.${item.date.slice(5, 7)}`) : `${item.date.slice(8)}.${item.date.slice(5, 7)}`}
-          </Text>
-          <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={s.cX}>×</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={s.cLine}>
           <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]} numberOfLines={1}>
             {moneyShort(item.amount, data.currency)}
           </Text>
-          <Text style={s.cMeta} numberOfLines={1}>
-            {' '}%{share}
+        </View>
+        <View style={s.cLine}>
+          <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={1}>
+            {dateLabel}
+            {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
+            {!pend ? ` · %${share}` : ''}
             {icon ? ' ' + icon.trim() : ''}
             {item.pay ? ' 💳' : ''}
-            {item.inst ? ` ${item.inst.i}/${item.inst.n}` : ''}
+            {item.inst ? ` · ${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
-            {item.by ? ' · ' + item.by : ''}
           </Text>
+          {pend && item.date.slice(0, 7) <= monthAdd(cur, item.cardDue ? 1 : 0) ? (
+            <>
+              <TouchableOpacity style={s.payBtn} onPress={() => markPaid(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+                <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
+              </TouchableOpacity>
+              {!isInc && !item.virtual ? (
+                <TouchableOpacity style={s.deferBtn} onPress={() => defer(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+                  <Text style={s.deferBtnT}>{L('Ertele', 'Defer')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
+          ) : null}
+          {item.cardDue ? null : (
+            <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={s.cX}>×</Text>
+            </TouchableOpacity>
+          )}
         </View>
-        {pend && item.date.slice(0, 7) <= cur ? (
-          <TouchableOpacity style={s.paidBtn} onPress={() => markPaid(item)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
-            <Text style={s.paidBtnT}>{isInc ? L('✓ Geldi', '✓ Received') : L('✓ Ödendi', '✓ Paid')}</Text>
-          </TouchableOpacity>
-        ) : null}
-                {big ? <Text style={s.cWarn}>{L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}</Text> : null}
       </TouchableOpacity>
     );
   }
@@ -1556,6 +1606,10 @@ const s = StyleSheet.create({
   secHead: { fontSize: 12, fontWeight: '800', color: '#5b6785', marginTop: 4, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 },
   cPend: { backgroundColor: '#fffdf3', borderStyle: 'dashed', borderWidth: 1, borderColor: '#e6c84f' },
   cLate: { borderColor: '#c0392b', backgroundColor: '#fff5f4' },
+  payBtn: { borderWidth: 1, borderColor: '#0B1F4B', borderRadius: 6, paddingVertical: 1, paddingHorizontal: 7 },
+  payBtnT: { color: '#0B1F4B', fontWeight: '800', fontSize: 11 },
+  deferBtn: { borderRadius: 6, paddingVertical: 1, paddingHorizontal: 6, backgroundColor: '#eef0f6' },
+  deferBtnT: { color: '#5b6785', fontWeight: '700', fontSize: 11 },
   paidBtn: { alignSelf: 'flex-start', marginTop: 5, backgroundColor: '#1e8449', borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10 },
   paidBtnT: { color: 'white', fontWeight: '800', fontSize: 12 },
   subsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
@@ -1578,15 +1632,15 @@ const s = StyleSheet.create({
   cardLineText: { fontSize: 13, color: '#0B1F4B' },
   depBanner: { backgroundColor: '#fff8db', borderWidth: 1, borderColor: '#f1c40f', borderRadius: 10, padding: 10, marginBottom: 10 },
   depBannerText: { color: '#0B1F4B', fontWeight: '700', fontSize: 13 },
-  cItem: { backgroundColor: 'white', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 9, marginBottom: 6, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
+  cItem: { backgroundColor: 'white', borderRadius: 8, paddingVertical: 5, paddingHorizontal: 8, marginBottom: 5, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
   cBig: { backgroundColor: '#fff1e0' },
   cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cX: { fontSize: 16, color: '#999', paddingLeft: 4 },
-  cTitle: { fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
+  cTitle: { fontSize: 13, fontWeight: '700', color: '#0B1F4B' },
   pill: { borderRadius: 10, paddingVertical: 1, paddingHorizontal: 6, maxWidth: '50%', flexShrink: 1 },
   pillText: { fontSize: 11, fontWeight: '600' },
-  cAmt: { fontSize: 15, fontWeight: '700', flexShrink: 0 },
-  cLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 2 },
+  cAmt: { fontSize: 13, fontWeight: '800', flexShrink: 0 },
+  cLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
   cDate: { fontSize: 11, color: '#7a859f', flexShrink: 0 },
   cTag: { fontSize: 12, fontWeight: '600' },
   split: { flexDirection: 'row', marginTop: 4 },
