@@ -1236,7 +1236,7 @@ export default function Home() {
                       <>
                         <Text style={s.fieldLabel}>{L('Hangi hesaptan', 'From account')}</Text>
                         <View style={s.chips}>
-                          {[{ id: '', label: L('Belirtme', 'Not set') }, ...data.cards.filter((c) => c.kind === 'debit').map((c) => ({ id: c.id, label: c.bank }))].map((o) => (
+                          {[{ id: '', label: L('Belirtme', 'Not set') }, ...data.cards.filter((c) => c.kind === 'debit').map((c) => ({ id: c.id, label: L(`${c.bank} hesabı`, `${c.bank} account`) }))].map((o) => (
                             <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => setPayFrom(o.id)}>
                               <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
                             </TouchableOpacity>
@@ -1700,7 +1700,7 @@ export default function Home() {
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <View style={s.chips}>
-                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: c.bank + (c.name ? ` ${c.name}` : '') }))].map((o) => (
+                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: c.kind === 'debit' ? L(`${c.bank} hesabı`, `${c.bank} account`) : c.bank + (c.name ? ` ${c.name}` : '') }))].map((o) => (
                           <TouchableOpacity
                             key={o.id || 'cash'}
                             style={[s.chip, pay === o.id && s.chipOn]}

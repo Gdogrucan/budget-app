@@ -1,5 +1,5 @@
 {
-  "tabs": { "cards": "Kart / Kredi", "documents": "Belgeler", "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
+  "tabs": { "cards": "Cüzdan", "documents": "Belgeler", "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
   "home": {
     "title": "Bu ay",
     "income": "Gelir",

@@ -77,7 +77,8 @@ export default function Cards() {
   type LoanRow = LoanGroup & { advance: boolean; bank: string; color: string };
   const loanMap: Record<string, LoanRow> = {};
   for (const g of loanGroups(data, now)) {
-    const kind = g.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : g.cat === 'finance' ? L('Finansman · ', 'Finance · ') : g.cat === 'gun' ? L('Gün · ', 'Paluwagan · ') : '';
+    // Bölüm başlığı türü söylüyor; satırda sadece banka / firma adı (nakit avansta tür kalsın, karıştırılmasın)
+    const kind = g.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : '';
     const color = g.cat === 'finance' ? '#6c3483' : g.cat === 'advance' ? '#7d3c98' : g.cat === 'gun' ? '#b7950b' : '#7f8c8d';
     loanMap[g.g] = { ...g, advance: g.cat === 'advance', bank: kind + (g.tag || L('Kredi', 'Loan')), color };
   }
@@ -127,9 +128,9 @@ export default function Cards() {
     return { instTotal, fee, interest, totalCost: interest + fee, yearly, rest, left: fut.length, paid: instTotal - rest, total: instTotal + fee, cost: interest + fee };
   }
 
-  function startAdd() {
+  function startAdd(kind: 'credit' | 'debit' = 'credit') {
     setEditId(null);
-    setForm({ ...emptyForm });
+    setForm({ ...emptyForm, kind });
     setErr('');
   }
   function startEdit(c: Card) {
@@ -229,7 +230,7 @@ export default function Cards() {
             {c.bank}
             {c.name ? <Text style={s.cardName}> · {c.name}</Text> : null}
           </Text>
-          <Text style={s.kind}>{credit ? L('Kredi kartı', 'Credit card') : L('Banka kartı', 'Debit card')}</Text>
+          <Text style={s.kind}>{credit ? L('Kredi kartı', 'Credit card') : L('Banka hesabı', 'Bank account')}</Text>
         </View>
         {credit ? (
           <>
@@ -292,7 +293,7 @@ export default function Cards() {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <View style={s.headRow}>
-          <Text style={s.h1}>{L('Kart / Kredi', 'Cards & loans')}</Text>
+          <Text style={s.h1}>{L('Cüzdan', 'Wallet')}</Text>
           <TouchableOpacity style={s.addBtn} onPress={() => setAddMenu(true)}>
             <Text style={s.addText}>{L('+ Ekle', '+ Add')}</Text>
           </TouchableOpacity>
@@ -314,12 +315,66 @@ export default function Cards() {
             )}
           </Text>
         ) : null}
-        {data.cards.map(cardView)}
+        {/* Özet: hesaplar, kart borcu, kredi kalanı, alacak / verecek */}
+        {(() => {
+          const debitsL = data.cards.filter((c) => c.kind === 'debit');
+          const creditsL = data.cards.filter((c) => c.kind === 'credit');
+          const cash = debitsL.reduce((n, c) => n + cardStat(data, c).balance, 0);
+          const cardDebt = creditsL.reduce((n, c) => n + cardStat(data, c).used, 0);
+          const creditIds = new Set(creditsL.map((c) => c.id));
+          const loanLeft = loans.filter((x) => x.cat !== 'gun' && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.rest + x.late * x.monthly, 0);
+          const owed = data.debts.filter((x) => x.dir === 'owed').reduce((n, x) => n + (debtValue(x, cur, prices) ?? 0), 0);
+          const owe = data.debts.filter((x) => x.dir === 'owe').reduce((n, x) => n + (debtValue(x, cur, prices) ?? 0), 0);
+          if (!data.cards.length && !loans.length && !data.debts.length) return null;
+          const cell = (label: string, v: number, color = 'white') => (
+            <View style={s.sumCell}>
+              <Text style={s.sumL}>{label}</Text>
+              <Text style={[s.sumV, { color }]} numberOfLines={1} adjustsFontSizeToFit>
+                {money(v, cur)}
+              </Text>
+            </View>
+          );
+          return (
+            <View style={s.sumCard}>
+              {debitsL.length ? cell(L('Hesaplarda', 'In accounts'), cash, cash < 0 ? '#ff8a80' : '#7ee2a8') : null}
+              {creditsL.length ? cell(L('Kart borcu', 'Card debt'), cardDebt, '#ffb3a7') : null}
+              {loanLeft > 0 ? cell(L('Kredi / taksit kalanı', 'Loans left'), loanLeft, '#ffb3a7') : null}
+              {owed > 0 ? cell(L('Alacak', 'Owed to me'), owed, '#7ee2a8') : null}
+              {owe > 0 ? cell(L('Verecek', 'I owe'), owe, '#ffb3a7') : null}
+            </View>
+          );
+        })()}
+
+        {data.cards.some((c) => c.kind === 'debit') ? (
+          <>
+            <Text style={s.loansTitle}>{L('Banka hesapları', 'Bank accounts')}</Text>
+            {data.cards
+              .filter((c) => c.kind === 'debit')
+              .map((c) => {
+                const b = cardStat(data, c).balance;
+                return (
+                  <TouchableOpacity key={c.id} style={[s.loan, { borderLeftColor: '#0f5c55' }]} onPress={() => startEdit(c)} activeOpacity={0.7}>
+                    <View style={s.loanTop}>
+                      <Text style={s.loanBank} numberOfLines={1}>
+                        {c.bank}
+                        {c.name && c.name !== 'Hesap' ? <Text style={s.loanSub}> · {c.name}</Text> : null}
+                      </Text>
+                      <Text style={[s.loanV, { color: b < 0 ? '#c0392b' : '#1e8449' }]}>{money(b, cur)}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+          </>
+        ) : null}
+        {data.cards.some((c) => c.kind === 'credit') ? <Text style={s.loansTitle}>{L('Kredi kartları', 'Credit cards')}</Text> : null}
+        {data.cards.filter((c) => c.kind === 'credit').map(cardView)}
 
         {loans.length ? (
           <>
-            <Text style={s.loansTitle}>{L('Krediler', 'Loans')}</Text>
-            {loans.map((x) => (
+            <Text style={s.loansTitle}>{L('Krediler ve taksitler', 'Loans & installments')}</Text>
+            {[...loans.filter((x) => x.cat !== 'gun'), ...loans.filter((x) => x.cat === 'gun')].map((x, k, arr) => (
+              <View key={x.g}>
+              {x.cat === 'gun' && (k === 0 || arr[k - 1].cat !== 'gun') ? <Text style={s.loansTitle}>{L('Gün', 'Paluwagan')}</Text> : null}
               <TouchableOpacity
                 key={x.g}
                 style={[s.loan, { borderLeftColor: x.color }, x.late > 0 && s.loanLate]}
@@ -367,6 +422,7 @@ export default function Cards() {
                   <View style={{ width: `${Math.round(((x.n - x.left) / x.n) * 100)}%`, height: '100%', backgroundColor: '#2e9e5b', borderRadius: 2 }} />
                 </View>
               </TouchableOpacity>
+              </View>
             ))}
           </>
         ) : null}
@@ -462,7 +518,8 @@ export default function Cards() {
         <TouchableOpacity style={s.backdropCenter} activeOpacity={1} onPress={() => setAddMenu(false)}>
           <View style={[s.pop, { padding: 12 }]}>
             {[
-              { k: 'card', t: L('Kart', 'Card'), d: L('Kredi kartı ya da banka kartı', 'Credit or debit card') },
+              { k: 'credit', t: L('Kredi kartı', 'Credit card'), d: L('Limit, hesap kesim ve son ödeme günü', 'Limit, statement and due day') },
+              { k: 'debit', t: L('Banka hesabı', 'Bank account'), d: L('Bakiye; ödemeyi bu hesaptan seçersen bakiyeden düşer', 'Balance; payments from it reduce it') },
               { k: 'debt', t: L('Kredi', 'Loan'), d: L('İhtiyaç, taşıt, konut kredisi', 'Personal, car or home loan') },
               { k: 'advance', t: L('Nakit avans', 'Cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
               { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
@@ -474,7 +531,7 @@ export default function Cards() {
                 style={s.menuItem}
                 onPress={() => {
                   setAddMenu(false);
-                  if (o.k === 'card') startAdd();
+                  if (o.k === 'credit' || o.k === 'debit') startAdd(o.k);
                   else if (o.k === 'debt_p') {
                     setDebtErr('');
                     setDebtForm({ person: '', dir: 'owe', unit: 'TRY', qty: '', note: '' });
@@ -740,7 +797,7 @@ export default function Cards() {
                         onPress={() => !editId && setForm({ ...form, kind: k })}
                         disabled={!!editId}
                       >
-                        <Text style={[s.chipText, form.kind === k && { color: 'white' }]}>{k === 'credit' ? L('Kredi kartı', 'Credit card') : L('Banka kartı', 'Debit card')}</Text>
+                        <Text style={[s.chipText, form.kind === k && { color: 'white' }]}>{k === 'credit' ? L('Kredi kartı', 'Credit card') : L('Banka hesabı', 'Bank account')}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -1029,6 +1086,10 @@ const s = StyleSheet.create({
   loanV: { fontSize: 15, fontWeight: '800', color: '#c0392b' },
   costBox: { backgroundColor: '#fdf2f0', borderRadius: 10, padding: 10, marginTop: 8 },
   costV: { fontSize: 14, fontWeight: '800', color: '#c0392b', marginTop: 4 },
+  sumCard: { backgroundColor: '#0B1F4B', borderRadius: 14, padding: 12, flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, marginBottom: 6 },
+  sumCell: { width: '50%', paddingRight: 8 },
+  sumL: { color: '#aab6d6', fontSize: 11 },
+  sumV: { fontSize: 16, fontWeight: '800' },
   loanLate: { borderWidth: 1.5, borderColor: '#c0392b', borderLeftColor: '#c0392b' },
   lateBadge: { fontSize: 10, fontWeight: '800', color: 'white', backgroundColor: '#c0392b', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
   step: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#e8ecf6', alignItems: 'center', justifyContent: 'center' },
