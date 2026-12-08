@@ -631,7 +631,7 @@ export default function Invest() {
               )}
 
               <Text style={s.fieldLabel}>{moneyKind ? L('Tutar', 'Amount') : L('Miktar', 'Quantity')}</Text>
-              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" placeholder={moneyKind ? '50000' : L('ör. 10', 'e.g. 10')} />
+              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" />
 
               <Text style={s.fieldLabel}>{moneyKind ? L('Para birimi', 'Currency') : L('Hangi parayla aldın', 'Paid in')}</Text>
               <View style={[s.chips, { marginBottom: 4 }]}>
@@ -666,7 +666,7 @@ export default function Invest() {
               {kind === 'deposit' ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Yıllık net faiz %', 'Yearly net rate %')}</Text>
-                  <TextInput style={s.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="40" />
+                  <TextInput style={s.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" />
                   <Text style={s.fieldLabel}>{L('Vade', 'Term')}</Text>
                   <View style={s.chips}>
                     {TERMS.map((d) => (
@@ -709,7 +709,7 @@ export default function Invest() {
               {kind === 'gold' && (edit || prem.trim() || !recent) ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Kuyumcu farkı % (isteğe bağlı)', 'Dealer premium % (optional)')}</Text>
-                  <TextInput style={s.input} value={prem} onChangeText={setPrem} keyboardType="decimal-pad" placeholder={L('ör. 6', 'e.g. 6')} />
+                  <TextInput style={s.input} value={prem} onChangeText={setPrem} keyboardType="decimal-pad" />
                 </>
               ) : null}
 

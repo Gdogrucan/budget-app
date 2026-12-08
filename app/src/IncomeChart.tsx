@@ -91,11 +91,7 @@ export function IncomeLegend({ income, fixed, other, currency, lang, bars }: P &
           </View>
         ))}
       </View>
-      {spent > income ? (
-        <Text style={s.warn}>
-          {L(`Gider gelirden ${money(spent - income, currency)} fazla`, `Spending is ${money(spent - income, currency)} over income`)}
-        </Text>
-      ) : null}
+
     </View>
   );
 }

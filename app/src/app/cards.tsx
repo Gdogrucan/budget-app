@@ -517,7 +517,7 @@ export default function Cards() {
                   {closing ? (
                     <View style={s.closeBox}>
                       <Text style={s.label}>{L('Krediyi kaça kapattın?', 'Payoff amount?')}</Text>
-                      <TextInput style={s.input} value={closing.amt} onChangeText={(v) => setClosing({ ...closing, amt: v })} keyboardType="decimal-pad" placeholder={String(Math.round(x.rest))} />
+                      <TextInput style={s.input} value={closing.amt} onChangeText={(v) => setClosing({ ...closing, amt: v })} keyboardType="decimal-pad" />
                       <Text style={s.small2}>
                         {L(`Kalan taksitler toplamı ${money(x.rest, cur)}. Kapama tutarı o günün gideri olarak yazılır, kalan taksitler silinir, kredi Kapanan krediler arşivine gider.`, `Remaining ${money(x.rest, cur)}. The payoff is recorded as that day's expense.`)}
                       </Text>
@@ -567,7 +567,7 @@ export default function Cards() {
                   {x.cat === 'gun' ? null : (
                   <>
                   <Text style={s.label}>{x.advance ? L('Çekilen nakit', 'Cash received') : x.cat === 'finance' ? L('Finansman tutarı', 'Financing amount') : L('Çekilen tutar', 'Amount borrowed')}</Text>
-                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" placeholder={L('ör. 805000', 'e.g. 100000')} />
+                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" />
                   <View style={s.chips}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.label}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
@@ -575,7 +575,7 @@ export default function Cards() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={s.label}>{x.cat === 'finance' ? L('Organizasyon ücreti', 'Organisation fee') : L('Masraf (varsa)', 'Fees (if any)')}</Text>
-                      <TextInput style={s.input} value={loanFeeS} onChangeText={setLoanFeeS} keyboardType="decimal-pad" placeholder="0" />
+                      <TextInput style={s.input} value={loanFeeS} onChangeText={setLoanFeeS} keyboardType="decimal-pad" />
                     </View>
                   </View>
                   {(() => {
@@ -670,7 +670,7 @@ export default function Cards() {
                     ))}
                   </View>
                   <Text style={s.label}>{isGoldUnit(debtForm.unit) ? L('Kaç adet / gram', 'How many') : L('Tutar', 'Amount')}</Text>
-                  <TextInput style={s.input} value={debtForm.qty} onChangeText={(v) => setDebtForm({ ...debtForm, qty: v })} keyboardType="decimal-pad" placeholder={isGoldUnit(debtForm.unit) ? '10' : '14600'} />
+                  <TextInput style={s.input} value={debtForm.qty} onChangeText={(v) => setDebtForm({ ...debtForm, qty: v })} keyboardType="decimal-pad" />
                   {(() => {
                     const q = parseNum(debtForm.qty, lang);
                     const v = q > 0 ? debtValue({ unit: debtForm.unit, qty: q }, cur, prices) : undefined;
@@ -751,28 +751,28 @@ export default function Cards() {
                   {form.kind === 'credit' ? (
                     <>
                       <Text style={s.label}>{L('Kart limiti', 'Card limit')}</Text>
-                      <TextInput style={s.input} value={form.limit} onChangeText={(v) => setForm({ ...form, limit: v })} keyboardType="decimal-pad" placeholder="100000" />
+                      <TextInput style={s.input} value={form.limit} onChangeText={(v) => setForm({ ...form, limit: v })} keyboardType="decimal-pad" />
                       <View style={s.chips}>
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{L('Hesap kesim günü', 'Statement day')}</Text>
-                          <TextInput style={s.input} value={form.cutDay} onChangeText={(v) => setForm({ ...form, cutDay: v })} keyboardType="number-pad" placeholder="5" maxLength={2} />
+                          <TextInput style={s.input} value={form.cutDay} onChangeText={(v) => setForm({ ...form, cutDay: v })} keyboardType="number-pad" maxLength={2} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{L('Son ödeme günü', 'Due day')}</Text>
-                          <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" placeholder="15" maxLength={2} />
+                          <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" maxLength={2} />
                         </View>
                       </View>
                       <Text style={s.label}>{L('Şu an kullanılan limit (bankadaki güncel borç)', 'Currently used (balance at the bank)')}</Text>
-                      <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" placeholder="0" />
+                      <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" />
                       <Text style={s.small2}>{L('Taksitler dahil. Yeni başlıyorsan bankadaki rakamı yaz; sonra girdiğin harcamalar üstüne eklenir.', 'Including installments. New spending you enter is added on top.')}</Text>
                       <Text style={s.label}>{L('Ödenmemiş ekstre borcu (isteğe bağlı)', 'Unpaid statement balance (optional)')}</Text>
-                      <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" placeholder="0" />
+                      <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" />
                       <Text style={s.small2}>{L('Ekstrenin bir kısmını ödediysen kalanı yaz; kartta "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'If you paid part of the statement, enter the rest; a warning shows until paid.')}</Text>
                     </>
                   ) : (
                     <>
                       <Text style={s.label}>{L('Hesaptaki para (bakiye)', 'Money in the account (balance)')}</Text>
-                      <TextInput style={s.input} value={form.balance} onChangeText={(v) => setForm({ ...form, balance: v })} keyboardType="decimal-pad" placeholder="0" />
+                      <TextInput style={s.input} value={form.balance} onChangeText={(v) => setForm({ ...form, balance: v })} keyboardType="decimal-pad" />
                     </>
                   )}
                 </>

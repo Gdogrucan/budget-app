@@ -240,7 +240,7 @@ export function PlanForm({
               onChangeText={(v) => (mode === 'pct' ? setPct({ ...pct, [k]: v }) : setAmt({ ...amt, [k]: v }))}
               keyboardType="decimal-pad"
               maxLength={mode === 'pct' ? 5 : 12}
-              placeholder="0"
+             
             />
           </View>
           <Text style={s.other} numberOfLines={1}>
