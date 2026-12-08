@@ -53,11 +53,15 @@ export default function Invest() {
   const [qty, setQty] = useState('');
   const [buy, setBuy] = useState('');
   const [manual, setManual] = useState('');
+  const [buyCur, setBuyCur] = useState(''); // alış hangi parayla yapıldı (ör. doları TL ile)
   const [date, setDate] = useState(today());
   const [err, setErr] = useState('');
-  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date]);
+  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date, buyCur]);
 
-  const formCur = edit ? edit.cur : currency;
+  // Doviz alırken aynı para olamaz: USD uygulamasında dolar varsayılan olarak TL ile alınmış sayılır
+  const sameAsAsset = (c: string) => kind === 'fx' && code === c;
+  const formCur = buyCur || (edit ? edit.cur : sameAsAsset(currency) ? (currency === 'TRY' ? 'USD' : 'TRY') : currency);
+  const curChoices = Array.from(new Set([currency, 'TRY', 'USD', 'EUR'])).filter((c) => !sameAsAsset(c));
   const qtyN = parseNum(qty, lang);
   const buyN = parseNum(buy, lang);
 
@@ -70,6 +74,7 @@ export default function Invest() {
     setBuy(a ? numText(a.buy, lang) : '');
     setManual(a?.manual !== undefined ? numText(a.manual, lang) : '');
     setDate(a?.date ?? today());
+    setBuyCur('');
     setErr('');
     setOpen(true);
   }
@@ -83,6 +88,7 @@ export default function Invest() {
     if (!isLive(kind) && !name.trim()) return setErr(L('Varlığın adını yaz', 'Enter a name'));
     if (!(qtyN > 0) || !isFinite(qtyN)) return setErr(L('Geçerli bir miktar yaz', 'Enter a valid quantity'));
     if (!(buyN > 0) || !isFinite(buyN)) return setErr(L('Geçerli bir alış fiyatı yaz', 'Enter a valid buy price'));
+    if (sameAsAsset(formCur)) return setErr(L('Hangi parayla aldığını seç', 'Pick the currency you paid with'));
     if (man !== undefined && (!(man > 0) || !isFinite(man))) return setErr(L('Güncel fiyat geçersiz', 'Current price is not valid'));
     const a = { kind, code, name: isLive(kind) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: man };
     if (edit) updateAsset(edit.id, a);
@@ -267,6 +273,14 @@ export default function Invest() {
               <Text style={s.fieldLabel}>{L('Miktar', 'Quantity')}</Text>
               <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" placeholder={L('ör. 10', 'e.g. 10')} />
 
+              <Text style={s.fieldLabel}>{L('Hangi parayla aldın', 'Paid in')}</Text>
+              <View style={[s.chips, { marginBottom: 4 }]}>
+                {curChoices.map((c) => (
+                  <TouchableOpacity key={c} style={[s.chip, formCur === c && s.chipOn]} onPress={() => setBuyCur(c)}>
+                    <Text style={[s.chipText, formCur === c && s.chipTextOn]}>{c}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
               <Text style={s.fieldLabel}>{L(`1 adedin alış fiyatı (${formCur})`, `Buy price per unit (${formCur})`)}</Text>
               <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" />
               {qtyN > 0 && buyN > 0 ? (
