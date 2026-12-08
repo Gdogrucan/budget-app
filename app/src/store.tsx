@@ -68,8 +68,17 @@ export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null }; // autoPlan null: kullanıcı henüz seçmedi
+export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+export type PlanMode = 'pct' | 'amt'; // autoPlan null: kullanıcı henüz seçmedi
 
+function cleanAmt(p: unknown): Plan {
+  const out: Plan = {};
+  for (const k of PLAN_CATS) {
+    const v = (p as Plan | undefined)?.[k];
+    if (typeof v === 'number' && isFinite(v) && v >= 0) out[k] = v;
+  }
+  return out;
+}
 function cleanPlan(p: unknown): Plan {
   const out: Plan = {};
   for (const k of PLAN_KEYS) {
@@ -108,6 +117,8 @@ type Ctx = {
   setPlan: (p: Plan) => void;
   setChart: (c: ChartKind) => void;
   setAutoPlan: (on: boolean) => void;
+  setSuggestOn: (on: boolean) => void;
+  setPlanCfg: (c: { plan: Plan; planMode: PlanMode; planAmt: Plan }) => void;
   replacePlanTxs: (ym: string, list: Omit<Tx, 'id' | 'by'>[]) => void;
 };
 
@@ -253,6 +264,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
     autoPlan: null,
+    suggestOn: true,
+    planMode: 'pct',
+    planAmt: {},
   });
   const [loaded, setLoaded] = useState(false);
 
@@ -280,6 +294,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               chart: d.chart === 'bar' ? 'bar' : 'pie',
               // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
               autoPlan: typeof d.autoPlan === 'boolean' ? d.autoPlan : (d.txs ?? []).some((x: Tx) => x.fromPlan) ? true : null,
+              suggestOn: d.suggestOn !== false,
+              planMode: d.planMode === 'amt' ? 'amt' : 'pct',
+              planAmt: cleanAmt(d.planAmt),
             })
           );
           if (d.lang) i18n.changeLanguage(d.lang);
@@ -399,6 +416,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setPlan: (p) => setData((d) => ({ ...d, plan: cleanPlan(p) })),
     setChart: (c) => setData((d) => ({ ...d, chart: c })),
     setAutoPlan: (on) => setData((d) => ({ ...d, autoPlan: on })),
+    setSuggestOn: (on) => setData((d) => ({ ...d, suggestOn: on })),
+    setPlanCfg: (c) => setData((d) => ({ ...d, plan: cleanPlan(c.plan), planMode: c.planMode, planAmt: cleanAmt(c.planAmt) })),
     // O ayın daha önce onaylanmış öneri giderlerini silip yenilerini yazar
     replacePlanTxs: (ym, list) =>
       setData((d) => ({

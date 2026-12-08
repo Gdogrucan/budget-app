@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { money } from './store';
-import type { Item, Plan } from './store';
+import type { Item, Plan, PlanMode } from './store';
+
+export type PlanCfg = { plan: Plan; planMode: PlanMode; planAmt: Plan };
+// Tutar modunda kalem tutarları sabit; yüzde modunda undefined döner
+export const amtOf = (c: PlanCfg) => (c.planMode === 'amt' ? c.planAmt : undefined);
 import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS, LOAN_CATS, groupOf } from './categories';
 
 // Öneri kutuları gerçek kayıtlardan ayrı görünsün diye kendi renkleri var (mor, kesikli çerçeve)
@@ -11,8 +15,8 @@ const SUG_BG = '#f3efff';
 export type PlanLine = { cat: string; amount: number };
 type Props = {
   items: Item[]; // seçili ayın kalemleri
-  plan: Plan;
-  setPlan: (p: Plan) => void;
+  cfg: PlanCfg;
+  setCfg: (c: PlanCfg) => void;
   currency: string;
   lang: 'tr' | 'en';
   confirmed: boolean; // bu ay öneri daha önce onaylandı mı
@@ -23,7 +27,7 @@ type Props = {
 // o kalemin harcamasına yazılır.
 // Ekstra gelir (tekrarlanmayan gelir): yüzde plan.extra kadarı dağıtılabilir paraya eklenir, kalanı yatırım önerisi olur.
 // Hiç tekrarlanan gelir yoksa bütün gelir sabit sayılır (maaşını tek seferlik girenler için).
-export function computeSuggestion(items: Item[], plan: Plan) {
+export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
   const income = items.filter((x) => x.type === 'income').reduce((s, x) => s + x.amount, 0);
   const fixedIncRaw = items.filter((x) => x.type === 'income' && x.rid).reduce((s, x) => s + x.amount, 0);
   const noFixedInc = fixedIncRaw <= 0;
@@ -38,19 +42,21 @@ export function computeSuggestion(items: Item[], plan: Plan) {
   const extraInvest = extra - extraSpend;
   const base = fixedInc - fixed + extraSpend;
   const rows = PLAN_CATS.map((key) => {
-    const pct = plan[key] ?? 0;
-    const amount = base > 0 ? (base * pct) / 100 : 0;
+    // Tutar modunda kalem tutarı sabittir, yüzde sadece bilgi için hesaplanır
+    const amount = amt ? amt[key] ?? 0 : base > 0 ? (base * (plan[key] ?? 0)) / 100 : 0;
+    const pct = amt ? (base > 0 ? Math.round((amount / base) * 100) : 0) : plan[key] ?? 0;
     // Onaylanmış öneri giderleri gerçek harcama sayılmaz
     const spent = items.filter((x) => x.type === 'expense' && groupOf(x.cat) === key && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
     return { key, pct, amount, spent };
   });
   const totalPct = PLAN_CATS.reduce((s, k) => s + (plan[k] ?? 0), 0);
-  return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, freePct: Math.max(0, 100 - totalPct) };
+  const free = base - rows.reduce((s, r) => s + r.amount, 0);
+  return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, free, freePct: Math.max(0, 100 - totalPct) };
 }
 
 // Onaylanınca (ya da yeniden dağıtılınca) gidere yazılacak kalemler: bütçe = önerilen tutar
-export function planLines(items: Item[], plan: Plan): PlanLine[] {
-  const { rows, extraInvest, base } = computeSuggestion(items, plan);
+export function planLines(items: Item[], plan: Plan, amt?: Plan): PlanLine[] {
+  const { rows, extraInvest, base } = computeSuggestion(items, plan, amt);
   if (base <= 0) return [];
   // Ekstra gelirden gelen yatırım önerisi Yatırım bütçesine eklenir
   return rows
@@ -58,11 +64,13 @@ export function planLines(items: Item[], plan: Plan): PlanLine[] {
     .filter((x) => x.amount > 0);
 }
 
-export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, onConfirm }: Props) {
+export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, onConfirm }: Props) {
+  const plan = cfg.plan;
+  const amt = amtOf(cfg);
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [editing, setEditing] = useState(false);
   // Sade panel: dağıtılacak tutar, kalem başına öneri, yatırım önerisi ve Onayla
-  const { income, noFixedInc, extraPct, extraInvest, base, rows } = computeSuggestion(items, plan);
+  const { income, noFixedInc, extraPct, extraInvest, base, rows } = computeSuggestion(items, plan, amt);
 
   return (
     <View style={s.panel}>
@@ -111,7 +119,7 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
           <TouchableOpacity
             style={s.confirmBtn}
             onPress={() =>
-              onConfirm(planLines(items, plan))
+              onConfirm(planLines(items, plan, amt))
             }
           >
             <Text style={s.confirmText}>{confirmed ? L('✓ Onaylandı · Güncelle', '✓ Confirmed · Update') : L('Onayla', 'Confirm')}</Text>
@@ -119,11 +127,11 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
         </>
       )}
       <TouchableOpacity onPress={() => setEditing(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ marginTop: 8 }}>
-        <Text style={s.link}>{L('Oranları ayarla', 'Adjust %')}</Text>
+        <Text style={s.link}>{L('Dağılımı ayarla', 'Adjust split')}</Text>
       </TouchableOpacity>
 
-      <PlanEditor visible={editing} plan={plan} lang={lang} onClose={() => setEditing(false)} onSave={(p) => {
-        setPlan(p);
+      <PlanEditor visible={editing} cfg={cfg} base={base} currency={currency} lang={lang} onClose={() => setEditing(false)} onSave={(c) => {
+        setCfg(c);
         setEditing(false);
       }} />
     </View>
@@ -132,23 +140,27 @@ export function SuggestPanel({ items, plan, setPlan, currency, lang, confirmed, 
 
 function PlanEditor({
   visible,
-  plan,
+  cfg,
+  base,
+  currency,
   lang,
   onClose,
   onSave,
 }: {
   visible: boolean;
-  plan: Plan;
+  cfg: PlanCfg;
+  base: number;
+  currency: string;
   lang: 'tr' | 'en';
   onClose: () => void;
-  onSave: (p: Plan) => void;
+  onSave: (c: PlanCfg) => void;
 }) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.sheet}>
           <ScrollView keyboardShouldPersistTaps="handled">
-            {visible ? <PlanForm plan={plan} lang={lang} onSave={onSave} onCancel={onClose} /> : null}
+            {visible ? <PlanForm cfg={cfg} base={base} currency={currency} lang={lang} onSave={onSave} onCancel={onClose} /> : null}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -156,103 +168,113 @@ function PlanEditor({
   );
 }
 
-// Oran düzenleme formu: ana ekrandaki pencerede ve Ayarlar sekmesinde aynısı kullanılır.
-// Kayıtlı oranlar değişince yeniden başlatmak için çağıran taraf key verir.
+const num = (v: string) => Number((v ?? '').replace(/\./g, '').replace(',', '.'));
+const pctNum = (v: string) => Number((v ?? '').replace(',', '.'));
+const short = (n: number) => Math.round(n).toLocaleString('tr-TR');
+
+// Dağılım formu: ana ekrandaki pencerede ve Ayarlar'da aynısı. Yüzde ya da tutar; her kalem tek satır,
+// yanında diğer birimdeki karşılığı (bu ayın dağıtılacak parasına göre). Çağıran taraf değişince key verir.
 export function PlanForm({
-  plan,
+  cfg,
+  base,
+  currency,
   lang,
   onSave,
   onCancel,
 }: {
-  plan: Plan;
+  cfg: PlanCfg;
+  base: number; // bu ay sabitlerden sonra dağıtılacak para (karşılıkları göstermek için)
+  currency: string;
   lang: 'tr' | 'en';
-  onSave: (p: Plan) => void;
+  onSave: (c: PlanCfg) => void;
   onCancel?: () => void;
 }) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const [draft, setDraft] = useState<Record<string, string>>(() =>
-    Object.fromEntries(PLAN_KEYS.map((k) => [k, String(plan[k] ?? DEFAULT_PLAN[k])]))
+  const [mode, setMode] = useState(cfg.planMode);
+  const [pct, setPct] = useState<Record<string, string>>(() => Object.fromEntries(PLAN_KEYS.map((k) => [k, String(cfg.plan[k] ?? DEFAULT_PLAN[k])])));
+  const [amt, setAmt] = useState<Record<string, string>>(() =>
+    Object.fromEntries(PLAN_CATS.map((k) => [k, cfg.planAmt[k] !== undefined ? String(Math.round(cfg.planAmt[k])) : base > 0 ? String(Math.round((base * (cfg.plan[k] ?? 0)) / 100)) : '']))
   );
 
-  const nums = Object.fromEntries(PLAN_KEYS.map((k) => [k, Number((draft[k] ?? '').replace(',', '.'))]));
-  const valid = PLAN_KEYS.every((k) => (draft[k] ?? '') !== '' && isFinite(nums[k]) && nums[k] >= 0 && nums[k] <= 100);
-  const total = PLAN_CATS.reduce((s, k) => s + (isFinite(nums[k]) ? nums[k] : 0), 0);
-  const tooMuch = total > 100;
-  const changed = PLAN_KEYS.some((k) => nums[k] !== (plan[k] ?? DEFAULT_PLAN[k]));
-  const canSave = valid && !tooMuch && (changed || !!onCancel);
+  const p = Object.fromEntries(PLAN_KEYS.map((k) => [k, pctNum(pct[k])]));
+  const a = Object.fromEntries(PLAN_CATS.map((k) => [k, amt[k].trim() === '' ? 0 : num(amt[k])]));
+  const pctOk = PLAN_KEYS.every((k) => pct[k] !== '' && isFinite(p[k]) && p[k] >= 0 && p[k] <= 100);
+  const amtOk = PLAN_CATS.every((k) => isFinite(a[k]) && a[k] >= 0);
+  const totalPct = PLAN_CATS.reduce((s, k) => s + (isFinite(p[k]) ? p[k] : 0), 0);
+  const totalAmt = PLAN_CATS.reduce((s, k) => s + (isFinite(a[k]) ? a[k] : 0), 0);
+  const tooMuch = mode === 'pct' && totalPct > 100;
+  const canSave = pctOk && (mode === 'pct' ? !tooMuch : amtOk);
 
-  function step(k: string, d: number) {
-    const v = isFinite(nums[k]) ? nums[k] : 0;
-    setDraft({ ...draft, [k]: String(Math.max(0, Math.min(100, v + d))) });
+  // Mod değişince diğer birimdeki karşılıklarla doldur ki baştan yazmak gerekmesin
+  function switchMode(m: PlanMode) {
+    if (m === mode) return;
+    if (base > 0) {
+      if (m === 'amt') setAmt(Object.fromEntries(PLAN_CATS.map((k) => [k, isFinite(p[k]) ? String(Math.round((base * p[k]) / 100)) : amt[k]])));
+      else setPct({ ...pct, ...Object.fromEntries(PLAN_CATS.map((k) => [k, isFinite(a[k]) ? String(Math.round((a[k] / base) * 100)) : pct[k]])) });
+    }
+    setMode(m);
   }
 
   return (
     <View>
-      <Text style={s.sheetTitle}>{L('Harcama önerisi', 'Spending suggestion')}</Text>
-      <Text style={s.hint}>
-        {L(
-          'Sabit giderlerden sonra kalan paranın kaçta kaçı hangi kaleme gitsin?',
-          'How should the money left after fixed expenses be split?'
-        )}
-      </Text>
+      <Text style={s.sheetTitle}>{L('Harcama dağılımı', 'Spending split')}</Text>
+      <Text style={s.hint}>{L('Sabit giderlerden sonra kalan para kalemlere nasıl dağılsın?', 'How should money left after fixed costs be split?')}</Text>
+      <View style={[s.row, { marginBottom: 4 }]}>
+        {(['pct', 'amt'] as const).map((m) => (
+          <TouchableOpacity key={m} style={[s.seg, mode === m && s.segOn]} onPress={() => switchMode(m)}>
+            <Text style={[s.segText, mode === m && { color: 'white' }]}>{m === 'pct' ? L('Yüzde', 'Percent') : L('Tutar', 'Amount')}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
       {PLAN_CATS.map((k) => (
         <View key={k} style={s.editRow}>
           <Text style={s.editLabel}>{catLabel(k, lang)}</Text>
-          <TouchableOpacity style={s.stepBtn} onPress={() => step(k, -5)}>
-            <Text style={s.stepText}>−</Text>
-          </TouchableOpacity>
-          <View style={s.pctWrap}>
-            <Text style={s.pctSign}>%</Text>
+          <View style={s.inWrap}>
+            <Text style={s.pctSign}>{mode === 'pct' ? '%' : currency === 'TRY' ? '₺' : currency}</Text>
             <TextInput
               style={s.pctInput}
-              value={draft[k] ?? ''}
-              onChangeText={(v) => setDraft({ ...draft, [k]: v })}
+              value={mode === 'pct' ? pct[k] : amt[k]}
+              onChangeText={(v) => (mode === 'pct' ? setPct({ ...pct, [k]: v }) : setAmt({ ...amt, [k]: v }))}
               keyboardType="decimal-pad"
-              maxLength={5}
+              maxLength={mode === 'pct' ? 5 : 12}
+              placeholder="0"
             />
           </View>
-          <TouchableOpacity style={s.stepBtn} onPress={() => step(k, 5)}>
-            <Text style={s.stepText}>+</Text>
-          </TouchableOpacity>
+          <Text style={s.other} numberOfLines={1}>
+            {base > 0 ? (mode === 'pct' ? (isFinite(p[k]) ? short((base * p[k]) / 100) : '') : isFinite(a[k]) ? `%${Math.round((a[k] / base) * 100)}` : '') : ''}
+          </Text>
         </View>
       ))}
-      <Text style={[s.total, tooMuch && { color: '#c0392b' }]}>
-        {L(`Toplam: %${total}`, `Total: ${total}%`)}
-        {tooMuch ? L(' — 100\'ü geçemez', ' — cannot exceed 100') : total < 100 ? L(` (%${100 - total} dağıtılmamış)`, ` (${100 - total}% unassigned)`) : ' ✓'}
+      <Text style={[s.total, (tooMuch || (mode === 'amt' && base > 0 && totalAmt > base)) && { color: '#c0392b' }]}>
+        {mode === 'pct'
+          ? L(`Toplam %${totalPct}`, `Total ${totalPct}%`) + (tooMuch ? L(' · 100\'ü geçemez', ' · max 100') : totalPct < 100 ? L(` · %${100 - totalPct} dağıtılmamış`, ` · ${100 - totalPct}% unassigned`) : ' ✓')
+          : L(`Toplam ${short(totalAmt)}`, `Total ${short(totalAmt)}`) +
+            (base > 0 ? (totalAmt > base ? L(` · bu ay ${short(totalAmt - base)} fazla`, ` · ${short(totalAmt - base)} over this month`) : totalAmt < base ? L(` · ${short(base - totalAmt)} dağıtılmamış`, ` · ${short(base - totalAmt)} unassigned`) : ' ✓') : '')}
       </Text>
-      <Text style={[s.sheetTitle, { fontSize: 16, marginTop: 22 }]}>{L('Ekstra gelir', 'Extra income')}</Text>
-      <Text style={s.hint}>
-        {L(
-          `Her ay tekrarlanmayan gelirin (prim, ek iş) ne kadarı harcamaya eklensin? Kalan %${isFinite(nums[EXTRA_KEY]) ? Math.max(0, 100 - nums[EXTRA_KEY]) : '-'} yatırım önerisi olur.`,
-          `How much of non-recurring income (bonus, side job) goes to spending? The other ${isFinite(nums[EXTRA_KEY]) ? Math.max(0, 100 - nums[EXTRA_KEY]) : '-'}% is suggested for investing.`
-        )}
-      </Text>
-      <View style={s.editRow}>
-          <Text style={s.editLabel}>{L('Ekstra gelirden harcamaya', 'Extra income to spending')}</Text>
-          <TouchableOpacity style={s.stepBtn} onPress={() => step(EXTRA_KEY, -5)}>
-            <Text style={s.stepText}>−</Text>
-          </TouchableOpacity>
-          <View style={s.pctWrap}>
-            <Text style={s.pctSign}>%</Text>
-            <TextInput
-              style={s.pctInput}
-              value={draft[EXTRA_KEY] ?? ''}
-              onChangeText={(v) => setDraft({ ...draft, [EXTRA_KEY]: v })}
-              keyboardType="decimal-pad"
-              maxLength={5}
-            />
-          </View>
-          <TouchableOpacity style={s.stepBtn} onPress={() => step(EXTRA_KEY, 5)}>
-            <Text style={s.stepText}>+</Text>
-          </TouchableOpacity>
+      {base > 0 ? <Text style={s.hint}>{L(`Bu ay dağıtılacak: ${money(base, currency)}`, `To split this month: ${money(base, currency)}`)}</Text> : null}
+
+      <View style={[s.editRow, { marginTop: 14 }]}>
+        <Text style={s.editLabel}>{L('Ekstra gelir', 'Extra income')}</Text>
+        <View style={s.inWrap}>
+          <Text style={s.pctSign}>%</Text>
+          <TextInput style={s.pctInput} value={pct[EXTRA_KEY]} onChangeText={(v) => setPct({ ...pct, [EXTRA_KEY]: v })} keyboardType="decimal-pad" maxLength={5} />
         </View>
+        <Text style={s.other} numberOfLines={1}>
+          {isFinite(p[EXTRA_KEY]) ? L(`%${Math.max(0, 100 - p[EXTRA_KEY])} yatırım`, `${Math.max(0, 100 - p[EXTRA_KEY])}% invest`) : ''}
+        </Text>
+      </View>
+      <Text style={s.hint}>{L('Prim, ek iş gibi tekrarlanmayan gelirin harcamaya giden kısmı; kalanı yatırım önerisi olur.', 'Share of non-recurring income (bonuses) used for spending; the rest is suggested for investing.')}</Text>
+
       <TouchableOpacity
-        onPress={() => setDraft(Object.fromEntries(PLAN_KEYS.map((k) => [k, String(DEFAULT_PLAN[k])])))}
-        style={{ marginTop: 12 }}
+        onPress={() => {
+          setPct(Object.fromEntries(PLAN_KEYS.map((k) => [k, String(DEFAULT_PLAN[k])])));
+          setMode('pct');
+        }}
+        style={{ marginTop: 6 }}
       >
         <Text style={s.link}>{L('Varsayılana dön', 'Reset to default')}</Text>
       </TouchableOpacity>
-      <View style={[s.row, { marginTop: 18 }]}>
+      <View style={[s.row, { marginTop: 14 }]}>
         {onCancel ? (
           <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={onCancel}>
             <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
@@ -261,7 +283,7 @@ export function PlanForm({
         <TouchableOpacity
           style={[s.btn, { backgroundColor: canSave ? '#FFD60A' : '#eee' }]}
           disabled={!canSave}
-          onPress={() => onSave(nums)}
+          onPress={() => onSave({ plan: p, planMode: mode, planAmt: mode === 'amt' ? a : cfg.planAmt })}
         >
           <Text style={[s.btnText, { color: canSave ? '#0B1F4B' : '#aaa' }]}>{L('Kaydet', 'Save')}</Text>
         </TouchableOpacity>
@@ -308,14 +330,19 @@ const s = StyleSheet.create({
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%' },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   hint: { fontSize: 13, color: '#7a859f', marginBottom: 8 },
-  editRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 },
-  editLabel: { flex: 1, fontSize: 15, fontWeight: '600', color: '#0B1F4B' },
+  editRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },
+  inWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, paddingHorizontal: 8, width: 110 },
+  other: { width: 76, fontSize: 12, color: '#7a859f', textAlign: 'right' },
+  seg: { paddingVertical: 7, paddingHorizontal: 16, borderRadius: 16, backgroundColor: '#e8ecf6' },
+  segOn: { backgroundColor: '#0B1F4B' },
+  segText: { color: '#0B1F4B', fontWeight: '700', fontSize: 13 },
+  editLabel: { flex: 1, fontSize: 14, fontWeight: '600', color: '#0B1F4B' },
   stepBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#e8ecf6', alignItems: 'center', justifyContent: 'center' },
   stepText: { fontSize: 20, fontWeight: '700', color: '#0B1F4B' },
   pctWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, paddingHorizontal: 8, width: 76 },
   pctSign: { color: '#7a859f', fontSize: 15 },
   pctInput: { flex: 1, paddingVertical: 8, fontSize: 16, textAlign: 'right', minWidth: 0 },
-  total: { fontSize: 15, fontWeight: '700', color: '#0B1F4B', marginTop: 16 },
+  total: { fontSize: 14, fontWeight: '700', color: '#0B1F4B', marginTop: 12, marginBottom: 2 },
   row: { flexDirection: 'row', gap: 8 },
   btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   btnText: { fontWeight: '700', fontSize: 16 },

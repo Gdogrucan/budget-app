@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore } from '../store';
-import { PlanForm } from '../Suggest';
+import { useStore, monthItems, today } from '../store';
+import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
 
 const LANGS = [
   { code: 'en', name: 'English' },
@@ -14,7 +14,10 @@ const CURRENCIES = ['USD', 'EUR', 'GBP', 'TRY', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, setLang, setCurrency, setMe, setPlan, setChart, setAutoPlan } = useStore();
+  const { data, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn } = useStore();
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  // Karşılıkları göstermek için bu ayın dağıtılacak parası
+  const base = computeSuggestion(monthItems(data, today().slice(0, 7)), data.plan, amtOf(data)).base;
   const [saved, setSaved] = useState(false);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
@@ -71,37 +74,47 @@ export default function Settings() {
           ))}
         </View>
 
-        <Text style={s.h2}>{lang === 'tr' ? 'Bütçeyi her ay otomatik uygula' : 'Apply budgets every month'}</Text>
-        <Text style={s.hint}>
-          {lang === 'tr'
-            ? 'Açıkken, bütçesi olmayan her yeni aya harcama önerisi kendiliğinden uygulanır. Kapalıyken her ay elle onaylarsın.'
-            : 'When on, each new month without budgets gets the spending suggestion automatically. When off, you confirm each month yourself.'}
-        </Text>
-        <View style={s.row}>
-          {([true, false] as const).map((on) => {
-            const sel = (data.autoPlan === true) === on;
-            return (
-              <TouchableOpacity key={String(on)} style={[s.chip, sel && s.chipOn]} onPress={() => setAutoPlan(on)}>
-                <Text style={[s.chipText, sel && { color: 'white' }]}>
-                  {on ? (lang === 'tr' ? 'Açık' : 'On') : lang === 'tr' ? 'Kapalı' : 'Off'}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
+        {/* Harcama önerisi: kapatılabilir; açıkken otomatik uygulama ve dağılım aynı kartta */}
         <View style={s.planCard}>
-          <PlanForm
-            key={JSON.stringify(data.plan)}
-            plan={data.plan}
-            lang={lang}
-            onSave={(p) => {
-              setPlan(p);
-              setSaved(true);
-              setTimeout(() => setSaved(false), 2500);
-            }}
-          />
-          {saved ? <Text style={s.saved}>{lang === 'tr' ? 'Kaydedildi ✓' : 'Saved ✓'}</Text> : null}
+          <View style={s.line}>
+            <Text style={s.lineLabel}>{L('Harcama önerisi', 'Spending suggestion')}</Text>
+            {([true, false] as const).map((on) => (
+              <TouchableOpacity key={String(on)} style={[s.mini, data.suggestOn === on && s.chipOn]} onPress={() => setSuggestOn(on)}>
+                <Text style={[s.miniText, data.suggestOn === on && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {data.suggestOn ? (
+            <>
+              <View style={s.line}>
+                <Text style={s.lineLabel}>{L('Her ay otomatik uygula', 'Apply every month')}</Text>
+                {([true, false] as const).map((on) => {
+                  const sel = (data.autoPlan === true) === on;
+                  return (
+                    <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => setAutoPlan(on)}>
+                      <Text style={[s.miniText, sel && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <View style={s.sep} />
+              <PlanForm
+                key={JSON.stringify([data.plan, data.planMode, data.planAmt])}
+                cfg={data}
+                base={base}
+                currency={data.currency}
+                lang={lang}
+                onSave={(c) => {
+                  setPlanCfg(c);
+                  setSaved(true);
+                  setTimeout(() => setSaved(false), 2500);
+                }}
+              />
+              {saved ? <Text style={s.saved}>{L('Kaydedildi ✓', 'Saved ✓')}</Text> : null}
+            </>
+          ) : (
+            <Text style={s.hint2}>{L('Kapalıyken ana ekranda öneri ve bütçe kartları görünmez; gelir ve giderini kendin takip edersin.', 'When off, the home screen shows no suggestion or budget cards.')}</Text>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -118,6 +131,12 @@ const s = StyleSheet.create({
   chip: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#e8ecf6' },
   chipOn: { backgroundColor: '#0B1F4B' },
   chipText: { color: '#0B1F4B', fontWeight: '600' },
-  planCard: { marginTop: 28, backgroundColor: 'white', borderRadius: 14, padding: 16, borderWidth: 1.5, borderColor: '#6c4fd8', borderStyle: 'dashed' },
+  planCard: { marginTop: 24, backgroundColor: 'white', borderRadius: 14, padding: 14 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  lineLabel: { flex: 1, fontSize: 15, fontWeight: '600', color: '#0B1F4B' },
+  mini: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: '#e8ecf6' },
+  miniText: { color: '#0B1F4B', fontWeight: '600', fontSize: 13 },
+  sep: { height: 1, backgroundColor: '#eef0f6', marginVertical: 10 },
+  hint2: { fontSize: 12, color: '#7a859f', marginTop: 6 },
   saved: { color: '#2e9e5b', fontWeight: '700', marginTop: 10, textAlign: 'center' },
 });

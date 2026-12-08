@@ -10,7 +10,7 @@ import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, catLabel, catColor, groupOf } from '../categories';
-import { SuggestPanel, computeSuggestion, planLines } from '../Suggest';
+import { SuggestPanel, computeSuggestion, planLines, amtOf } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
@@ -29,7 +29,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlan, replacePlanTxs } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -81,7 +81,8 @@ export default function Home() {
   const target = monthAdd(cur, off);
   const items = monthItems(data, target);
   const incItems = items.filter((x) => x.type === 'income');
-  const expItems = items.filter((x) => x.type === 'expense');
+  // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
+  const expItems = items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan));
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
   const expCards: Item[] = [];
@@ -248,8 +249,8 @@ export default function Home() {
 
   // Bir kez onaylandıysa, bütçesi olmayan aya (bu ay ya da ileri aylar) ayarlardaki oranlarla otomatik uygulanır
   useEffect(() => {
-    if (!loaded || data.autoPlan !== true || planConfirmed || target < cur) return;
-    const lines = planLines(items, data.plan);
+    if (!loaded || !data.suggestOn || data.autoPlan !== true || planConfirmed || target < cur) return;
+    const lines = planLines(items, data.plan, amtOf(data));
     if (!lines.length) return;
     replacePlanTxs(
       target,
@@ -542,31 +543,30 @@ export default function Home() {
         onPress={() => openEdit(item)}
         style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig]}
       >
+        {/* 1. satır: kalem · etiket · tarih; 2. satır: tutar · pay · işaretler · giren */}
         <View style={s.cHead}>
-          <Text style={[s.cTitle, { flexShrink: 0 }]} numberOfLines={1}>
+          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {item.cat ? catLabel(item.cat, lang) : item.title}
+            {item.tag ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
-          {item.tag ? (
-            <View style={[s.pill, { backgroundColor: color + '22' }]}>
-              <Text style={[s.pillText, { color }]} numberOfLines={1}>
-                {item.tag}
-              </Text>
-            </View>
-          ) : null}
-          <View style={{ flex: 1 }} />
+          <Text style={s.cDate}>{item.date.slice(8)}.{item.date.slice(5, 7)}</Text>
           <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={s.cX}>×</Text>
           </TouchableOpacity>
         </View>
-        <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{money(item.amount, data.currency)}</Text>
-        <Text style={s.cMeta} numberOfLines={1}>
-          {icon}
-          {item.pay ? '💳 ' : ''}
-          {item.inst ? `${item.inst.i}/${item.inst.n} · ` : ''}
-          {item.photo ? '📎 ' : ''}
-          {item.date.slice(8)}.{item.date.slice(5, 7)}
-          {item.by ? ' · ' + item.by : ''} · %{share}
-        </Text>
+        <View style={s.cLine}>
+          <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]} numberOfLines={1}>
+            {moneyShort(item.amount, data.currency)}
+          </Text>
+          <Text style={s.cMeta} numberOfLines={1}>
+            {' '}%{share}
+            {icon ? ' ' + icon.trim() : ''}
+            {item.pay ? ' 💳' : ''}
+            {item.inst ? ` ${item.inst.i}/${item.inst.n}` : ''}
+            {item.photo ? ' 📎' : ''}
+            {item.by ? ' · ' + item.by : ''}
+          </Text>
+        </View>
         {big ? <Text style={s.cWarn}>{L(`⚠ Gelire oranı: %${pct}`, `⚠ ${pct}% of income`)}</Text> : null}
       </TouchableOpacity>
     );
@@ -662,7 +662,7 @@ export default function Home() {
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.expenses')}</Text>
             <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
-            {planConfirmed && !suggest ? (
+            {!data.suggestOn ? null : planConfirmed && !suggest ? (
               <View style={s.planNote}>
                 <Text style={s.planNoteText}>
                   {data.autoPlan === true
@@ -675,7 +675,7 @@ export default function Home() {
                         '✓ These budgets come from the app suggestion. Change the split in Settings and re-apply.'
                       )}
                 </Text>
-                <TouchableOpacity style={s.redoBtn} onPress={() => confirmPlan(planLines(items, data.plan))}>
+                <TouchableOpacity style={s.redoBtn} onPress={() => confirmPlan(planLines(items, data.plan, amtOf(data)))}>
                   <Text style={s.redoText}>{L('↻ Yeniden dağıt', '↻ Re-apply')}</Text>
                 </TouchableOpacity>
               </View>
@@ -686,11 +686,11 @@ export default function Home() {
                 </Text>
               </TouchableOpacity>
             )}
-            {suggest && (
+            {suggest && data.suggestOn && (
               <SuggestPanel
                 items={items}
-                plan={data.plan}
-                setPlan={setPlan}
+                cfg={data}
+                setCfg={setPlanCfg}
                 currency={data.currency}
                 lang={lang}
                 confirmed={planConfirmed}
@@ -1205,14 +1205,17 @@ const s = StyleSheet.create({
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
   colTotal: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   empty: { color: '#7a859f', marginTop: 4 },
-  cItem: { backgroundColor: 'white', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
+  cItem: { backgroundColor: 'white', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 9, marginBottom: 6, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
   cBig: { backgroundColor: '#fff1e0' },
   cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cX: { fontSize: 16, color: '#999', paddingLeft: 4 },
   cTitle: { fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
   pill: { borderRadius: 10, paddingVertical: 1, paddingHorizontal: 6, maxWidth: '50%', flexShrink: 1 },
   pillText: { fontSize: 11, fontWeight: '600' },
-  cAmt: { fontSize: 16, fontWeight: '700', marginTop: 3 },
+  cAmt: { fontSize: 15, fontWeight: '700', flexShrink: 0 },
+  cLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 2 },
+  cDate: { fontSize: 11, color: '#7a859f', flexShrink: 0 },
+  cTag: { fontSize: 12, fontWeight: '600' },
   split: { flexDirection: 'row', marginTop: 4 },
   splitL: { flex: 1, paddingRight: 6, borderRightWidth: 1, borderRightColor: '#eef0f6' },
   splitR: { flex: 1.25, paddingLeft: 6 },
@@ -1226,7 +1229,7 @@ const s = StyleSheet.create({
   subX: { fontSize: 13, color: '#bbb' },
   subTag: { fontSize: 10, color: '#5b6785' },
   subTotal: { fontSize: 10, color: '#7a859f', marginTop: 2 },
-  cMeta: { fontSize: 11, color: '#7a859f', marginTop: 1 },
+  cMeta: { fontSize: 11, color: '#7a859f', flex: 1 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%' },
