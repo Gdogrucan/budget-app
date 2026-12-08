@@ -61,6 +61,8 @@ export default function Home() {
   const [invName, setInvName] = useState('');
   const [invRate, setInvRate] = useState('');
   const [principal, setPrincipal] = useState(''); // kredi: çekilen tutar
+  const [totalRepay, setTotalRepay] = useState(''); // kredi: bankanın toplam geri ödeme rakamı
+  const [loanFee, setLoanFee] = useState(''); // kredi: dosya masrafı, sigorta
   const [gunTurn, setGunTurn] = useState(''); // gün: senin sıran
   const [gunUnit, setGunUnit] = useState(''); // gün: '' = para, yoksa altın kodu (quarter, gram)
   const [gunQty, setGunQty] = useState('1');
@@ -138,6 +140,8 @@ export default function Home() {
   // Bu ay görünümünde geçen aydan kalmış onaylanmamış taksitler de en üstte (gecikmiş)
   const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.date.startsWith(prevYm) && x.inst && isPending(x)) : [];
   const pendExp = [...overdue, ...expItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Geçen aydan kalıp bu ay ödenen taksitler: Ödendi'de görünür (tutarı geçen ayın giderinde sayılı)
+  const latePaid: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.paid && x.paidOn?.startsWith(cur) && x.date < `${cur}-01`) : [];
   const pendInc = incItems.filter(isPending).sort((a, b) => (a.date < b.date ? -1 : 1));
   // Ödenmişlerde kart ödemeleri tek grup kartında
   const cardPayItems = expItems.filter((x) => x.cat === 'card_old' && !isPending(x));
@@ -267,6 +271,8 @@ export default function Home() {
     setInvName('');
     setInvRate('');
     setPrincipal('');
+    setTotalRepay('');
+    setLoanFee('');
     setGunTurn('');
     setGunUnit('');
     setGunQty('1');
@@ -434,7 +440,13 @@ export default function Home() {
           if (isFinite(fee) && fee > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${tg} ${L('organizasyon ücreti', 'organisation fee')}`, amount: fee, date: today() });
         } else {
           const pr = parseNum(principal, lang);
-          addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}) }, total, at);
+          const tr = parseNum(totalRepay, lang);
+          const fe = parseNum(loanFee, lang);
+          addLoan(
+            { type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}), ...(isFinite(tr) && tr > 0 ? { totalRepay: tr } : {}), ...(isFinite(fe) && fe > 0 ? { fee: fe } : {}) },
+            total,
+            at
+          );
         }
         const k0 = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
@@ -655,7 +667,7 @@ export default function Home() {
       return;
     }
     if (item.virtual && item.rid) payRec(item.rid, item.date);
-    else updateTx(item.id, { paid: true });
+    else updateTx(item.id, { paid: true, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
@@ -782,6 +794,7 @@ export default function Home() {
           <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={1}>
             {dateLabel}
             {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
+            {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
             {!pend ? ` · %${share}` : ''}
             {icon ? ' ' + icon.trim() : ''}
             {item.pay ? ' 💳' : ''}
@@ -965,6 +978,7 @@ export default function Home() {
                 <Text style={s.secHead}>{L('Ödendi', 'Paid')} · {num(expItems.filter((x) => !x.fromPlan && !isPending(x)).reduce((n, x) => n + x.amount, 0))}</Text>
               </>
             ) : null}
+            {latePaid.map(card)}
             {paidExpCards.map(card)}
           </View>
         </View>
@@ -1245,15 +1259,25 @@ export default function Home() {
                       <>
                         <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
                         <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
-                        <Text style={s.fieldLabel}>{L('Çekilen tutar (isteğe bağlı)', 'Amount borrowed (optional)')}</Text>
-                        <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" placeholder="100000" />
-                        <Text style={s.note}>{L('Yazarsan krediye toplam ne kadar faiz ödediğini görürsün.', 'Shows how much interest you pay in total.')}</Text>
+                        <View style={s.chips}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={s.fieldLabel}>{L('Çekilen tutar', 'Borrowed')}</Text>
+                            <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" placeholder="805000" />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={s.fieldLabel}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
+                            <TextInput style={s.input} value={totalRepay} onChangeText={setTotalRepay} keyboardType="decimal-pad" placeholder="1380830" />
+                          </View>
+                        </View>
+                        <Text style={s.fieldLabel}>{L('Kredi masrafı (dosya, sigorta; varsa)', 'Fees (if any)')}</Text>
+                        <TextInput style={s.input} value={loanFee} onChangeText={setLoanFee} keyboardType="decimal-pad" placeholder="0" />
+                        <Text style={s.note}>{L('İsteğe bağlı; yazarsan faizi ve toplam maliyeti görürsün. Toplam geri ödemeyi bankanın ödeme planından yaz.', 'Optional; shows interest and total cost.')}</Text>
                       </>
                     )
                   )}
                   <Text style={s.fieldLabel}>{isGun ? L('Kaç kişisiniz', 'Members') : L('Toplam taksit', 'Total installments')}</Text>
                   <View style={[s.chips, { marginBottom: 6 }]}>
-                    {(isAdvance ? [3, 6, 9, 12] : isFinance ? [60, 84, 96, 120] : isGun ? [3, 4, 5, 10] : [12, 24, 36, 48]).map((k) => (
+                    {(isAdvance ? [3, 6, 9, 12] : isFinance ? [60, 84, 96, 120] : isGun ? [3, 4, 5, 10] : [12, 24, 36, 60, 120]).map((k) => (
                       <TouchableOpacity key={k} style={[s.chip, loanN === String(k) && s.chipOn]} onPress={() => setLoanN(String(k))}>
                         <Text style={[s.chipText, loanN === String(k) && s.chipTextOn]}>{k}</Text>
                       </TouchableOpacity>

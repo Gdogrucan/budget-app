@@ -28,7 +28,9 @@ export type Tx = {
   ts?: number; // giriliş zamanı (banka kartı bakiyesi için)
   assetId?: string; // yatırım gideri: Yatırım ekranındaki bağlı varlık
   principal?: number; // kredi: çekilen tutar (maliyet hesabı için, gruptaki bütün taksitlerde aynı)
-  fee?: number; // finansman: organizasyon ücreti (maliyete eklenir)
+  fee?: number; // kredi masrafı / organizasyon ücreti (maliyete eklenir)
+  totalRepay?: number; // bankanın söylediği toplam geri ödeme (taksitler toplamı)
+  paidOn?: string; // geçmiş aydan kalan taksit hangi gün ödendi
   late?: number; // kredi: gecikmedeki taksit sayısı (gruptaki bütün taksitlerde aynı)
   closeOf?: string; // erken kapama ödemesi: hangi kredi grubunu kapattı
   snap?: { n: number; minI: number; first: string; monthly: number; principal?: number; fee?: number }; // kapama anında kredinin özeti (taksit kaydı kalmasa da arşivde görünsün)
@@ -161,7 +163,7 @@ type Ctx = {
   sellAsset: (id: string, qty: number, sale: { sellPrice: number; sellCur: string; sellDate: string }, income: Omit<Tx, 'id' | 'by'> | null) => void;
   removeSold: (id: string) => void;
   depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
-  setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number }) => void;
+  setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number; totalRepay?: number }) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;

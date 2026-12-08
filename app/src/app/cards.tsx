@@ -29,6 +29,8 @@ export default function Cards() {
   const [loanAmt, setLoanAmt] = useState('');
   const [loanDay, setLoanDay] = useState('');
   const [loanPrin, setLoanPrin] = useState(''); // çekilen tutar
+  const [loanTot, setLoanTot] = useState(''); // toplam geri ödeme (banka)
+  const [loanFeeS, setLoanFeeS] = useState(''); // masraf
   const [loanErr, setLoanErr] = useState('');
   const cur = data.currency;
   // Kartın içindeki küçük kutular için kuruşsuz
@@ -88,20 +90,28 @@ export default function Cards() {
 
   const numTxt = (n: number) => (lang === 'tr' ? String(n).replace('.', ',') : String(n));
 
-  // Kredi maliyeti: toplam geri ödeme (uygulamadan önce ödenmiş taksitler ilk kayıtlı taksitle aynı sayılır)
-  // ve taksitlerden bulunan yıllık maliyet oranı (bankaların 'yıllık maliyet oranı' ile aynı mantık)
-  function loanCost(g: string, principal: number) {
-    const grp = data.txs.filter((t) => t.inst?.g === g).sort((a, b) => (a.inst!.i - b.inst!.i));
+  // Kredi özeti: bankanın toplam geri ödemesi yazıldıysa o esas alınır (girilmemiş eski taksitler aradaki farkı taşır).
+  // Faiz = toplam geri ödeme − çekilen; maliyet = faiz + masraf; yıllık oran taksitlerden (bankaların yıllık maliyet oranı mantığı).
+  function loanCost(g: string, principal: number, totalRepay?: number, fee0?: number) {
+    const grp = data.txs.filter((t) => t.inst?.g === g).sort((a, b) => a.inst!.i - b.inst!.i);
     if (!grp.length || !(principal > 0)) return undefined;
     const n = grp[0].inst!.n;
+    const minI = grp[0].inst!.i;
     const byI = new Map(grp.map((t) => [t.inst!.i, t.amount]));
     const pays = Array.from({ length: n }, (_, k) => byI.get(k + 1) ?? grp[0].amount);
-    const fee = grp[0].fee ?? 0;
-    const total = pays.reduce((a, b) => a + b, 0) + fee;
-    // Organizasyon ücreti peşin ödenir: alınan para ondan düşülmüş sayılır
+    const computed = pays.reduce((a, b) => a + b, 0);
+    const instTotal = totalRepay && totalRepay > 0 ? totalRepay : computed;
+    // Banka rakamıyla fark varsa (ör. ilk taksit farklıydı) girilmemiş eski taksitlere dağıt
+    const diff = instTotal - computed;
+    if (Math.abs(diff) > 0.01) {
+      const early = minI > 1 ? minI - 1 : 1;
+      for (let k = 0; k < early; k++) pays[k] += diff / early;
+    }
+    const fee = fee0 ?? grp[0].fee ?? 0;
+    const interest = instTotal - principal;
     const pv = (r: number) => pays.reduce((sum, p, k) => sum + p / Math.pow(1 + r, k + 1), 0) + fee;
     let yearly: number | undefined;
-    if (total > principal) {
+    if (instTotal + fee > principal) {
       let lo = 0;
       let hi = 1;
       for (let k = 0; k < 80; k++) {
@@ -111,7 +121,10 @@ export default function Cards() {
       }
       yearly = Math.pow(1 + lo, 12) - 1;
     }
-    return { total, cost: total - principal, yearly };
+    const t0 = today();
+    const fut = grp.filter((t) => t.date >= t0);
+    const rest = fut.reduce((a, t) => a + t.amount, 0);
+    return { instTotal, fee, interest, totalCost: interest + fee, yearly, rest, left: fut.length, paid: instTotal - rest, total: instTotal + fee, cost: interest + fee };
   }
 
   function startAdd() {
@@ -315,6 +328,11 @@ export default function Cards() {
                   setLoanId(x.g);
                   setLoanAmt(String(x.monthly));
                   setLoanPrin(x.principal ? String(x.principal) : '');
+                  {
+                    const t0x = data.txs.find((t) => t.inst?.g === x.g);
+                    setLoanTot(t0x?.totalRepay ? String(t0x.totalRepay) : '');
+                    setLoanFeeS(t0x?.fee ? String(t0x.fee) : '');
+                  }
                   setLoanDay(x.next ? String(Number(x.next.slice(8, 10))) : '');
                   setLoanErr('');
                   setClosing(null);
@@ -329,7 +347,10 @@ export default function Cards() {
                       return <Text style={[s.loanV, pos >= 0 && { color: '#1e8449' }]}>{(pos >= 0 ? L('alacak ', 'owed ') : L('borç ', 'owe ')) + money(Math.abs(pos), cur)}</Text>;
                     })()
                   ) : (
-                    <Text style={s.loanV}>{money(x.rest + x.late * x.monthly, cur)}</Text>
+                    <Text style={s.loanV}>
+                      <Text style={s.loanSub}>{L('kalan ', 'left ')}</Text>
+                      {money(x.rest + x.late * x.monthly, cur)}
+                    </Text>
                   )}
                 </View>
                 <Text style={s.loanSub} numberOfLines={1}>
@@ -481,9 +502,13 @@ export default function Cards() {
                 if (!isFinite(amt) || amt <= 0) return setLoanErr(L('Geçerli bir taksit tutarı yaz', 'Enter a valid installment'));
                 if (!Number.isInteger(day) || day < 1 || day > 31) return setLoanErr(L('Ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
                 const pr = loanPrin.trim() ? parseNum(loanPrin, lang) : undefined;
+                const tr = loanTot.trim() ? parseNum(loanTot, lang) : undefined;
+                const fe = loanFeeS.trim() ? parseNum(loanFeeS, lang) : undefined;
                 if (pr !== undefined && !(pr > 0)) return setLoanErr(L('Çekilen tutarı doğru yaz', 'Enter the amount borrowed'));
+                if (tr !== undefined && !(tr > 0)) return setLoanErr(L('Toplam geri ödemeyi doğru yaz', 'Enter the total repayment'));
+                if (fe !== undefined && !(fe >= 0)) return setLoanErr(L('Masrafı doğru yaz', 'Enter the fees'));
                 updateLoan(x.g, { amount: amt, day });
-                setLoanMeta(x.g, { principal: pr });
+                setLoanMeta(x.g, { principal: pr, totalRepay: tr, fee: fe });
                 setLoanId(null);
               };
               return (
@@ -542,19 +567,37 @@ export default function Cards() {
                   {x.cat === 'gun' ? null : (
                   <>
                   <Text style={s.label}>{x.advance ? L('Çekilen nakit', 'Cash received') : x.cat === 'finance' ? L('Finansman tutarı', 'Financing amount') : L('Çekilen tutar', 'Amount borrowed')}</Text>
-                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" placeholder={L('ör. 100000', 'e.g. 100000')} />
+                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" placeholder={L('ör. 805000', 'e.g. 100000')} />
+                  <View style={s.chips}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.label}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
+                      <TextInput style={s.input} value={loanTot} onChangeText={setLoanTot} keyboardType="decimal-pad" placeholder={L('ödeme planından', 'from the schedule')} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.label}>{x.cat === 'finance' ? L('Organizasyon ücreti', 'Organisation fee') : L('Masraf (varsa)', 'Fees (if any)')}</Text>
+                      <TextInput style={s.input} value={loanFeeS} onChangeText={setLoanFeeS} keyboardType="decimal-pad" placeholder="0" />
+                    </View>
+                  </View>
                   {(() => {
                     const pr = parseNum(loanPrin, lang);
-                    const c = pr > 0 ? loanCost(x.g, pr) : undefined;
-                    if (!c) return <Text style={s.small2}>{L('Yazarsan toplam faizini ve yıllık maliyetini görürsün.', 'Shows total interest and yearly cost.')}</Text>;
+                    const tr = loanTot.trim() ? parseNum(loanTot, lang) : undefined;
+                    const fe = loanFeeS.trim() ? parseNum(loanFeeS, lang) : undefined;
+                    const c = pr > 0 ? loanCost(x.g, pr, tr, fe) : undefined;
+                    if (!c) return <Text style={s.small2}>{L('Çekilen tutarı yazarsan faizini, ödediğini ve kalanını görürsün.', 'Enter the amount borrowed to see interest, paid and remaining.')}</Text>;
+                    const pc = (v: number) => (lang === 'tr' ? `%${Math.round((v / pr) * 100)}` : `${Math.round((v / pr) * 100)}%`);
                     return (
                       <View style={s.costBox}>
                         <Text style={s.small2}>
-                          {L('Çekilen', 'Borrowed')} {money(pr, cur)} · {L('Toplam geri ödeme', 'Total repaid')} {money(c.total, cur)}
+                          {L('Çekilen', 'Borrowed')} {money(pr, cur)} · {L('Toplam geri ödeme', 'Total repayment')} {money(c.instTotal, cur)}
+                          {tr ? '' : L(' (taksitlerden hesaplandı)', ' (from installments)')}
                         </Text>
                         <Text style={s.costV}>
-                          {L('Kredi maliyeti', 'Cost of loan')} {money(c.cost, cur)} ({lang === 'tr' ? `%${Math.round((c.cost / pr) * 100)}` : `${Math.round((c.cost / pr) * 100)}%`})
-                          {c.yearly !== undefined ? L(` · yıllık ~%${Math.round(c.yearly * 100)}`, ` · ~${Math.round(c.yearly * 100)}%/yr`) : ''}
+                          {L('Faiz', 'Interest')} {money(c.interest, cur)} ({pc(c.interest)})
+                          {c.fee ? ` + ${L('masraf', 'fees')} ${money(c.fee, cur)} = ${money(c.totalCost, cur)}` : ''}
+                          {c.yearly !== undefined ? L(` · yıllık ~%${Math.round(c.yearly * 1000) / 10}`, ` · ~${Math.round(c.yearly * 1000) / 10}%/yr`) : ''}
+                        </Text>
+                        <Text style={s.small2}>
+                          {L('Ödenen', 'Paid')} {money(c.paid, cur)} · {L(`Kalan ${c.left} taksit`, `${c.left} left`)} {money(c.rest, cur)}
                         </Text>
                       </View>
                     );
