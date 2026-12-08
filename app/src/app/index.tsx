@@ -209,7 +209,11 @@ export default function Home() {
   const isAdvance = cat === 'advance';
   const isFinance = cat === 'finance';
   const isGun = cat === 'gun';
+  // Kart / Kredi'den gelindiyse form kapanınca oraya geri dönülür
+  const [backTo, setBackTo] = useState('');
   const invMode = modal === 'expense' && !edit && !loanMode && groupOf(cat) === 'save';
+  // Kart / Kredi'den açılan kredi formu: sadece krediye ait alanlar (kategori, ödeme şekli, belge gizli)
+  const dedicated = loanMode && backTo !== '';
 
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
   const params = useLocalSearchParams<{ add?: string }>();
@@ -220,8 +224,7 @@ export default function Home() {
     setBackTo('/cards');
     router.setParams({ add: '' });
   }, [loaded, params.add]);
-  // Kart / Kredi'den gelindiyse form kapanınca oraya geri dönülür
-  const [backTo, setBackTo] = useState('');
+
   const creditCards = data.cards.filter((c) => c.kind === 'credit');
   // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
@@ -996,20 +999,20 @@ export default function Home() {
           <View style={s.sheet}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={s.sheetTitle}>
-                {modal ? t('form.' + modal) : ''}
+                {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
                 {edit ? L(' · Düzenle', ' · Edit') : ''}
               </Text>
               <TextInput
                 style={s.input}
-                placeholder={t('form.amount')}
+                placeholder={dedicated ? (isGun ? L('Bir kişinin aylık payı', 'Monthly share') : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
                 keyboardType="decimal-pad"
                 value={amount}
                 onChangeText={setAmount}
                 autoFocus={!edit}
               />
 
-              <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>
-              {modal === 'income' ? (
+              {dedicated ? null : <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>}
+              {dedicated ? null : modal === 'income' ? (
                 <View style={s.chips}>
                   {INCOME_CATS.map((c) => (
                     <TouchableOpacity key={c.key} style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]} onPress={() => setCat(c.key)}>
@@ -1156,7 +1159,7 @@ export default function Home() {
                       ? L('Yukarıya bir kişinin aylık payını yaz. Sıran olmayan aylarda bu tutar sabit gider olur; sıran gelince diğerlerinin payı ((kişi − 1) × tutar) gelir olarak yazılır. Tur bitince yeniden başlıyorsa tur sayısını yaz.', 'Enter your monthly contribution. On your turn the payout (members × amount) is added as income.')
                       : isFinance
                       ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
-                      : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir. Dosya masrafı, sigorta gibi masrafları "Kredi masrafı" kaleminden ayrı gir.', 'Enter the monthly installment above. Remaining installments are added every month automatically. Enter fees and insurance separately under "Loan fees".')}
+                      : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir.', 'Enter the monthly installment above. Remaining installments are added every month automatically.')}
                   </Text>
                   {isAdvance ? (
                     <>
@@ -1414,7 +1417,7 @@ export default function Home() {
                     </Text>
                   ) : null}
 
-                  {payCards.length ? (
+                  {payCards.length && !dedicated ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <View style={s.chips}>
@@ -1496,7 +1499,7 @@ export default function Home() {
                   ) : null}
                 </>
               )}
-              {!edit?.virtual && !(repeat && !editRec) ? (
+              {!edit?.virtual && !(repeat && !editRec) && !dedicated ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Belge: fiş, fatura (isteğe bağlı)', 'Document: receipt, bill (optional)')}</Text>
                   {photo ? (
