@@ -998,25 +998,13 @@ export default function Home() {
         ) : null}
         <View style={s.card}>
           {/* Üst sıra: solda Harcanabilir, sağda Gider sütunuyla aynı hizada "Gelirin dağılımı" ve pasta */}
-          <View style={[s.row, { marginBottom: 14, alignItems: 'flex-start' }]}>
+          <View style={[s.row, { marginBottom: 8, alignItems: 'flex-start' }]}>
             <View style={s.half}>
               <Text style={s.label}>{t('home.remaining')}</Text>
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {leftText}
               </Text>
-              {debits.length && off === 0 ? (
-                <TouchableOpacity onPress={openBalances} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
-                  <Text style={s.cashLine} numberOfLines={2}>
-                    {L('Hesaplarda ', 'In accounts ')}
-                    <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
-                    {'\n'}
-                    {L('hepsini ödeyince ', 'after dues ')}
-                    <Text style={{ color: cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) < 0 ? '#ff6b6b' : '#7ee2a8', fontWeight: '800' }}>
-                      {num(cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0))}
-                    </Text>
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+
               {budgetLeft > 0 ? (
                 <Text style={s.budgetLeft} numberOfLines={1}>
                   {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
@@ -1050,12 +1038,7 @@ export default function Home() {
                     {num(income - pendIncSum)} · {num(pendIncSum)}
                   </Text>
                 </>
-              ) : (
-                <>
-                  <Text style={s.small}>{L('Sabit gelir', 'Fixed income')}</Text>
-                  <Text style={s.smallAmt}>{money(fixedInc, data.currency)}</Text>
-                </>
-              )}
+              ) : null}
               {carry !== 0 || openingSum !== 0 ? (
                 <TouchableOpacity onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
                   <Text style={s.small}>{L('Ay başında', 'Start of month')} {startOpen ? '▾' : '▸'}</Text>
@@ -1077,6 +1060,24 @@ export default function Home() {
               <Text style={s.smallAmt} numberOfLines={1}>
                 {num(expense - pendExpThis)} · <Text style={pendExpThis > 0 ? { color: '#FFD60A' } : undefined}>{num(pendExpThis)}</Text>
               </Text>
+              {debits.length && off === 0
+                ? (() => {
+                    // Hesaplardaki para, her şey ödenip beklenen gelirler gelince Harcanabilir'e eşit olmalı; değilse eksik kayıt var
+                    const after = cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) + pendIncSum;
+                    const diff = Math.round(after - left);
+                    const ok = Math.abs(diff) < 100;
+                    return (
+                      <TouchableOpacity style={s.cashBox} onPress={openBalances} activeOpacity={0.7}>
+                        <Text style={s.cashBoxT} numberOfLines={1}>
+                          🏦 {L('Hesaplarda', 'Accounts')} <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
+                        </Text>
+                        <Text style={[s.cashBoxS, !ok && { color: '#FFD60A' }]} numberOfLines={1}>
+                          {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('Harcanabilir ile tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark · kontrol et`, `${num(Math.abs(diff))} off · check`)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })()
+                : null}
 
             </View>
           </View>
@@ -1887,15 +1888,15 @@ const s = StyleSheet.create({
   tabText: { color: '#0B1F4B', fontSize: 14, fontWeight: '700' },
   tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
-  label: { color: '#aab6d6', fontSize: 13 },
+  label: { color: '#aab6d6', fontSize: 12 },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
   big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 4 },
   sub: { color: '#FFD60A', fontSize: 13 },
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
-  mid: { color: 'white', fontSize: 18, fontWeight: '600' },
-  small: { color: '#aab6d6', fontSize: 12, marginTop: 8 },
-  smallAmt: { color: '#dfe5f5', fontSize: 14, fontWeight: '600' },
+  mid: { color: 'white', fontSize: 15, fontWeight: '700' },
+  small: { color: '#aab6d6', fontSize: 11, marginTop: 6 },
+  smallAmt: { color: '#dfe5f5', fontSize: 13, fontWeight: '600' },
   addBtn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   addText: { color: 'white', fontWeight: '700', fontSize: 16 },
   budgetLeft: { color: '#FFD60A', fontSize: 12, marginTop: 2 },
@@ -1908,6 +1909,9 @@ const s = StyleSheet.create({
   loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
   subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
+  cashBox: { marginTop: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', borderRadius: 8, paddingVertical: 5, paddingHorizontal: 7 },
+  cashBoxT: { color: '#aab6d6', fontSize: 11 },
+  cashBoxS: { color: '#7ee2a8', fontSize: 10, marginTop: 1 },
   cashLine: { color: '#aab6d6', fontSize: 11, marginTop: 4, lineHeight: 15 },
   diffOpt: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 12, padding: 12, marginTop: 10 },
   diffOptT: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
