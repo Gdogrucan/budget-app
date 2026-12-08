@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
@@ -9,13 +10,16 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, catLabel, catColor, groupOf } from '../categories';
+import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, EXTRA_INCOME_CATS, OPENING_CAT, catLabel, catColor, groupOf } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines, amtOf } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
+import { KINDS, choices, isLive, isMoney } from '../assets';
+import { cachedPrices, autoExtras } from '../prices';
+import type { AssetKind, Asset } from '../store';
 
 function moneyShort(n: number, cur: string) {
   try {
@@ -29,7 +33,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -49,6 +53,13 @@ export default function Home() {
   const [deliver, setDeliver] = useState(''); // tasarruf finansmanı: kaçıncı taksitte teslim
   const [advCash, setAdvCash] = useState(''); // nakit avans: çekilen tutar (gelir olarak yazılır)
   const [instText, setInstText] = useState(''); // kart taksiti: elle yazılan sayı
+  // Yatırım gideri: ne alındı (Yatırım ekranına varlık olarak düşer)
+  const [invKind, setInvKind] = useState<AssetKind>('cash');
+  const [invCode, setInvCode] = useState('');
+  const [invQty, setInvQty] = useState('');
+  const [invName, setInvName] = useState('');
+  const [invRate, setInvRate] = useState('');
+  const [principal, setPrincipal] = useState(''); // kredi: çekilen tutar
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
@@ -101,7 +112,7 @@ export default function Home() {
   const carry = carryFor(data, target);
   const left = income + carry - expense;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
-  const fixedInc = incItems.filter((x) => x.rid).reduce((s, x) => s + x.amount, 0);
+  const fixedInc = incItems.filter((x) => x.rid && !EXTRA_INCOME_CATS.includes(x.cat ?? '')).reduce((s, x) => s + x.amount, 0);
   const fixedExp = computeSuggestion(items, data.plan).fixed;
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = lastDay - now.getDate() + 1;
@@ -116,9 +127,9 @@ export default function Home() {
     return MONTHS[lang][m];
   }
   const tabs = [
+    { off: -1, label: L('Geçen ay', 'Last month') },
     { off: 0, label: L('Bu ay', 'This month') },
     { off: 1, label: L('Gelecek ay', 'Next month') },
-    { off: 2, label: monthName(monthAdd(cur, 2)) },
   ];
 
   // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
@@ -147,6 +158,7 @@ export default function Home() {
   const loanMode = modal === 'expense' && LOAN_CATS.includes(cat) && !edit;
   const isAdvance = cat === 'advance';
   const isFinance = cat === 'finance';
+  const invMode = modal === 'expense' && !edit && !loanMode && groupOf(cat) === 'save';
 
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
   const params = useLocalSearchParams<{ add?: string }>();
@@ -176,6 +188,12 @@ export default function Home() {
     setModal(item.type);
   }
 
+  // Geçen ay ya da gelecek ay sekmesindeyken yeni kayıt o ayın tarihiyle açılır
+  function openNew(m: 'income' | 'expense') {
+    setDate(off === 0 ? today() : occurrenceOf(target, Number(today().slice(8, 10))));
+    setModal(m);
+  }
+
   function close() {
     setModal(null);
     setEdit(null);
@@ -196,6 +214,12 @@ export default function Home() {
     setAdvCash('');
     setOrgFee('');
     setDeliver('');
+    setInvKind('cash');
+    setInvCode('');
+    setInvQty('');
+    setInvName('');
+    setInvRate('');
+    setPrincipal('');
     setInstText('');
   }
 
@@ -319,9 +343,9 @@ export default function Home() {
         }
         if (isAdvance && advCard) {
           const bank = advCard.bank + (advCard.name ? ` ${advCard.name}` : '');
-          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id }, total, at);
-          // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
           const cash = parseNum(advCash, lang);
+          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}) }, total, at);
+          // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
           if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date });
         } else if (isFinance) {
           addLoan({ type: 'expense', title: catLabel('finance', lang), cat: 'finance', tag: tg, amount: n, date, pay: p, deliver: dlv }, total, at);
@@ -329,9 +353,10 @@ export default function Home() {
           const fee = parseNum(orgFee, lang);
           if (isFinite(fee) && fee > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${tg} ${L('organizasyon ücreti', 'organisation fee')}`, amount: fee, date: today() });
         } else {
-          addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p }, total, at);
+          const pr = parseNum(principal, lang);
+          addLoan({ type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}) }, total, at);
         }
-        const k0 = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
+        const k0 = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
         return;
@@ -349,16 +374,59 @@ export default function Home() {
           updateTx(edit.id, { title: cat ? catLabel(cat, lang) : edit.title, cat: cat || undefined, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(budget !== undefined ? { budget } : {}) });
           if (edit.photo && edit.photo !== photo) deleteReceipt(edit.photo);
           if (repeat && canRepeat && editRec) updateRec(editRec.id, { cat: c, tag: tg, amount: n, day: dayNum, pay: p });
+        } else if (invMode) {
+          const a = await investAsset(n, tg);
+          if (!a) return;
+          addAssetWithTx(a, { type: 'expense', title: catLabel(c, lang), cat: c, tag: tg || assetLabel(a), amount: n, date, nid, photo: photo || undefined, pay: p });
         } else {
           addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p });
         }
       }
-      const k = [0, 1, 2].find((i) => monthAdd(cur, i) === date.slice(0, 7));
+      const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
       if (k !== undefined) setOff(k);
       close();
     } catch (e) {
       setErr(String(e));
     }
+  }
+
+  function assetLabel(a: Omit<Asset, 'id' | 'by' | 'txId'>) {
+    const k = KINDS.find((x) => x.key === a.kind);
+    const c = choices(a.kind).find((x) => x.code === a.code);
+    return a.name || (c ? c[lang] : k ? k[lang] : '');
+  }
+  // Yatırım giderinden varlık: nakit/mevduatta adet = tutar; diğerlerinde birim fiyat = tutar / miktar
+  async function investAsset(n: number, tg: string): Promise<Omit<Asset, 'id' | 'by' | 'txId'> | null> {
+    const cur = data.currency;
+    if (isMoney(invKind)) {
+      const r = invRate.trim() ? parseNum(invRate, lang) : undefined;
+      if (r !== undefined && !(r >= 0 && r < 200)) {
+        setErr(L('Faiz oranını yüzde olarak yaz (ör. 42)', 'Enter the interest rate as a percent'));
+        return null;
+      }
+      const dep = invKind === 'deposit';
+      const nx = new Date(date + 'T12:00:00');
+      nx.setDate(nx.getDate() + 32);
+      const next = `${nx.getFullYear()}-${String(nx.getMonth() + 1).padStart(2, '0')}-${String(nx.getDate()).padStart(2, '0')}`;
+      return { kind: invKind, code: cur, name: invName.trim() || tg, qty: n, buy: 1, cur, date, usdRate: undefined, ...(dep ? { rate: r, term: 32, next } : {}) };
+    }
+    const q = invQty.trim() ? parseNum(invQty, lang) : isLive(invKind) ? NaN : 1;
+    if (!(q > 0) || !isFinite(q)) {
+      setErr(L('Kaç adet / gram aldığını yaz', 'Enter how many units you bought'));
+      return null;
+    }
+    const name = isLive(invKind) ? '' : invName.trim() || tg;
+    if (!isLive(invKind) && !name) {
+      setErr(L('Ne aldığını yaz (ör. THYAO, fon kodu)', 'Enter what you bought'));
+      return null;
+    }
+    const code = isLive(invKind) ? invCode || choices(invKind)[0]?.code || '' : '';
+    if (invKind === 'fx' && code === cur) {
+      setErr(L('Kendi para biriminle aynı dövizi seçemezsin', 'Pick a different currency'));
+      return null;
+    }
+    const a = { kind: invKind, code, name, qty: q, buy: n / q, cur, date };
+    return { ...a, ...autoExtras(a, cur, await cachedPrices(), data.assets) };
   }
 
   function stopRepeat(rid: string) {
@@ -394,6 +462,21 @@ export default function Home() {
         onYes: () => {
           deleteReceipt(item.photo);
           removeTxGroup(g);
+        },
+      });
+      return;
+    }
+    if (item.assetId && data.assets.some((a) => a.id === item.assetId)) {
+      const aid = item.assetId;
+      confirmAction({
+        title: L('Yatırım gideri silinsin mi?', 'Delete this investment expense?'),
+        message: L('Yatırım ekranındaki bağlı varlık da silinsin mi? İptal dersen sadece gider silinir, varlık kalır.', 'Delete the linked asset too? Cancel deletes only the expense.'),
+        yes: L('İkisini de sil', 'Delete both'),
+        no: L('Vazgeç', 'Cancel'),
+        onNo: { text: L('Sadece gideri sil', 'Only the expense'), run: () => removeTx(item.id) },
+        onYes: () => {
+          deleteReceipt(item.photo);
+          removeAssetAndTx(aid, item.id);
         },
       });
       return;
@@ -589,6 +672,11 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
+        {data.assets.some((a) => a.kind === 'deposit' && a.next && a.next <= today()) ? (
+          <TouchableOpacity style={s.depBanner} onPress={() => router.navigate('/invest')}>
+            <Text style={s.depBannerText}>🏦 {L('Mevduat faizi geldi mi? Yatırım ekranında onayla →', 'Deposit interest due? Confirm in Investments →')}</Text>
+          </TouchableOpacity>
+        ) : null}
         <View style={s.card}>
           {/* Üst sıra: solda Harcanabilir, sağda Gider sütunuyla aynı hizada "Gelirin dağılımı" ve pasta */}
           <View style={[s.row, { marginBottom: 14, alignItems: 'flex-start' }]}>
@@ -642,10 +730,10 @@ export default function Home() {
         </View>
 
         <View style={[s.row, { marginTop: 14 }]}>
-          <TouchableOpacity style={[s.addBtn, { backgroundColor: '#2e9e5b' }]} onPress={() => setModal('income')}>
+          <TouchableOpacity style={[s.addBtn, { backgroundColor: '#2e9e5b' }]} onPress={() => openNew('income')}>
             <Text style={s.addText}>{t('home.addIncome')}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => setModal('expense')}>
+          <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => openNew('expense')}>
             <Text style={s.addText}>{t('home.addExpense')}</Text>
           </TouchableOpacity>
         </View>
@@ -780,6 +868,58 @@ export default function Home() {
                 </>
               )}
 
+              {invMode ? (
+                <View style={s.loanBox}>
+                  <Text style={s.loanHint}>{L('Ne aldın? Yatırım ekranına da eklenir; orada değeri ve kâr/zararı izlenir.', 'What did you buy? It is also added to the Investments tab.')}</Text>
+                  <View style={s.chips}>
+                    {KINDS.map((k) => (
+                      <TouchableOpacity key={k.key} style={[s.chip, invKind === k.key && { backgroundColor: k.color }]} onPress={() => { setInvKind(k.key); setInvCode(choices(k.key)[0]?.code ?? ''); }}>
+                        <Text style={[s.chipText, invKind === k.key && s.chipTextOn]}>{k[lang]}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {isLive(invKind) ? (
+                    <View style={[s.chips, { marginTop: 8 }]}>
+                      {choices(invKind).filter((c) => !(invKind === 'fx' && c.code === data.currency)).map((c) => {
+                        const on = (invCode || choices(invKind)[0]?.code) === c.code;
+                        return (
+                          <TouchableOpacity key={c.code} style={[s.chip, on && s.chipOn]} onPress={() => setInvCode(c.code)}>
+                            <Text style={[s.chipText, on && s.chipTextOn]}>{c[lang]}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={s.fieldLabel}>{isMoney(invKind) ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Ne aldın', 'What')}</Text>
+                      <TextInput style={s.input} value={invName} onChangeText={setInvName} placeholder={isMoney(invKind) ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu', 'e.g. ticker, fund')} maxLength={30} />
+                    </>
+                  )}
+                  {isMoney(invKind) ? (
+                    invKind === 'deposit' ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Yıllık net faiz % (isteğe bağlı)', 'Yearly net rate % (optional)')}</Text>
+                        <TextInput style={s.input} value={invRate} onChangeText={setInvRate} keyboardType="decimal-pad" placeholder="40" maxLength={6} />
+                      </>
+                    ) : null
+                  ) : (
+                    <>
+                      <Text style={s.fieldLabel}>{invKind === 'gold' ? L('Kaç adet / gram', 'How many') : L('Miktar', 'Quantity')}</Text>
+                      <TextInput style={s.input} value={invQty} onChangeText={setInvQty} keyboardType="decimal-pad" placeholder={isLive(invKind) ? '10' : '1'} />
+                      {(() => {
+                        const n = parseNum(amount, lang);
+                        const q = parseNum(invQty, lang);
+                        return n > 0 && q > 0 ? <Text style={s.note}>{L(`1 adet: ${money(n / q, data.currency)}`, `Per unit: ${money(n / q, data.currency)}`)}</Text> : null;
+                      })()}
+                    </>
+                  )}
+                </View>
+              ) : null}
+
+              {modal === 'income' && cat === OPENING_CAT ? (
+                <Text style={s.note}>{L('Uygulamaya yeni başladıysan elindeki parayı buraya yaz; geçmiş ayları tek tek girmen gerekmez. Harcanabilire eklenir, harcama önerisinin dağıtımına girmez.', 'New to the app? Enter the money you have now instead of entering past months. It adds to what you can spend but is not split by the suggestion.')}</Text>
+              ) : null}
+
               {loanMode ? (
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>
@@ -834,6 +974,9 @@ export default function Home() {
                       <>
                         <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
                         <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                        <Text style={s.fieldLabel}>{L('Çekilen tutar (isteğe bağlı)', 'Amount borrowed (optional)')}</Text>
+                        <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" placeholder="100000" />
+                        <Text style={s.note}>{L('Yazarsan krediye toplam ne kadar faiz ödediğini görürsün.', 'Shows how much interest you pay in total.')}</Text>
                       </>
                     )
                   )}
@@ -1205,6 +1348,8 @@ const s = StyleSheet.create({
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
   colTotal: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   empty: { color: '#7a859f', marginTop: 4 },
+  depBanner: { backgroundColor: '#fff8db', borderWidth: 1, borderColor: '#f1c40f', borderRadius: 10, padding: 10, marginBottom: 10 },
+  depBannerText: { color: '#0B1F4B', fontWeight: '700', fontSize: 13 },
   cItem: { backgroundColor: 'white', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 9, marginBottom: 6, borderLeftWidth: 5, borderLeftColor: '#95a5a6' },
   cBig: { backgroundColor: '#fff1e0' },
   cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -1232,7 +1377,7 @@ const s = StyleSheet.create({
   cMeta: { fontSize: 11, color: '#7a859f', flex: 1 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 10, fontSize: 16 },
   fieldLabel: { fontSize: 13, color: '#7a859f', marginTop: 16 },

@@ -5,6 +5,7 @@ export const INCOME_CATS: CatDef[] = [
   { key: 'rent_in', en: 'Rent income', tr: 'Kira' },
   { key: 'side', en: 'Side income', tr: 'Ek gelir' },
   { key: 'invest_in', en: 'Investment return', tr: 'Yatırım getirisi' },
+  { key: 'opening', en: 'Opening balance', tr: 'Devreden para' },
   { key: 'other', en: 'Other', tr: 'Diğer' },
 ];
 
@@ -15,7 +16,7 @@ export const GROUPS: Group[] = [
   { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'finance', 'bills', 'subs', 'education', 'loan_fee'], subRequired: true },
   { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
   { key: 'joy', tr: 'Keyif', en: 'Leisure', color: '#e84393', subs: ['travel', 'leisure', 'fun', 'dining'] },
-  { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: ['savings', 'invest'] },
+  { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: [] },
   { key: 'other', tr: 'Diğer', en: 'Other', color: '#95a5a6', subs: [] },
 ];
 
@@ -26,6 +27,7 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'advance', en: 'Cash advance', tr: 'Nakit avans' },
   { key: 'finance', en: 'Savings finance', tr: 'Tasarruf finansmanı' },
   { key: 'advance_in', en: 'Cash advance', tr: 'Nakit avans' }, // gelir tarafı: çekilen nakit (formda seçilmez)
+  { key: 'invest_sale', en: 'Investment sale', tr: 'Yatırım satışı' }, // gelir tarafı: varlık satışı (formda seçilmez)
   { key: 'bills', en: 'Bills', tr: 'Faturalar' },
   { key: 'subs', en: 'Subscriptions', tr: 'Abonelikler' },
   { key: 'education', en: 'Education', tr: 'Eğitim' },
@@ -60,6 +62,10 @@ export const PLAN_CATS = ['life', 'joy', 'save'];
 // Sabit gider türleri: tutarı ve vadesi belli, kaçınılmaz ödemeler. Sadece bunlarda 'Her ay tekrarla' çıkar.
 export const FIXED_CATS = ['housing', 'bills', 'subs', 'debt', 'advance', 'finance', 'education'];
 // Taksitleri kendiliğinden gelen borçlar (kredi, kredi kartından nakit avans)
+// Yatırım getirisi ve satışı tekrarlansa bile ekstra gelir sayılır (faizin çoğu enflasyon karşılığı, hepsi harcanmasın)
+export const EXTRA_INCOME_CATS = ['invest_in', 'invest_sale'];
+// Devreden para: uygulamaya yeni başlayanın elindeki para; harcanabilire girer ama öneri dağıtımına girmez
+export const OPENING_CAT = 'opening';
 export const LOAN_CATS = ['debt', 'advance', 'finance'];
 // Tasarruf finansmanı (faizsiz ev/araç edindirme) firmaları: hızlı seçim, listede yoksa elle yazılır
 export const FINANCE_PRESETS = ['Eminevim', 'Katılımevim', 'Fuzulev', 'Birevim'];

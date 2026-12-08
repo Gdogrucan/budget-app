@@ -3,6 +3,8 @@ import type { Asset, AssetKind } from './store';
 type Choice = { code: string; tr: string; en: string };
 
 export const KINDS: { key: AssetKind; tr: string; en: string; color: string }[] = [
+  { key: 'cash', tr: 'Nakit birikim', en: 'Cash savings', color: '#16a085' },
+  { key: 'deposit', tr: 'Mevduat', en: 'Deposit', color: '#1e8449' },
   { key: 'gold', tr: 'Altın', en: 'Gold', color: '#d4a017' },
   { key: 'fx', tr: 'Döviz', en: 'Currency', color: '#2e9e5b' },
   { key: 'crypto', tr: 'Kripto', en: 'Crypto', color: '#f7931a' },
@@ -51,7 +53,15 @@ export function choices(kind: AssetKind): Choice[] {
 export function isLive(kind: AssetKind) {
   return choices(kind).length > 0;
 }
+// Nakit ve mevduatta adet = tutar, birim fiyat 1 (para biriminde)
+export function isMoney(kind: AssetKind) {
+  return kind === 'cash' || kind === 'deposit';
+}
 export function assetName(a: Pick<Asset, 'kind' | 'code' | 'name'>, lang: 'tr' | 'en') {
+  if (isMoney(a.kind)) {
+    const k = KINDS.find((x) => x.key === a.kind)!;
+    return a.name ? `${k[lang]} · ${a.name}` : k[lang];
+  }
   const c = choices(a.kind).find((x) => x.code === a.code);
   if (!c) return a.name;
   return a.kind === 'gold' && lang === 'tr' && !c.tr.includes('Gram') ? `${c.tr} altın` : c[lang];

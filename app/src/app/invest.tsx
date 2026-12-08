@@ -1,24 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, RefreshControl, Linking } from 'react-native';
+import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, today, showDate, parseNum, numText } from '../store';
-import type { Asset, AssetKind } from '../store';
+import type { Asset, AssetKind, Tx } from '../store';
 import { confirmAction } from '../confirm';
 import { DateField } from '../DateField';
-import { KINDS, assetName, choices, isLive } from '../assets';
-import { cachedPrices, convert, refreshPrices, unitPrice } from '../prices';
+import { KINDS, assetName, choices, isLive, isMoney } from '../assets';
+import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, unitPrice, usdRateOn } from '../prices';
 import type { Prices } from '../prices';
+import { catLabel, LOAN_CATS } from '../categories';
+import { cardStat } from '../cards';
 
 const GREEN = '#2e9e5b';
 const RED = '#c0392b';
+const TERMS = [32, 92, 181, 365];
+
+function addDays(iso: string, n: number) {
+  const d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function daysBetween(a: string, b: string) {
+  return Math.round((new Date(b + 'T12:00:00').getTime() - new Date(a + 'T12:00:00').getTime()) / 86400000);
+}
+// Mevduat: bir vadede gelecek tahmini net faiz
+function depositEstimate(a: Pick<Asset, 'qty' | 'rate' | 'term'>) {
+  if (!a.rate) return 0;
+  return Math.round((a.qty * a.rate * (a.term ?? 32)) / 365) / 100;
+}
 
 export default function Invest() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, loaded, addAsset, updateAsset, removeAsset } = useStore();
+  const { data, loaded, updateAsset, addAssetWithTx, removeAssetAndTx, sellAsset, removeSold, depositPaid } = useStore();
   const { assets, currency } = data;
 
   const [prices, setPrices] = useState<Prices>({});
@@ -45,6 +64,20 @@ export default function Invest() {
     }, [loaded, refresh])
   );
 
+  // Alış günü kuru olmayan varlıklar için geçmiş kur bir kez çekilir (dolar bazında getiri)
+  const tried = useRef(new Set<string>());
+  useEffect(() => {
+    if (!loaded) return;
+    for (const a of assets) {
+      if (a.usdRate !== undefined || tried.current.has(a.id)) continue;
+      tried.current.add(a.id);
+      usdRateOn(a.date, a.cur).then((r) => {
+        if (r) updateAsset(a.id, { usdRate: r });
+      });
+    }
+  }, [loaded, assets]);
+
+  // ---------- Ekle / düzenle formu ----------
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Asset | null>(null);
   const [kind, setKind] = useState<AssetKind>('gold');
@@ -53,17 +86,30 @@ export default function Invest() {
   const [qty, setQty] = useState('');
   const [buy, setBuy] = useState('');
   const [manual, setManual] = useState('');
-  const [buyCur, setBuyCur] = useState(''); // alış hangi parayla yapıldı (ör. doları TL ile)
+  const [buyCur, setBuyCur] = useState('');
   const [date, setDate] = useState(today());
+  const [prem, setPrem] = useState(''); // altın: kuyumcu farkı %
+  const [rate, setRate] = useState(''); // mevduat: yıllık net faiz %
+  const [term, setTerm] = useState(32);
+  const [next, setNext] = useState('');
+  const [toBudget, setToBudget] = useState(true);
   const [err, setErr] = useState('');
-  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date, buyCur]);
+  useEffect(() => setErr(''), [kind, code, name, qty, buy, manual, date, buyCur, prem, rate]);
 
-  // Doviz alırken aynı para olamaz: USD uygulamasında dolar varsayılan olarak TL ile alınmış sayılır
+  const moneyKind = isMoney(kind);
+  // Döviz alırken aynı para olamaz: USD uygulamasında dolar varsayılan olarak TL ile alınmış sayılır
   const sameAsAsset = (c: string) => kind === 'fx' && code === c;
   const formCur = buyCur || (edit ? edit.cur : sameAsAsset(currency) ? (currency === 'TRY' ? 'USD' : 'TRY') : currency);
   const curChoices = Array.from(new Set([currency, 'TRY', 'USD', 'EUR'])).filter((c) => !sameAsAsset(c));
   const qtyN = parseNum(qty, lang);
-  const buyN = parseNum(buy, lang);
+  const buyN = moneyKind ? 1 : parseNum(buy, lang);
+  // Alış bu ay ya da geçen aydaysa gidere yazmak doğal; daha eskiyse eski birikimdir
+  const recentBuy = date.slice(0, 7) >= addDays(today(), -40).slice(0, 7);
+
+  // Yakın tarihli altın alışında kuyumcu farkı otomatik
+  const spot = kind === 'gold' ? goldSpot(code, formCur, prices) : undefined;
+  const recent = Math.abs(daysBetween(date, today())) <= 3;
+  const autoPrem = !edit && kind === 'gold' && recent && spot && buyN > 0 ? buyN / spot - 1 : undefined;
 
   function show(a: Asset | null) {
     setEdit(a);
@@ -71,10 +117,15 @@ export default function Invest() {
     setCode(a?.code ?? 'gram');
     setName(a?.name ?? '');
     setQty(a ? numText(a.qty, lang) : '');
-    setBuy(a ? numText(a.buy, lang) : '');
+    setBuy(a && !isMoney(a.kind) ? numText(a.buy, lang) : '');
     setManual(a?.manual !== undefined ? numText(a.manual, lang) : '');
     setDate(a?.date ?? today());
     setBuyCur('');
+    setPrem(a?.prem !== undefined ? numText(Math.round(a.prem * 1000) / 10, lang) : '');
+    setRate(a?.rate !== undefined ? numText(a.rate, lang) : '');
+    setTerm(a?.term ?? 32);
+    setNext(a?.next ?? '');
+    setToBudget(true);
     setErr('');
     setOpen(true);
   }
@@ -85,59 +136,192 @@ export default function Invest() {
 
   function save() {
     const man = manual.trim() ? parseNum(manual, lang) : undefined;
-    if (!isLive(kind) && !name.trim()) return setErr(L('Varlığın adını yaz', 'Enter a name'));
-    if (!(qtyN > 0) || !isFinite(qtyN)) return setErr(L('Geçerli bir miktar yaz', 'Enter a valid quantity'));
+    if (!isLive(kind) && !moneyKind && !name.trim()) return setErr(L('Varlığın adını yaz', 'Enter a name'));
+    if (!(qtyN > 0) || !isFinite(qtyN)) return setErr(moneyKind ? L('Geçerli bir tutar yaz', 'Enter a valid amount') : L('Geçerli bir miktar yaz', 'Enter a valid quantity'));
     if (!(buyN > 0) || !isFinite(buyN)) return setErr(L('Geçerli bir alış fiyatı yaz', 'Enter a valid buy price'));
     if (sameAsAsset(formCur)) return setErr(L('Hangi parayla aldığını seç', 'Pick the currency you paid with'));
     if (man !== undefined && (!(man > 0) || !isFinite(man))) return setErr(L('Güncel fiyat geçersiz', 'Current price is not valid'));
-    const a = { kind, code, name: isLive(kind) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: man };
-    if (edit) updateAsset(edit.id, a);
-    else addAsset(a);
+    const premN = prem.trim() ? parseNum(prem, lang) : undefined;
+    if (premN !== undefined && !(premN > -20 && premN < 100)) return setErr(L('Kuyumcu farkını yüzde olarak yaz (ör. 6)', 'Enter the dealer premium as a percent'));
+    const rateN = rate.trim() ? parseNum(rate, lang) : undefined;
+    if (rateN !== undefined && !(rateN >= 0 && rateN < 200)) return setErr(L('Faiz oranını yüzde olarak yaz (ör. 40)', 'Enter the rate as a percent'));
+
+    const base = { kind, code: moneyKind ? formCur : code, name: isLive(kind) ? '' : name.trim(), qty: qtyN, buy: buyN, cur: formCur, date, manual: moneyKind ? undefined : man };
+    const dep = kind === 'deposit' ? { rate: rateN, term, next: next || addDays(date, term) } : {};
+    if (edit) {
+      const moved = edit.date !== date || edit.cur !== formCur;
+      updateAsset(edit.id, { ...base, ...dep, ...(kind === 'gold' ? { prem: premN !== undefined ? premN / 100 : undefined } : {}), ...(moved ? { usdRate: undefined } : {}) });
+      if (moved) tried.current.delete(edit.id);
+      setOpen(false);
+      return;
+    }
+    const extras = autoExtras(base, currency, prices, assets);
+    const a = { ...base, ...dep, ...extras, ...(premN !== undefined ? { prem: premN / 100 } : {}) };
+    let tx: Omit<Tx, 'id' | 'by' | 'assetId'> | null = null;
+    if (toBudget) {
+      const amt = convert(qtyN * buyN, formCur, currency, prices);
+      if (amt === undefined) return setErr(L('Kur alınamadı, gidere yazılamıyor. İnterneti kontrol et ya da "gider olarak yaz"ı kapat.', 'Exchange rate unavailable; turn off "add as expense" or retry.'));
+      tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date };
+    }
+    addAssetWithTx(a, tx);
     setOpen(false);
   }
 
   function remove(a: Asset) {
+    const linked = !!a.txId && data.txs.some((x) => x.id === a.txId);
     confirmAction({
       title: L('Varlık silinsin mi?', 'Delete this asset?'),
-      message: assetName(a, lang),
-      yes: L('Sil', 'Delete'),
+      message: linked
+        ? L(`${assetName(a, lang)}\n\nAna ekrandaki bağlı Yatırım gideri de silinsin mi? İptal dersen sadece varlık silinir.`, `${assetName(a, lang)}\n\nDelete the linked expense too? Cancel deletes only the asset.`)
+        : assetName(a, lang),
+      yes: linked ? L('İkisini de sil', 'Delete both') : L('Sil', 'Delete'),
       no: L('Vazgeç', 'Cancel'),
+      ...(linked
+        ? {
+            onNo: {
+              text: L('Sadece varlığı sil', 'Only the asset'),
+              run: () => {
+                removeAssetAndTx(a.id);
+                setOpen(false);
+              },
+            },
+          }
+        : {}),
       onYes: () => {
-        removeAsset(a.id);
+        removeAssetAndTx(a.id, linked ? a.txId : undefined);
         setOpen(false);
       },
     });
   }
 
+  // ---------- Satış ----------
+  const [selling, setSelling] = useState<Asset | null>(null);
+  const [sQty, setSQty] = useState('');
+  const [sPrice, setSPrice] = useState('');
+  const [sCur, setSCur] = useState('');
+  const [sDate, setSDate] = useState(today());
+  const [sIncome, setSIncome] = useState(true);
+  const [sErr, setSErr] = useState('');
+  function startSell(a: Asset) {
+    setOpen(false);
+    setSelling(a);
+    setSQty(numText(a.qty, lang));
+    const { price } = unitPrice(a, a.cur, prices);
+    setSPrice(!isMoney(a.kind) && price ? numText(Math.round(price * 100) / 100, lang) : '');
+    setSCur(a.cur);
+    setSDate(today());
+    setSIncome(true);
+    setSErr('');
+  }
+  const sm = selling ? isMoney(selling.kind) : false;
+  const sQtyN = parseNum(sQty, lang);
+  const sPriceN = sm ? 1 : parseNum(sPrice, lang);
+  function doSell() {
+    if (!selling) return;
+    if (!(sQtyN > 0) || sQtyN > selling.qty + 1e-9) return setSErr(L(`Miktar 0 ile ${numText(selling.qty, lang)} arasında olmalı`, `Quantity must be between 0 and ${selling.qty}`));
+    if (!(sPriceN > 0) || !isFinite(sPriceN)) return setSErr(L('Satış fiyatını yaz', 'Enter the sell price'));
+    if (selling.kind === 'fx' && sCur === selling.code) return setSErr(L('Hangi paraya sattığını seç', 'Pick the currency you sold for'));
+    let income: Omit<Tx, 'id' | 'by'> | null = null;
+    if (sIncome) {
+      const amt = convert(sQtyN * sPriceN, sCur, currency, prices);
+      if (amt === undefined) return setSErr(L('Kur alınamadı; "gelire yaz"ı kapat ya da sonra dene.', 'Exchange rate unavailable; turn off "add as income" or retry.'));
+      income = {
+        type: 'income',
+        title: catLabel('invest_sale', lang),
+        cat: 'invest_sale',
+        tag: `${assetName(selling, lang)} ${sm ? L('çekildi', 'withdrawn') : L('satışı', 'sale')}`,
+        amount: Math.round(amt * 100) / 100,
+        date: sDate,
+      };
+    }
+    sellAsset(selling.id, Math.min(sQtyN, selling.qty), { sellPrice: sPriceN, sellCur: sCur, sellDate: sDate }, income);
+    setSelling(null);
+  }
+
+  // ---------- Mevduat faizi geldi mi? ----------
+  const [depAmt, setDepAmt] = useState<Record<string, string>>({});
+  const due = assets.filter((a) => a.kind === 'deposit' && a.next && a.next <= today());
+  const [depErr, setDepErr] = useState('');
+  function depositAnswer(a: Asset, mode: 'income' | 'principal' | 'skip') {
+    setDepErr('');
+    const amt = parseNum(depAmt[a.id] ?? numText(depositEstimate(a), lang), lang);
+    if (mode !== 'skip' && !(amt > 0)) return setDepErr(L('Gelen faiz tutarını yaz', 'Enter the interest received'));
+    let income: Omit<Tx, 'id' | 'by'> | null = null;
+    if (mode === 'income') {
+      const v = convert(amt, a.cur, currency, prices);
+      if (v === undefined) return setDepErr(L('Kur alınamadı, sonra dene', 'Exchange rate unavailable, retry later'));
+      income = { type: 'income', title: catLabel('invest_in', lang), cat: 'invest_in', tag: `${assetName(a, lang)} ${L('faizi', 'interest')}`, amount: Math.round(v * 100) / 100, date: today() };
+    }
+    depositPaid(a.id, mode === 'skip' ? 0 : amt, mode, income);
+  }
+
+  // ---------- Hesaplar ----------
   const rows = assets.map((a) => {
     const { price, at } = unitPrice(a, currency, prices);
     const cost = convert(a.buy * a.qty, a.cur, currency, prices);
     const value = price === undefined ? undefined : price * a.qty;
-    return { a, price, at, cost, value };
+    // Dolar bazında: maliyet alış günü kuruyla, değer bugünkü kurla dolara çevrilir
+    const costUsd = a.usdRate ? (a.buy * a.qty) / a.usdRate : undefined;
+    const valueUsd = value === undefined ? undefined : convert(value, currency, 'USD', prices);
+    return { a, price, at, cost, value, costUsd, valueUsd };
   });
-  // Toplama yalnızca hem maliyeti hem güncel değeri bilinenler girer
   const known = rows.filter((r) => r.value !== undefined && r.cost !== undefined);
   const total = known.reduce((n, r) => n + (r.value ?? 0), 0);
   const cost = known.reduce((n, r) => n + (r.cost ?? 0), 0);
   const missing = rows.length - known.length;
+  const usdRows = rows.filter((r) => r.costUsd !== undefined && r.valueUsd !== undefined);
+  const usdCost = usdRows.reduce((n, r) => n + (r.costUsd ?? 0), 0);
+  const usdValue = usdRows.reduce((n, r) => n + (r.valueUsd ?? 0), 0);
 
-  function gain(value: number, base: number) {
+  // Dağılım: türlere göre güncel değer payı
+  const byKind = KINDS.map((k) => ({ k, v: known.filter((r) => r.a.kind === k.key).reduce((n, r) => n + (r.value ?? 0), 0) })).filter((x) => x.v > 0);
+  const tlLinked = known.filter((r) => isMoney(r.a.kind) && r.a.cur === 'TRY').reduce((n, r) => n + (r.value ?? 0), 0);
+
+  // Net durum: varlıklar − (kalan kredi/finansman taksitleri + kredi kartı borcu). Kartla ödenen nakit avans kart borcunda sayılır.
+  const t0 = today();
+  const creditIds = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
+  const loanDebt = data.txs.filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst && x.date >= t0 && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.amount, 0);
+  const cardDebt = data.cards.filter((c) => c.kind === 'credit').reduce((n, c) => n + Math.max(0, cardStat(data, c).used), 0);
+  const debt = loanDebt + cardDebt;
+
+  // Arşiv: kâr/zarar satışın para biriminde
+  const soldRows = data.sold.map((x) => {
+    const costSell = x.cur === x.sellCur ? x.buy * x.qty : convert(x.buy * x.qty, x.cur, x.sellCur, prices);
+    const got = x.sellPrice * x.qty;
+    const profit = costSell === undefined ? undefined : got - costSell;
+    const profitHome = profit === undefined ? undefined : convert(profit, x.sellCur, currency, prices);
+    return { x, costSell, got, profit, profitHome, approx: x.cur !== x.sellCur };
+  });
+  const realized = soldRows.reduce((n, r) => n + (r.profitHome ?? 0), 0);
+  const [showSold, setShowSold] = useState(false);
+
+  function pct(diff: number, base: number) {
+    const p = numText(Math.abs(Math.round((diff / base) * 1000) / 10), lang);
+    return lang === 'tr' ? `%${p}` : `${p}%`;
+  }
+  // İşaretli yüzde; sıfıra çok yakınsa işaretsiz %0
+  function spct(diff: number, base: number) {
+    if (Math.abs(diff / base) < 0.0005) return lang === 'tr' ? '%0' : '0%';
+    return (diff < 0 ? '-' : '+') + pct(diff, base);
+  }
+  function gain(value: number, base: number, cur = currency) {
     const diff = value - base;
-    const pct = numText(Math.abs(Math.round((diff / base) * 1000) / 10), lang);
     const sign = diff < 0 ? '-' : '+';
-    return `${sign}${money(Math.abs(diff), currency)} (${sign}${lang === 'tr' ? `%${pct}` : `${pct}%`})`;
+    return `${sign}${money(Math.abs(diff), cur)} (${sign}${pct(diff, base)})`;
   }
   function stamp(ms: number) {
     const d = new Date(ms);
     const p = (n: number) => String(n).padStart(2, '0');
     return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
+  const premText = (p: number) => (lang === 'tr' ? `%${numText(Math.round(p * 1000) / 10, lang)}` : `${Math.round(p * 1000) / 10}%`);
 
   const used = (k: AssetKind) => assets.some((a) => a.kind === k && a.manual === undefined);
   const sources = [
     used('gold') ? { label: 'Gold: xaus.com', url: 'https://xaus.com' } : null,
     used('crypto') ? { label: 'Powered by CoinGecko', url: 'https://www.coingecko.com' } : null,
     prices.fx ? { label: 'Rates By Exchange Rate API', url: 'https://www.exchangerate-api.com' } : null,
+    assets.some((a) => a.usdRate && a.cur !== 'USD') ? { label: 'Exchange rates: Frankfurter (frankfurter.dev)', url: 'https://frankfurter.dev' } : null,
   ].filter((x) => x !== null);
 
   return (
@@ -160,17 +344,43 @@ export default function Invest() {
         <View style={s.card}>
           <Text style={s.label}>{L('Güncel değer', 'Current value')}</Text>
           <Text style={s.big}>{money(total, currency)}</Text>
-          {cost > 0 ? (
-            <Text style={[s.gain, { color: total < cost ? '#ff8a80' : '#7ee2a8' }]}>{gain(total, cost)}</Text>
-          ) : null}
+          {cost > 0 ? <Text style={[s.gain, { color: total < cost ? '#ff8a80' : '#7ee2a8' }]}>{gain(total, cost)}</Text> : null}
           <Text style={s.label}>
             {L('Maliyet: ', 'Cost: ')}
             {money(cost, currency)}
+            {usdCost > 0 && currency !== 'USD'
+              ? L(`  ·  Dolar bazında ${spct(usdValue - usdCost, usdCost)}`, `  ·  In USD ${spct(usdValue - usdCost, usdCost)}`)
+              : ''}
           </Text>
+          {byKind.length > 0 && total > 0 ? (
+            <>
+              <View style={s.mix}>
+                {byKind.map(({ k, v }) => (
+                  <View key={k.key} style={{ flex: v / total, backgroundColor: k.color }} />
+                ))}
+              </View>
+              <Text style={s.mixText}>{byKind.map(({ k, v }) => `${k[lang]} ${pct(v, total)}`).join('  ·  ')}</Text>
+              {tlLinked > 0 ? <Text style={s.mixText}>{L(`TL nakit ve mevduat: ${pct(tlLinked, total)}`, `TRY cash & deposits: ${pct(tlLinked, total)}`)}</Text> : null}
+            </>
+          ) : null}
           {missing > 0 ? (
-            <Text style={s.warn}>
-              {L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}
-            </Text>
+            <Text style={s.warn}>{L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}</Text>
+          ) : null}
+          {debt > 0 || total > 0 ? (
+            <View style={s.net}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>{L('Net durum', 'Net worth')}</Text>
+                {debt > 0 ? (
+                  <Text style={s.netSub}>
+                    {L('Varlık', 'Assets')} {money(total, currency)}
+                    {'\n'}− {L('Borç', 'Debt')} {money(debt, currency)}
+                  </Text>
+                ) : (
+                  <Text style={s.netSub}>{L('Borç yok', 'No debt')}</Text>
+                )}
+              </View>
+              <Text style={[s.netV, total - debt < 0 && { color: '#ff8a80' }]}>{money(total - debt, currency)}</Text>
+            </View>
           ) : null}
         </View>
 
@@ -184,52 +394,155 @@ export default function Invest() {
           </Text>
         ) : null}
 
+        {due.map((a) => (
+          <View key={'due' + a.id} style={s.due}>
+            <Text style={s.dueTitle}>🏦 {L(`${assetName(a, lang)} faizi geldi mi?`, `Did the ${assetName(a, lang)} interest arrive?`)}</Text>
+            <Text style={s.meta}>{L(`Tahmini tutar yazıldı; gelen net tutarla düzelt (${a.cur}):`, `Estimate filled in; correct it (${a.cur}):`)}</Text>
+            <TextInput style={s.input} value={depAmt[a.id] ?? numText(depositEstimate(a), lang)} onChangeText={(v) => setDepAmt({ ...depAmt, [a.id]: v })} keyboardType="decimal-pad" />
+            <View style={[s.chips, { marginTop: 10 }]}>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: GREEN }]} onPress={() => depositAnswer(a, 'income')}>
+                <Text style={s.dueBtnText}>{L('Hesabıma geçti → gelire yaz', 'Paid out → income')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#0B1F4B' }]} onPress={() => depositAnswer(a, 'principal')}>
+                <Text style={s.dueBtnText}>{L('Mevduatta kaldı → anaparaya ekle', 'Kept → add to principal')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#e8ecf6' }]} onPress={() => depositAnswer(a, 'skip')}>
+                <Text style={[s.dueBtnText, { color: '#0B1F4B' }]}>{L('Bu dönem gelmedi', 'Not this time')}</Text>
+              </TouchableOpacity>
+            </View>
+            {depErr ? <Text style={s.err}>{depErr}</Text> : null}
+          </View>
+        ))}
+
         {rows.length === 0 ? (
           <Text style={s.empty}>
-            {L('Henüz varlık yok. Altın, döviz ve kriptonun fiyatı otomatik gelir; hisse ve fonda elle yazarsın.', 'No assets yet. Gold, currency and crypto prices load automatically; enter stock and fund prices yourself.')}
+            {L(
+              'Henüz varlık yok. Altın, döviz ve kriptonun fiyatı otomatik gelir; hisse ve fonda elle yazarsın. Ana ekranda Yatırım gideri girince de buraya düşer.',
+              'No assets yet. Gold, currency and crypto prices load automatically. Investment expenses on Home also appear here.'
+            )}
           </Text>
         ) : null}
 
-        {rows.map(({ a, price, at, cost: c, value }) => (
-          <TouchableOpacity
-            key={a.id}
-            activeOpacity={0.7}
-            onPress={() => show(a)}
-            style={[s.item, { borderLeftColor: KINDS.find((k) => k.key === a.kind)?.color }]}
-          >
+        {rows.map(({ a, price, at, cost: c, value, costUsd, valueUsd }) => (
+          <TouchableOpacity key={a.id} activeOpacity={0.7} onPress={() => show(a)} style={[s.item, { borderLeftColor: KINDS.find((k) => k.key === a.kind)?.color }]}>
             <View style={s.line}>
               <Text style={s.title} numberOfLines={1}>
                 {assetName(a, lang)}
               </Text>
               <Text style={s.value}>{value === undefined ? '—' : money(value, currency)}</Text>
             </View>
-            <View style={s.line}>
+            {isMoney(a.kind) ? (
               <Text style={s.meta}>
-                {numText(a.qty, lang)} × {money(a.buy, a.cur)}
+                {money(a.qty, a.cur)}
+                {a.kind === 'deposit' && a.rate ? L(` · yıllık %${numText(a.rate, lang)} · ${a.term ?? 32} gün`, ` · ${a.rate}%/yr · ${a.term ?? 32} days`) : ''}
+                {a.kind === 'deposit' && a.rate ? L(` · faiz ~${money(depositEstimate(a), a.cur)}`, ` · ~${money(depositEstimate(a), a.cur)} interest`) : ''}
+                {a.kind === 'deposit' && a.next ? ` · ${showDate(a.next)}` : ''}
               </Text>
-              {value !== undefined && c !== undefined ? (
-                <Text style={[s.itemGain, { color: value < c ? RED : GREEN }]}>{gain(value, c)}</Text>
-              ) : (
-                <Text style={[s.itemGain, { color: '#d35400' }]}>
-                  {isLive(a.kind) ? L('Fiyat bekleniyor', 'Waiting for price') : L('Güncel fiyatı yaz', 'Enter current price')}
+            ) : (
+              <>
+                <View style={s.line}>
+                  <Text style={s.meta}>
+                    {numText(a.qty, lang)} × {money(a.buy, a.cur)}
+                  </Text>
+                  {value !== undefined && c !== undefined ? (
+                    <Text style={[s.itemGain, { color: value < c ? RED : GREEN }]}>{gain(value, c)}</Text>
+                  ) : (
+                    <Text style={[s.itemGain, { color: '#d35400' }]}>{isLive(a.kind) ? L('Fiyat bekleniyor', 'Waiting for price') : L('Güncel fiyatı yaz', 'Enter current price')}</Text>
+                  )}
+                </View>
+                <Text style={s.meta}>
+                  {L('Alış: ', 'Bought: ')}
+                  {showDate(a.date)}
+                  {price !== undefined ? L('  ·  Şimdi: ', '  ·  Now: ') + money(price, currency) : ''}
+                  {price !== undefined ? (at ? ` (${stamp(at)})` : L(' (elle)', ' (manual)')) : ''}
                 </Text>
-              )}
-            </View>
-            <Text style={s.meta}>
-              {L('Alış: ', 'Bought: ')}
-              {showDate(a.date)}
-              {price !== undefined ? L('  ·  Şimdi: ', '  ·  Now: ') + money(price, currency) : ''}
-              {price !== undefined ? (at ? ` (${stamp(at)})` : L(' (elle)', ' (manual)')) : ''}
-            </Text>
+                {(costUsd !== undefined && valueUsd !== undefined && currency !== 'USD') || (a.kind === 'gold' && a.prem) ? (
+                  <Text style={s.meta}>
+                    {costUsd !== undefined && valueUsd !== undefined && currency !== 'USD' ? (
+                      <Text style={{ color: valueUsd < costUsd ? RED : GREEN, fontWeight: '600' }}>
+                        {L('Dolar bazında ', 'In USD ')}
+                        {spct(valueUsd - costUsd, costUsd)}
+                      </Text>
+                    ) : null}
+                    {a.kind === 'gold' && a.prem ? L(`${costUsd !== undefined ? '  ·  ' : ''}kuyumcu farkı ${premText(a.prem)}`, `${costUsd !== undefined ? '  ·  ' : ''}dealer premium ${premText(a.prem)}`) : ''}
+                  </Text>
+                ) : null}
+              </>
+            )}
           </TouchableOpacity>
         ))}
 
+        {soldRows.length ? (
+          <View style={s.archive}>
+            <TouchableOpacity style={s.line} onPress={() => setShowSold(!showSold)}>
+              <Text style={s.archTitle}>
+                {showSold ? '▾ ' : '▸ '}
+                {L(`Satılanlar (${soldRows.length})`, `Sold (${soldRows.length})`)}
+              </Text>
+              <Text style={[s.itemGain, { color: realized < 0 ? RED : GREEN }]}>
+                {realized < 0 ? '-' : '+'}
+                {money(Math.abs(realized), currency)}
+              </Text>
+            </TouchableOpacity>
+            {showSold
+              ? soldRows.map(({ x, costSell, got, profit, approx }) => (
+                  <View key={x.id} style={s.soldCard}>
+                    <View style={s.line}>
+                      <Text style={s.soldName} numberOfLines={1}>
+                        {assetName(x, lang)}
+                        {!isMoney(x.kind) ? ` · ${numText(x.qty, lang)}` : ''}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() =>
+                          confirmAction({
+                            title: L('Arşivden silinsin mi?', 'Remove from archive?'),
+                            message: L('Satışı gelire yazdıysan o gelir ana ekranda kalır.', 'Any income entry on Home stays.'),
+                            yes: L('Sil', 'Delete'),
+                            no: L('Vazgeç', 'Cancel'),
+                            onYes: () => removeSold(x.id),
+                          })
+                        }
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Text style={s.x}>×</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {!isMoney(x.kind) ? (
+                      <Text style={s.meta}>
+                        {L('Alış', 'Buy')} {showDate(x.date)} · {money(x.buy, x.cur)} → {L('Satış', 'Sell')} {showDate(x.sellDate)} · {money(x.sellPrice, x.sellCur)}
+                      </Text>
+                    ) : (
+                      <Text style={s.meta}>
+                        {showDate(x.date)} → {showDate(x.sellDate)}
+                      </Text>
+                    )}
+                    <Text style={s.meta}>
+                      {costSell !== undefined ? `${approx ? '≈' : ''}${money(costSell, x.sellCur)} → ${money(got, x.sellCur)}` : money(got, x.sellCur)}
+                      {profit !== undefined && costSell ? (
+                        <Text style={{ color: profit < 0 ? RED : GREEN, fontWeight: '700' }}>
+                          {'  '}
+                          {profit < 0 ? '-' : '+'}
+                          {money(Math.abs(profit), x.sellCur)} ({profit < 0 ? '-' : '+'}
+                          {pct(profit, costSell)})
+                        </Text>
+                      ) : null}
+                      {`  ·  ${Math.max(0, daysBetween(x.date, x.sellDate))} ${L('gün', 'days')}`}
+                    </Text>
+                  </View>
+                ))
+              : null}
+          </View>
+        ) : null}
+
         {used('gold') ? (
           <Text style={s.foot}>
-            {L('Altın, uluslararası ons fiyatından hesaplanır. Kuyumcu fiyatı, özellikle çeyrek ve tamda, farklı olabilir.', 'Gold is calculated from the international spot price. Dealer prices can differ, especially for coins.')}
+            {L(
+              'Altın ons fiyatından hesaplanır. Yakın tarihte aldığın altında, yazdığın fiyattan kuyumcu farkı otomatik bulunur ve değer o farkla gösterilir. Kuyumcu geri alırken daha düşük fiyat verir.',
+              'Gold is valued from the spot price plus the dealer premium found from your recent buy price. Dealers buy back lower.'
+            )}
           </Text>
         ) : null}
-        {rows.length > 0
+        {rows.length > 0 || soldRows.length > 0
           ? sources.map((x) => (
               <Text key={x.url} style={s.link} onPress={() => Linking.openURL(x.url)}>
                 {x.label}
@@ -238,6 +551,7 @@ export default function Invest() {
           : null}
       </ScrollView>
 
+      {/* Ekle / düzenle */}
       <Modal visible={open} animationType="slide" transparent onRequestClose={() => setOpen(false)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
@@ -265,15 +579,20 @@ export default function Invest() {
                 </>
               ) : (
                 <>
-                  <Text style={s.fieldLabel}>{L('Adı', 'Name')}</Text>
-                  <TextInput style={s.input} value={name} onChangeText={setName} placeholder={L('ör. THYAO, fon kodu, arsa', 'e.g. AAPL, fund code, land')} />
+                  <Text style={s.fieldLabel}>{moneyKind ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Adı', 'Name')}</Text>
+                  <TextInput
+                    style={s.input}
+                    value={name}
+                    onChangeText={setName}
+                    placeholder={moneyKind ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu, arsa', 'e.g. AAPL, fund code, land')}
+                  />
                 </>
               )}
 
-              <Text style={s.fieldLabel}>{L('Miktar', 'Quantity')}</Text>
-              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" placeholder={L('ör. 10', 'e.g. 10')} />
+              <Text style={s.fieldLabel}>{moneyKind ? L('Tutar', 'Amount') : L('Miktar', 'Quantity')}</Text>
+              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" placeholder={moneyKind ? '50000' : L('ör. 10', 'e.g. 10')} />
 
-              <Text style={s.fieldLabel}>{L('Hangi parayla aldın', 'Paid in')}</Text>
+              <Text style={s.fieldLabel}>{moneyKind ? L('Para birimi', 'Currency') : L('Hangi parayla aldın', 'Paid in')}</Text>
               <View style={[s.chips, { marginBottom: 4 }]}>
                 {curChoices.map((c) => (
                   <TouchableOpacity key={c} style={[s.chip, formCur === c && s.chipOn]} onPress={() => setBuyCur(c)}>
@@ -281,29 +600,97 @@ export default function Invest() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={s.fieldLabel}>{L(`1 adedin alış fiyatı (${formCur})`, `Buy price per unit (${formCur})`)}</Text>
-              <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" />
-              {qtyN > 0 && buyN > 0 ? (
-                <Text style={s.note}>
-                  {L('Toplam maliyet: ', 'Total cost: ')}
-                  {money(qtyN * buyN, formCur)}
-                </Text>
+
+              {!moneyKind ? (
+                <>
+                  <Text style={s.fieldLabel}>{L(`1 adedin alış fiyatı (${formCur})`, `Buy price per unit (${formCur})`)}</Text>
+                  <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" />
+                  {qtyN > 0 && buyN > 0 ? (
+                    <Text style={s.note}>
+                      {L('Toplam maliyet: ', 'Total cost: ')}
+                      {money(qtyN * buyN, formCur)}
+                    </Text>
+                  ) : null}
+                  {autoPrem !== undefined && autoPrem > -0.05 && autoPrem < 0.6 && !prem.trim() ? (
+                    <Text style={s.note}>
+                      {L(`Ons fiyatına göre kuyumcu farkı ${premText(autoPrem)}; değer bu farkla hesaplanır.`, `Dealer premium ${premText(autoPrem)} over spot; value uses it.`)}
+                    </Text>
+                  ) : null}
+                </>
               ) : null}
 
-              <Text style={s.fieldLabel}>{L('Alış tarihi', 'Buy date')}</Text>
+              <Text style={s.fieldLabel}>{kind === 'deposit' ? L('Açılış tarihi', 'Opened on') : L('Alış tarihi', 'Buy date')}</Text>
               <DateField value={date} onChange={setDate} lang={lang} max={today()} />
 
-              <Text style={s.fieldLabel}>
-                {isLive(kind)
-                  ? L(`1 adedin güncel fiyatı (${formCur}) · boşsa otomatik`, `Current price per unit (${formCur}) · automatic if empty`)
-                  : L(`1 adedin güncel fiyatı (${formCur})`, `Current price per unit (${formCur})`)}
-              </Text>
-              <TextInput style={s.input} value={manual} onChangeText={setManual} keyboardType="decimal-pad" />
+              {kind === 'deposit' ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Yıllık net faiz %', 'Yearly net rate %')}</Text>
+                  <TextInput style={s.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="40" />
+                  <Text style={s.fieldLabel}>{L('Vade', 'Term')}</Text>
+                  <View style={s.chips}>
+                    {TERMS.map((d) => (
+                      <TouchableOpacity
+                        key={d}
+                        style={[s.chip, term === d && s.chipOn]}
+                        onPress={() => {
+                          setTerm(d);
+                          if (!edit) setNext('');
+                        }}
+                      >
+                        <Text style={[s.chipText, term === d && s.chipTextOn]}>{L(`${d} gün`, `${d} days`)}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={s.fieldLabel}>{L('Sıradaki faiz günü', 'Next interest day')}</Text>
+                  <DateField value={next || addDays(date, term)} onChange={setNext} lang={lang} />
+                  {rate.trim() && qtyN > 0 ? (
+                    <Text style={s.note}>
+                      {L(
+                        `Her vadede tahmini net faiz ~${money(depositEstimate({ qty: qtyN, rate: parseNum(rate, lang), term }), formCur)}. O gün "faiz geldi mi?" diye sorulur.`,
+                        `Estimated interest per term ~${money(depositEstimate({ qty: qtyN, rate: parseNum(rate, lang), term }), formCur)}.`
+                      )}
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+
+              {!moneyKind ? (
+                <>
+                  <Text style={s.fieldLabel}>
+                    {isLive(kind)
+                      ? L(`1 adedin güncel fiyatı (${formCur}) · boşsa otomatik`, `Current price per unit (${formCur}) · automatic if empty`)
+                      : L(`1 adedin güncel fiyatı (${formCur})`, `Current price per unit (${formCur})`)}
+                  </Text>
+                  <TextInput style={s.input} value={manual} onChangeText={setManual} keyboardType="decimal-pad" />
+                </>
+              ) : null}
+
+              {kind === 'gold' && (edit || prem.trim() || !recent) ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Kuyumcu farkı % (isteğe bağlı)', 'Dealer premium % (optional)')}</Text>
+                  <TextInput style={s.input} value={prem} onChangeText={setPrem} keyboardType="decimal-pad" placeholder={L('ör. 6', 'e.g. 6')} />
+                </>
+              ) : null}
+
+              {!edit ? (
+                <TouchableOpacity style={s.toggle} onPress={() => setToBudget(!toBudget)}>
+                  <View style={[s.box, toBudget && s.boxOn]}>{toBudget ? <Text style={s.tick}>✓</Text> : null}</View>
+                  <Text style={s.toggleText}>
+                    {L('Ana ekranda Yatırım gideri olarak da yaz', 'Also add as an Investment expense on Home')}
+                    {!recentBuy ? L('\nEski birikimse kapat, yoksa o ayın bütçesi eksiye düşer.', '\nTurn off for old savings.') : ''}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
 
               {edit ? (
-                <TouchableOpacity style={s.delBtn} onPress={() => remove(edit)}>
-                  <Text style={s.delText}>{L('Varlığı sil', 'Delete asset')}</Text>
-                </TouchableOpacity>
+                <View style={s.btnRow}>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#eef7f1' }]} onPress={() => startSell(edit)}>
+                    <Text style={[s.btnText, { color: GREEN }]}>{isMoney(edit.kind) ? L('Çektim / bozdum', 'Withdrew') : L('Sattım', 'Sold')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#fdecea' }]} onPress={() => remove(edit)}>
+                    <Text style={[s.btnText, { color: RED }]}>{L('Sil', 'Delete')}</Text>
+                  </TouchableOpacity>
+                </View>
               ) : null}
               {err ? <Text style={s.err}>{err}</Text> : null}
               <View style={s.btnRow}>
@@ -318,6 +705,79 @@ export default function Invest() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Satış */}
+      <Modal visible={selling !== null} animationType="slide" transparent onRequestClose={() => setSelling(null)}>
+        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.sheet}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {selling ? (
+                <>
+                  <Text style={s.sheetTitle}>
+                    {assetName(selling, lang)} · {sm ? L('çektim', 'withdraw') : L('sattım', 'sell')}
+                  </Text>
+                  <Text style={s.meta}>
+                    {sm ? L(`Elindeki: ${money(selling.qty, selling.cur)}`, `Held: ${money(selling.qty, selling.cur)}`) : L(`Elindeki: ${numText(selling.qty, lang)} adet`, `Held: ${selling.qty}`)}
+                  </Text>
+                  <Text style={s.fieldLabel}>{sm ? L('Çekilen tutar', 'Amount withdrawn') : L('Kaç adet sattın', 'How many sold')}</Text>
+                  <TextInput style={s.input} value={sQty} onChangeText={setSQty} keyboardType="decimal-pad" />
+                  {!sm ? (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Hangi paraya sattın', 'Sold for')}</Text>
+                      <View style={s.chips}>
+                        {Array.from(new Set([selling.cur, currency, 'TRY', 'USD', 'EUR']))
+                          .filter((c) => !(selling.kind === 'fx' && c === selling.code))
+                          .map((c) => (
+                            <TouchableOpacity key={c} style={[s.chip, sCur === c && s.chipOn]} onPress={() => setSCur(c)}>
+                              <Text style={[s.chipText, sCur === c && s.chipTextOn]}>{c}</Text>
+                            </TouchableOpacity>
+                          ))}
+                      </View>
+                      <Text style={s.fieldLabel}>{L(`1 adedin satış fiyatı (${sCur}) · komisyon düşülmüş`, `Sell price per unit (${sCur}) · net of fees`)}</Text>
+                      <TextInput style={s.input} value={sPrice} onChangeText={setSPrice} keyboardType="decimal-pad" />
+                    </>
+                  ) : null}
+                  <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
+                  <DateField value={sDate} onChange={setSDate} lang={lang} max={today()} />
+                  {sQtyN > 0 && sPriceN > 0 && !sm
+                    ? (() => {
+                        const c = selling.cur === sCur ? selling.buy * sQtyN : convert(selling.buy * sQtyN, selling.cur, sCur, prices);
+                        const got = sQtyN * sPriceN;
+                        return (
+                          <Text style={s.note}>
+                            {L('Satış tutarı ', 'Proceeds ')}
+                            {money(got, sCur)}
+                            {c ? (
+                              <Text style={{ color: got < c ? RED : GREEN, fontWeight: '700' }}>
+                                {'  ·  '}
+                                {L('kâr/zarar ', 'P/L ')}
+                                {gain(got, c, sCur)}
+                              </Text>
+                            ) : null}
+                          </Text>
+                        );
+                      })()
+                    : null}
+                  <TouchableOpacity style={s.toggle} onPress={() => setSIncome(!sIncome)}>
+                    <View style={[s.box, sIncome && s.boxOn]}>{sIncome ? <Text style={s.tick}>✓</Text> : null}</View>
+                    <Text style={s.toggleText}>{L('Bu tutarı o ayın gelirine yaz (Yatırım satışı)', 'Add it to that month’s income (Investment sale)')}</Text>
+                  </TouchableOpacity>
+                  <Text style={[s.meta, { marginTop: 8 }]}>{L('Satılan kısım Satılanlar arşivine gider, kalanı listede kalır.', 'The sold part goes to the Sold archive; the rest stays.')}</Text>
+                  {sErr ? <Text style={s.err}>{sErr}</Text> : null}
+                  <View style={s.btnRow}>
+                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setSelling(null)}>
+                      <Text style={s.btnText}>{L('Vazgeç', 'Cancel')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={doSell}>
+                      <Text style={s.btnText}>{L('Kaydet', 'Save')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : null}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -325,27 +785,41 @@ export default function Invest() {
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f4f6fb' },
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
-  card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
+  card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 16 },
   label: { color: '#aab6d6', fontSize: 13 },
-  big: { color: 'white', fontSize: 34, fontWeight: '700', marginVertical: 4 },
-  gain: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
+  big: { color: 'white', fontSize: 30, fontWeight: '700', marginVertical: 2 },
+  gain: { fontSize: 15, fontWeight: '700', marginBottom: 4 },
   warn: { color: '#FFD60A', fontSize: 13, marginTop: 8 },
+  mix: { flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 10, backgroundColor: 'rgba(255,255,255,0.1)' },
+  mixText: { color: '#c9d3ee', fontSize: 11, marginTop: 4 },
+  net: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.12)' },
+  netSub: { color: '#c9d3ee', fontSize: 11, marginTop: 2 },
+  netV: { color: 'white', fontSize: 18, fontWeight: '800' },
   addBtn: { backgroundColor: '#FFD60A', padding: 14, borderRadius: 12, alignItems: 'center', marginTop: 14, marginBottom: 14 },
   addText: { color: '#0B1F4B', fontWeight: '700', fontSize: 16 },
   fail: { color: '#d35400', fontSize: 13, marginBottom: 12 },
   empty: { color: '#7a859f', fontSize: 15, lineHeight: 21 },
+  due: { backgroundColor: '#fff8db', borderRadius: 12, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: '#f1c40f' },
+  dueTitle: { fontSize: 15, fontWeight: '700', color: '#0B1F4B', marginBottom: 4 },
+  dueBtn: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10 },
+  dueBtnText: { color: 'white', fontWeight: '700', fontSize: 13 },
   item: { backgroundColor: 'white', borderRadius: 10, padding: 12, marginBottom: 8, borderLeftWidth: 5 },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 },
   title: { flexShrink: 1, fontSize: 16, fontWeight: '700', color: '#0B1F4B' },
   value: { fontSize: 16, fontWeight: '700', color: '#0B1F4B' },
   itemGain: { fontSize: 13, fontWeight: '700' },
   meta: { flexShrink: 1, fontSize: 12, color: '#7a859f' },
+  archive: { marginTop: 10, backgroundColor: '#eef0f6', borderRadius: 12, padding: 12 },
+  archTitle: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
+  soldCard: { backgroundColor: 'white', borderRadius: 10, padding: 10, marginTop: 8 },
+  soldName: { flexShrink: 1, fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
+  x: { fontSize: 16, color: '#999', paddingLeft: 4 },
   foot: { fontSize: 12, color: '#7a859f', marginTop: 8, marginBottom: 6 },
   link: { fontSize: 12, color: '#2980b9', paddingVertical: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
-  input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8, fontSize: 16 },
+  input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8, fontSize: 16, backgroundColor: 'white' },
   fieldLabel: { fontSize: 13, color: '#7a859f', marginTop: 16 },
   note: { fontSize: 13, color: '#0B1F4B', marginTop: 8 },
   err: { fontSize: 14, color: '#c0392b', marginTop: 14 },
@@ -354,8 +828,11 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: '#0B1F4B' },
   chipText: { color: '#0B1F4B', fontSize: 14, fontWeight: '600' },
   chipTextOn: { color: 'white' },
-  delBtn: { marginTop: 18, padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: '#c0392b', alignItems: 'center' },
-  delText: { color: '#c0392b', fontWeight: '700', fontSize: 15 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 },
+  box: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: '#0B1F4B', alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: '#0B1F4B' },
+  tick: { color: 'white', fontWeight: '800', fontSize: 14 },
+  toggleText: { flex: 1, fontSize: 14, color: '#0B1F4B', fontWeight: '600' },
   btnRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
   btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },
   btnText: { color: '#0B1F4B', fontWeight: '700', fontSize: 16 },

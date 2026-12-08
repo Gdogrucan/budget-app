@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GOLD } from './assets';
 import type { Asset } from './store';
+import { today } from './store';
 
 // Bütün fiyatlar USD üzerinden tutulur; at = fiyatın zamanı, got = bizim çektiğimiz an
 type Quote<T> = { v: T; at: number; got: number };
@@ -67,10 +68,8 @@ export async function refreshPrices(old: Prices, assets: Asset[], currency: stri
     }
   };
   const live = assets.filter((a) => a.manual === undefined);
-  const needFx =
-    live.some((a) => a.kind === 'fx') ||
-    (currency !== 'USD' && live.some((a) => a.kind === 'gold' || a.kind === 'crypto')) ||
-    assets.some((a) => a.cur !== currency);
+  // Kur, dolar bazında getiri ve para birimi çevirileri için her varlıkta gerekir
+  const needFx = assets.length > 0 || currency !== 'USD';
   const ids = [...new Set(live.filter((a) => a.kind === 'crypto').map((a) => a.code))].sort();
   const jobs: Promise<void>[] = [];
   if (needFx && stale(old.fx, 60 * MIN)) jobs.push(run(getFx().then((q) => void (next.fx = q))));
@@ -95,15 +94,69 @@ export function convert(n: number, from: string, to: string, p: Prices): number 
 // Bir adedin güncel fiyatı; bilinmiyorsa undefined
 export function unitPrice(a: Asset, currency: string, p: Prices): { price?: number; at?: number } {
   if (a.manual !== undefined) return { price: convert(a.manual, a.cur, currency, p) };
+  if (a.kind === 'cash' || a.kind === 'deposit') return { price: convert(1, a.cur, currency, p) };
   if (a.kind === 'fx') return { price: convert(1, a.code, currency, p), at: p.fx?.at };
   if (a.kind === 'gold') {
     const pure = GOLD.find((g) => g.code === a.code)?.pure;
     if (!p.gold || !pure) return {};
-    return { price: convert((p.gold.v / OUNCE) * pure, 'USD', currency, p), at: p.gold.at };
+    // Kuyumcu farkı: alışta yazılan fiyatla ons fiyatı arasındaki fark değere de uygulanır
+    return { price: convert((p.gold.v / OUNCE) * pure * (1 + (a.prem ?? 0)), 'USD', currency, p), at: p.gold.at };
   }
   if (a.kind === 'crypto') {
     const usd = p.crypto?.v[a.code];
     return usd ? { price: convert(usd, 'USD', currency, p), at: p.crypto?.at } : {};
   }
   return {};
+}
+
+// Altının ons fiyatından birim değeri (kuyumcu farkı hariç); farkı hesaplamak için
+export function goldSpot(code: string, currency: string, p: Prices): number | undefined {
+  const pure = GOLD.find((g) => g.code === code)?.pure;
+  if (!p.gold || !pure) return undefined;
+  return convert((p.gold.v / OUNCE) * pure, 'USD', currency, p);
+}
+
+// Geçmiş kur: alış günü 1 USD = x cur (Frankfurter, ücretsiz, anahtarsız). Bulunamazsa undefined.
+const RATE_KEY = 'budget-usd-rates-v1';
+export async function usdRateOn(date: string, cur: string): Promise<number | undefined> {
+  if (cur === 'USD') return 1;
+  const k = `${date}:${cur}`;
+  try {
+    const cache = JSON.parse((await AsyncStorage.getItem(RATE_KEY)) ?? '{}');
+    if (ok(cache[k])) return cache[k];
+    const j = await getJson(`https://api.frankfurter.dev/v2/rate/usd/${cur.toLowerCase()}?date=${date}`);
+    if (!ok(j?.rate)) return undefined;
+    cache[k] = j.rate;
+    await AsyncStorage.setItem(RATE_KEY, JSON.stringify(cache)).catch(() => {});
+    return j.rate;
+  } catch {
+    return undefined;
+  }
+}
+
+// Alış tarihi bugüne yakınsa (3 gün) o anki fiyatlardan otomatik bilgiler:
+// - usdRate: alış günü kuru (dolar bazında getiri için); eskiyse Yatırım ekranı geçmiş kuru ayrıca çeker
+// - prem: altında kuyumcu farkı = yazılan alış fiyatı / ons fiyatı − 1. Eski alışta fark fiyat artışını da
+//   içereceği için hesaplanmaz; aynı türdeki son bilinen fark kullanılır.
+export function autoExtras(
+  a: Pick<Asset, 'kind' | 'code' | 'buy' | 'cur' | 'date'>,
+  _currency: string,
+  p: Prices,
+  assets: Asset[]
+): { prem?: number; usdRate?: number } {
+  const days = Math.abs((new Date(today() + 'T12:00:00').getTime() - new Date(a.date + 'T12:00:00').getTime()) / 86400000);
+  const recent = days <= 3;
+  const out: { prem?: number; usdRate?: number } = {};
+  if (a.cur === 'USD') out.usdRate = 1;
+  else if (recent && ok(p.fx?.v[a.cur])) out.usdRate = p.fx!.v[a.cur];
+  if (a.kind === 'gold') {
+    const spot = recent ? goldSpot(a.code, a.cur, p) : undefined;
+    const r = spot ? a.buy / spot - 1 : undefined;
+    if (r !== undefined && r > -0.05 && r < 0.6) out.prem = Math.round(r * 10000) / 10000;
+    else {
+      const last = assets.find((x) => x.kind === 'gold' && x.code === a.code && x.prem !== undefined);
+      if (last) out.prem = last.prem;
+    }
+  }
+  return out;
 }

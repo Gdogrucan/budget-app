@@ -18,6 +18,8 @@ export type Tx = {
   inst?: { g: string; i: number; n: number }; // taksit: grup, kaçıncı, toplam
   deliver?: number; // tasarruf finansmanı: kaçıncı taksitte teslim (ev/araç)
   ts?: number; // giriliş zamanı (banka kartı bakiyesi için)
+  assetId?: string; // yatırım gideri: Yatırım ekranındaki bağlı varlık
+  principal?: number; // kredi: çekilen tutar (maliyet hesabı için, gruptaki bütün taksitlerde aynı)
   amount: number;
   date: string;
   by: string;
@@ -35,7 +37,7 @@ export type Rec = {
   by: string;
   pay?: string; // kartla ödenen tekrar (ör. abonelik)
 };
-export type AssetKind = 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'other';
+export type AssetKind = 'cash' | 'deposit' | 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'other';
 export type Asset = {
   id: string;
   kind: AssetKind;
@@ -47,7 +49,15 @@ export type Asset = {
   date: string;
   manual?: number; // elle girilen güncel fiyat (cur cinsinden)
   by: string;
+  txId?: string; // bağlı Yatırım gideri (ana ekran)
+  prem?: number; // altın: kuyumcu farkı (0.06 = ons fiyatının %6 üstü)
+  usdRate?: number; // alış günü 1 USD = x cur (dolar bazında getiri için)
+  rate?: number; // mevduat: yıllık net faiz %
+  term?: number; // mevduat: vade (gün)
+  next?: string; // mevduat: sıradaki faiz günü
 };
+// Satılan varlıklar arşivde kalır: alış ve satış bilgisi, kâr/zarar buradan hesaplanır
+export type Sold = Omit<Asset, 'manual' | 'txId' | 'rate' | 'term' | 'next'> & { sellPrice: number; sellCur: string; sellDate: string; incomeTxId?: string };
 export type Plan = Record<string, number>; // kalem -> yüzde
 // Kartlar: kredi kartında limit, hesap kesim ve son ödeme günü; banka kartında elle girilen bakiye
 export type CardKind = 'credit' | 'debit';
@@ -68,7 +78,7 @@ export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
 export type PlanMode = 'pct' | 'amt'; // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanAmt(p: unknown): Plan {
@@ -111,6 +121,13 @@ type Ctx = {
   addAsset: (a: Omit<Asset, 'id' | 'by'>) => void;
   updateAsset: (id: string, p: Partial<Omit<Asset, 'id'>>) => void;
   removeAsset: (id: string) => void;
+  // Varlık ve (isteğe bağlı) bağlı Yatırım gideri birlikte eklenir
+  addAssetWithTx: (a: Omit<Asset, 'id' | 'by' | 'txId'>, t: Omit<Tx, 'id' | 'by' | 'assetId'> | null) => void;
+  removeAssetAndTx: (assetId: string, txId?: string) => void;
+  sellAsset: (id: string, qty: number, sale: { sellPrice: number; sellCur: string; sellDate: string }, income: Omit<Tx, 'id' | 'by'> | null) => void;
+  removeSold: (id: string) => void;
+  depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
+  setLoanPrincipal: (g: string, principal: number | undefined) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;
@@ -258,6 +275,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     txs: [],
     recs: [],
     assets: [],
+    sold: [],
     looseDocs: [],
     cards: [],
     cardPays: [],
@@ -287,6 +305,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 .map((x: Tx) => ({ ...x, by: x.by ?? '', ...(x.fromPlan && x.budget === undefined ? { budget: x.amount } : {}) })),
               recs: d.recs ?? [],
               assets: d.assets ?? [],
+              sold: d.sold ?? [],
               looseDocs: d.looseDocs ?? [],
               cards: d.cards ?? [],
               cardPays: d.cardPays ?? [],
@@ -406,7 +425,56 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     addAsset: (a) => setData((d) => ({ ...d, assets: [{ ...a, by: d.me, id: newId() }, ...d.assets] })),
     updateAsset: (id, p) =>
       setData((d) => ({ ...d, assets: d.assets.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
-    removeAsset: (id) => setData((d) => ({ ...d, assets: d.assets.filter((x) => x.id !== id) })),
+    removeAsset: (id) => setData((d) => ({ ...d, assets: d.assets.filter((x) => x.id !== id), txs: d.txs.map((x) => (x.assetId === id ? { ...x, assetId: undefined } : x)) })),
+    addAssetWithTx: (a, t) =>
+      setData((d) => {
+        const aid = newId();
+        const tid = t ? newId() + 't' : undefined;
+        return {
+          ...d,
+          assets: [{ ...a, id: aid, by: d.me, txId: tid }, ...d.assets],
+          txs: t && tid ? [{ ...t, id: tid, by: d.me, ts: Date.now(), assetId: aid }, ...d.txs] : d.txs,
+        };
+      }),
+    removeAssetAndTx: (assetId, txId) =>
+      setData((d) => ({
+        ...d,
+        assets: d.assets.filter((x) => x.id !== assetId),
+        txs: txId ? d.txs.filter((x) => x.id !== txId) : d.txs.map((x) => (x.assetId === assetId ? { ...x, assetId: undefined } : x)),
+      })),
+    // Kısmi satış: satılan adet arşive gider, kalan varlıkta kalır; hepsi satılınca varlık listeden çıkar
+    sellAsset: (id, qty, sale, income) =>
+      setData((d) => {
+        const a = d.assets.find((x) => x.id === id);
+        if (!a) return d;
+        const tid = income ? newId() + 's' : undefined;
+        const { manual: _m, txId: _t, rate: _r, term: _te, next: _n, ...rest } = a;
+        const sold: Sold = { ...rest, id: newId(), qty, ...sale, incomeTxId: tid };
+        const left = Math.round((a.qty - qty) * 1e8) / 1e8;
+        return {
+          ...d,
+          assets: left > 0 ? d.assets.map((x) => (x.id === id ? { ...x, qty: left } : x)) : d.assets.filter((x) => x.id !== id),
+          sold: [sold, ...d.sold],
+          txs: income && tid ? [{ ...income, id: tid, by: d.me, ts: Date.now() }, ...d.txs] : d.txs,
+        };
+      }),
+    removeSold: (id) => setData((d) => ({ ...d, sold: d.sold.filter((x) => x.id !== id) })),
+    // Mevduat faizi: gelire yazılır ya da anaparaya eklenir; her durumda sıradaki faiz günü bir vade ileri gider
+    depositPaid: (id, amount, mode, income) =>
+      setData((d) => ({
+        ...d,
+        assets: d.assets.map((x) => {
+          if (x.id !== id) return x;
+          const term = x.term ?? 32;
+          const base = x.next ?? today();
+          const dt = new Date(base + 'T12:00:00');
+          dt.setDate(dt.getDate() + term);
+          const next = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+          return { ...x, next, ...(mode === 'principal' ? { qty: Math.round((x.qty + amount) * 100) / 100 } : {}) };
+        }),
+        txs: mode === 'income' && income ? [{ ...income, id: newId() + 'f', by: d.me, ts: Date.now() }, ...d.txs] : d.txs,
+      })),
+    setLoanPrincipal: (g, principal) => setData((d) => ({ ...d, txs: d.txs.map((x) => (x.inst?.g === g ? { ...x, principal } : x)) })),
     setCurrency: (c) => setData((d) => ({ ...d, currency: c })),
     setLang: (l) => {
       i18n.changeLanguage(l);

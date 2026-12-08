@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, Image, KeyboardAvoidingView, Platform } from 'react-native';
+import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money } from '../store';
@@ -343,7 +344,7 @@ const s = StyleSheet.create({
   viewerImg: { width: '100%', height: '85%' },
   viewerClose: { color: 'white', marginTop: 12, fontSize: 14 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 4 },
   hint: { fontSize: 12, color: '#7a859f', marginBottom: 6 },
   label: { fontSize: 13, color: '#7a859f', marginTop: 14, marginBottom: 6 },

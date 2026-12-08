@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { webNarrow } from './web';
 import { money } from './store';
 import type { Item, Plan, PlanMode } from './store';
 
 export type PlanCfg = { plan: Plan; planMode: PlanMode; planAmt: Plan };
 // Tutar modunda kalem tutarları sabit; yüzde modunda undefined döner
 export const amtOf = (c: PlanCfg) => (c.planMode === 'amt' ? c.planAmt : undefined);
-import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS, LOAN_CATS, groupOf } from './categories';
+import { PLAN_CATS, PLAN_KEYS, EXTRA_KEY, DEFAULT_PLAN, catLabel, FIXED_CATS, LOAN_CATS, EXTRA_INCOME_CATS, OPENING_CAT, groupOf } from './categories';
 
 // Öneri kutuları gerçek kayıtlardan ayrı görünsün diye kendi renkleri var (mor, kesikli çerçeve)
 const SUG = '#6c4fd8';
@@ -28,8 +29,10 @@ type Props = {
 // Ekstra gelir (tekrarlanmayan gelir): yüzde plan.extra kadarı dağıtılabilir paraya eklenir, kalanı yatırım önerisi olur.
 // Hiç tekrarlanan gelir yoksa bütün gelir sabit sayılır (maaşını tek seferlik girenler için).
 export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
-  const income = items.filter((x) => x.type === 'income').reduce((s, x) => s + x.amount, 0);
-  const fixedIncRaw = items.filter((x) => x.type === 'income' && x.rid).reduce((s, x) => s + x.amount, 0);
+  // Devreden para önceden kazanılmış paradır, bu ayın dağıtımına girmez
+  const income = items.filter((x) => x.type === 'income' && x.cat !== OPENING_CAT).reduce((s, x) => s + x.amount, 0);
+  // Yatırım getirisi tekrarlansa da sabit gelir sayılmaz
+  const fixedIncRaw = items.filter((x) => x.type === 'income' && x.rid && !EXTRA_INCOME_CATS.includes(x.cat ?? '')).reduce((s, x) => s + x.amount, 0);
   const noFixedInc = fixedIncRaw <= 0;
   const fixedInc = noFixedInc ? income : fixedIncRaw;
   const fixed = items
@@ -327,7 +330,7 @@ const s = StyleSheet.create({
   investBox: { marginTop: 8, borderColor: '#1e8449', backgroundColor: '#eefaf2' },
   free: { fontSize: 12, color: '#4a3d8f', marginTop: 8 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   hint: { fontSize: 13, color: '#7a859f', marginBottom: 8 },
   editRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 8 },

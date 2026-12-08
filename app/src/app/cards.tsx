@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate } from '../store';
@@ -18,10 +19,11 @@ export default function Cards() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup } = useStore();
+  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanPrincipal } = useStore();
   const [loanId, setLoanId] = useState<string | null>(null); // açık kredi (taksit grubu)
   const [loanAmt, setLoanAmt] = useState('');
   const [loanDay, setLoanDay] = useState('');
+  const [loanPrin, setLoanPrin] = useState(''); // çekilen tutar
   const [loanErr, setLoanErr] = useState('');
   const cur = data.currency;
   // Kartın içindeki küçük kutular için kuruşsuz
@@ -64,6 +66,30 @@ export default function Cards() {
   }
   const loans = Object.values(loanMap).filter((x) => x.left > 0).sort((a, b) => b.rest - a.rest);
   const debits = data.cards.filter((c) => c.kind === 'debit');
+
+  // Kredi maliyeti: toplam geri ödeme (uygulamadan önce ödenmiş taksitler ilk kayıtlı taksitle aynı sayılır)
+  // ve taksitlerden bulunan yıllık maliyet oranı (bankaların 'yıllık maliyet oranı' ile aynı mantık)
+  function loanCost(g: string, principal: number) {
+    const grp = data.txs.filter((t) => t.inst?.g === g).sort((a, b) => (a.inst!.i - b.inst!.i));
+    if (!grp.length || !(principal > 0)) return undefined;
+    const n = grp[0].inst!.n;
+    const byI = new Map(grp.map((t) => [t.inst!.i, t.amount]));
+    const pays = Array.from({ length: n }, (_, k) => byI.get(k + 1) ?? grp[0].amount);
+    const total = pays.reduce((a, b) => a + b, 0);
+    const pv = (r: number) => pays.reduce((sum, p, k) => sum + p / Math.pow(1 + r, k + 1), 0);
+    let yearly: number | undefined;
+    if (total > principal) {
+      let lo = 0;
+      let hi = 1;
+      for (let k = 0; k < 80; k++) {
+        const mid = (lo + hi) / 2;
+        if (pv(mid) > principal) lo = mid;
+        else hi = mid;
+      }
+      yearly = Math.pow(1 + lo, 12) - 1;
+    }
+    return { total, cost: total - principal, yearly };
+  }
 
   function startAdd() {
     setEditId(null);
@@ -237,6 +263,7 @@ export default function Cards() {
                 onPress={() => {
                   setLoanId(x.g);
                   setLoanAmt(String(x.monthly));
+                  setLoanPrin(String(data.txs.find((t) => t.inst?.g === x.g && t.principal)?.principal ?? ''));
                   setLoanDay(x.next ? String(Number(x.next.slice(8, 10))) : '');
                   setLoanErr('');
                 }}
@@ -298,7 +325,10 @@ export default function Cards() {
                 const day = Number(loanDay);
                 if (!isFinite(amt) || amt <= 0) return setLoanErr(L('Geçerli bir taksit tutarı yaz', 'Enter a valid installment'));
                 if (!Number.isInteger(day) || day < 1 || day > 31) return setLoanErr(L('Ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
+                const pr = loanPrin.trim() ? parseNum(loanPrin, lang) : undefined;
+                if (pr !== undefined && !(pr > 0)) return setLoanErr(L('Çekilen tutarı doğru yaz', 'Enter the amount borrowed'));
                 updateLoan(x.g, { amount: amt, day });
+                setLoanPrincipal(x.g, pr);
                 setLoanId(null);
               };
               return (
@@ -312,6 +342,24 @@ export default function Cards() {
                   <Text style={s.label}>{L('Son ödeme günü (ayın kaçı)', 'Due day (day of month)')}</Text>
                   <TextInput style={s.input} value={loanDay} onChangeText={setLoanDay} keyboardType="number-pad" maxLength={2} />
                   <Text style={s.small2}>{L('Değişiklik sadece ödenmemiş taksitlere uygulanır.', 'Changes apply only to unpaid installments.')}</Text>
+                  <Text style={s.label}>{x.advance ? L('Çekilen nakit', 'Cash received') : L('Çekilen tutar', 'Amount borrowed')}</Text>
+                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" placeholder={L('ör. 100000', 'e.g. 100000')} />
+                  {(() => {
+                    const pr = parseNum(loanPrin, lang);
+                    const c = pr > 0 ? loanCost(x.g, pr) : undefined;
+                    if (!c) return <Text style={s.small2}>{L('Yazarsan toplam faizini ve yıllık maliyetini görürsün.', 'Shows total interest and yearly cost.')}</Text>;
+                    return (
+                      <View style={s.costBox}>
+                        <Text style={s.small2}>
+                          {L('Çekilen', 'Borrowed')} {money(pr, cur)} · {L('Toplam geri ödeme', 'Total repaid')} {money(c.total, cur)}
+                        </Text>
+                        <Text style={s.costV}>
+                          {L('Kredi maliyeti', 'Cost of loan')} {money(c.cost, cur)} ({lang === 'tr' ? `%${Math.round((c.cost / pr) * 100)}` : `${Math.round((c.cost / pr) * 100)}%`})
+                          {c.yearly !== undefined ? L(` · yıllık ~%${Math.round(c.yearly * 100)}`, ` · ~${Math.round(c.yearly * 100)}%/yr`) : ''}
+                        </Text>
+                      </View>
+                    );
+                  })()}
                   {loanErr ? <Text style={s.err}>{loanErr}</Text> : null}
                   <View style={[s.chips, { marginTop: 14 }]}>
                     <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setLoanId(null)}>
@@ -616,7 +664,7 @@ const s = StyleSheet.create({
   small: { color: '#c9d3ee', fontSize: 12, marginTop: 6 },
   due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
   backdropCenter: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 14 },
-  pop: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden', maxHeight: '90%' },
+  pop: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden', maxHeight: '90%', ...webNarrow },
   face: { padding: 18, borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
   faceX: { color: '#c9d3ee', fontSize: 22, fontWeight: '700', paddingLeft: 8 },
   faceRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
@@ -625,7 +673,7 @@ const s = StyleSheet.create({
   faceV: { color: 'white', fontSize: 13, fontWeight: '700', marginTop: 2 },
   more: { color: '#6c4fd8', fontWeight: '700', fontSize: 13 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%' },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 10 },
   label: { fontSize: 13, color: '#7a859f', marginTop: 12, marginBottom: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -660,5 +708,7 @@ const s = StyleSheet.create({
   menuT: { fontSize: 16, fontWeight: '700', color: '#0B1F4B' },
   loanK: { fontSize: 11, color: '#7a859f' },
   loanV: { fontSize: 15, fontWeight: '800', color: '#c0392b' },
+  costBox: { backgroundColor: '#fdf2f0', borderRadius: 10, padding: 10, marginTop: 8 },
+  costV: { fontSize: 14, fontWeight: '800', color: '#c0392b', marginTop: 4 },
   loanNote: { fontSize: 12, color: '#7a859f', marginTop: 2 },
 });
