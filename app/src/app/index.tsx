@@ -17,6 +17,7 @@ import type { PlanLine } from '../Suggest';
 import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
+import { DOCS_ON } from '../features';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat } from '../cards';
 import { pct as fmtPct } from '../pct';
@@ -1831,7 +1832,7 @@ export default function Home() {
                   ) : null}
                 </>
               )}
-              {!edit?.virtual && !(repeat && !editRec) && !dedicated ? (
+              {DOCS_ON && !edit?.virtual && !(repeat && !editRec) && !dedicated ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Belge: fiş, fatura (isteğe bağlı)', 'Document: receipt, bill (optional)')}</Text>
                   {photo ? (
