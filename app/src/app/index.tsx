@@ -774,7 +774,7 @@ export default function Home() {
           const cs = data.cards.filter((c) => c.kind === 'credit').map((c) => ({ c, st: cardStat(data, c) }));
           const used = cs.reduce((n, x) => n + x.st.used, 0);
           if (!cs.length || used <= 0) return null;
-          const carry = cs.reduce((n, x) => n + x.st.carryLeft, 0);
+          const carry = cs.reduce((n, x) => n + (x.st.carryLate ? x.st.carryLeft : 0), 0);
           const dues = cs.filter((x) => x.st.toPay > 0 || x.st.carryLeft > 0 || x.st.openPeriod > 0).map((x) => (x.st.toPay > 0 ? x.st.due : x.st.nextCut)).sort();
           return (
             <TouchableOpacity style={s.cardLine} onPress={() => router.navigate('/cards')}>

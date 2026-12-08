@@ -300,7 +300,7 @@ export default function Invest() {
   const personOwed = data.debts.filter((x) => x.dir === 'owed').reduce((n, x) => n + (debtValue(x, currency, prices) ?? 0), 0);
   const debt = loanDebt + cardDebt + personOwe;
   // Banka hesaplarındaki para da varlıktır (banka kartı bakiyeleri)
-  const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + Math.max(0, cardStat(data, c).balance), 0);
+  const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + cardStat(data, c).balance, 0); // eksi bakiye (ek hesap) varlığı azaltır
   const assetsAll = total + gunCredit + bankCash + personOwed;
 
   // Arşiv: kâr/zarar satışın para biriminde

@@ -231,7 +231,13 @@ export default function Cards() {
               {L('Limit', 'Limit')} {money(c.limit ?? 0, cur)} · {L('kullanılan', 'used')} {money(st.used, cur)}
             </Text>
             {st.carryLeft > 0 ? (
-              <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
+              st.carryLate ? (
+                <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
+              ) : (
+                <Text style={[s.carryWarn, { backgroundColor: '#FFD60A', color: '#0B1F4B' }]}>
+                  {L(`Ödenecek ekstre ${money(st.carryLeft, cur)} · son ödeme ${showDate(st.due)}`, `Statement ${money(st.carryLeft, cur)} · due ${showDate(st.due)}`)}
+                </Text>
+              )
             ) : null}
             {st.toPay > 0 ? (
               <Text style={[s.due, st.daysToDue <= 3 && { color: '#ff6b6b' }]}>

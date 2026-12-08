@@ -15,7 +15,8 @@ export type CardStat = {
   due: string;
   daysToDue: number;
   balance: number; // banka kartı
-  carryLeft: number; // ödenmemiş ekstreden kalan (faiz işliyor)
+  carryLeft: number; // ödenmemiş ekstreden kalan
+  carryLate: boolean; // son ödeme günü geçti mi (geçtiyse faiz işliyor)
   base: number; // uygulamaya girilen harcamalar − ödemeler (açılış borcu hariç)
 };
 
@@ -31,7 +32,7 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     const after = txs.filter((x) => (x.ts ?? 0) > at);
     const out = d.cardPays.filter((x) => x.from === c.id && x.ts > at);
     const balance = (c.balance ?? 0) + sum(after.filter((x) => x.type === 'income')) - sum(after.filter((x) => x.type === 'expense')) - sum(out);
-    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', daysToDue: 0, balance, carryLeft: 0, base: 0 };
+    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', daysToDue: 0, balance, carryLeft: 0, carryLate: false, base: 0 };
   }
 
   const cut = c.cutDay ?? 1;
@@ -66,6 +67,8 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     daysToDue: dayDiff(due, now),
     balance: 0,
     carryLeft,
+    // Ekstre bu dönemin son ödemesinden önce girildiyse ve son ödeme henüz gelmediyse faiz yok
+    carryLate: !(now <= due && (c.carryAt ?? '') >= lastCut),
     base,
   };
 }
