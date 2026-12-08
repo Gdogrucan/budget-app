@@ -1,4 +1,5 @@
 import { View, Text, StyleSheet } from 'react-native';
+import { pct as fmtPct } from './pct';
 import Svg, { Circle } from 'react-native-svg';
 import { money } from './store';
 
@@ -59,7 +60,7 @@ export function IncomeDonut({ income, fixed, other, lang, size = 76 }: P & { lan
         ))}
       </Svg>
       <View style={s.center} pointerEvents="none">
-        <Text style={[s.centerPct, spent > income && { color: '#ff6b6b' }]}>%{pct(values.left)}</Text>
+        <Text style={[s.centerPct, spent > income && { color: '#ff6b6b' }]}>{fmtPct(pct(values.left))}</Text>
         <Text style={s.centerLbl}>{lang === 'tr' ? 'kalan' : 'left'}</Text>
       </View>
     </View>
@@ -80,7 +81,7 @@ export function IncomeLegend({ income, fixed, other, currency, lang, bars }: P &
             <View style={s.item}>
               {bars ? null : <View style={[s.dot, { backgroundColor: p.color }]} />}
               <Text style={s.itemText} numberOfLines={1}>
-                {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>%{pct(values[p.key])}</Text>
+                {L(p.tr, p.en)} <Text style={{ fontWeight: '700', color: 'white' }}>{fmtPct(pct(values[p.key]))}</Text>
               </Text>
             </View>
             {bars ? (

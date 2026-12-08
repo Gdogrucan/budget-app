@@ -19,6 +19,7 @@ import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../recei
 import { DocThumb } from '../DocThumb';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat } from '../cards';
+import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset, Tx } from '../store';
 
@@ -199,9 +200,10 @@ export default function Home() {
     return MONTHS[lang][m];
   }
   const tabs = [
-    { off: -1, label: L('Geçen ay', 'Last month') },
-    { off: 0, label: L('Bu ay', 'This month') },
-    { off: 1, label: L('Gelecek ay', 'Next month') },
+    // İngilizce etiketler uzun, dar ekranda Analiz düğmesi taşıyordu: İngilizcede ay adı
+    { off: -1, label: L('Geçen ay', monthName(monthAdd(cur, -1)).slice(0, 3)) },
+    { off: 0, label: L('Bu ay', monthName(cur).slice(0, 3)) },
+    { off: 1, label: L('Gelecek ay', monthName(monthAdd(cur, 1)).slice(0, 3)) },
   ];
 
   // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
@@ -965,7 +967,7 @@ export default function Home() {
             {dateLabel}
             {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
             {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
-            {!pend ? ` · %${share}` : ''}
+            {!pend ? ` · ${fmtPct(share)}` : ''}
             {icon ? ' ' + icon.trim() : ''}
             {item.pay ? ' 💳' : ''}
             {item.inst ? ` · ${item.inst.i}/${item.inst.n}` : ''}

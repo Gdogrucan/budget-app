@@ -1,4 +1,5 @@
 import { View, Text, StyleSheet } from 'react-native';
+import { pct as fmtPct } from './pct';
 import Svg, { Circle } from 'react-native-svg';
 
 // Genel halka grafik + altında renkli açıklama listesi (analiz ekranı için).
@@ -72,7 +73,7 @@ export function Pie({
             <Text style={s.name} numberOfLines={1}>
               {x.label}
             </Text>
-            <Text style={s.pct}>%{total > 0 ? Math.round((x.value / total) * 100) : 0}</Text>
+            <Text style={s.pct}>{fmtPct(total > 0 ? Math.round((x.value / total) * 100) : 0)}</Text>
             <Text style={s.amt}>{format(x.value)}</Text>
           </View>
         ))}

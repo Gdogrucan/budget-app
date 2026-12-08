@@ -14,7 +14,7 @@ export const INCOME_CATS: CatDef[] = [
 export type Group = { key: string; tr: string; en: string; color: string; subs: string[]; subRequired?: boolean };
 export const GROUPS: Group[] = [
   { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'finance', 'gun', 'bills', 'subs', 'education', 'loan_fee'], subRequired: true },
-  { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
+  { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'bazaar', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
   { key: 'joy', tr: 'Keyif', en: 'Leisure', color: '#e84393', subs: ['travel', 'leisure', 'fun', 'dining'] },
   { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: [] },
   { key: 'other', tr: 'Diğer', en: 'Other', color: '#95a5a6', subs: [] },
@@ -37,6 +37,7 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'education', en: 'Education', tr: 'Eğitim' },
   { key: 'loan_fee', en: 'Loan fees', tr: 'Kredi masrafı' },
   { key: 'grocery', en: 'Groceries', tr: 'Market' },
+  { key: 'bazaar', en: 'Market (palengke)', tr: 'Pazar' }, // semt pazarı / palengke: süpermarketten ayrı
   { key: 'fuel', en: 'Fuel', tr: 'Akaryakıt' },
   { key: 'transport', en: 'Transport', tr: 'Ulaşım' },
   { key: 'health', en: 'Health', tr: 'Sağlık' },

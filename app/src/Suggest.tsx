@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { pct as fmtPct } from './pct';
 import { webNarrow } from './web';
 import { money } from './store';
 import type { Item, Plan, PlanMode } from './store';
@@ -36,8 +37,8 @@ export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
   const noFixedInc = fixedIncRaw <= 0;
   const fixedInc = noFixedInc ? income : fixedIncRaw;
   const fixed = items
-    // Sabit gider: sabit olabilecek kalemlerde her ay tekrarlanan kayıtlar ve kredi taksitleri
-    .filter((x) => x.type === 'expense' && FIXED_CATS.includes(x.cat ?? '') && (x.rid || (LOAN_CATS.includes(x.cat ?? '') && x.inst)))
+    // Sabit gider: sabit kalemdeki her gider (fatura, okul, kira, kredi...), tek seferlik girilse de
+    .filter((x) => x.type === 'expense' && !x.fromPlan && (FIXED_CATS.includes(x.cat ?? '') || groupOf(x.cat) === 'fixed'))
     .reduce((s, x) => s + x.amount, 0);
   const extra = income - fixedInc;
   const extraPct = plan[EXTRA_KEY] ?? DEFAULT_PLAN[EXTRA_KEY];
@@ -104,7 +105,7 @@ export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, on
             {rows.map((r) => (
               <View key={r.key} style={s.box}>
                 <Text style={s.boxTitle} numberOfLines={1}>
-                  {catLabel(r.key, lang)} <Text style={s.boxPct}>%{r.pct}</Text>
+                  {catLabel(r.key, lang)} <Text style={s.boxPct}>{fmtPct(r.pct)}</Text>
                 </Text>
                 <Text style={s.boxAmt}>{money(r.amount, currency)}</Text>
               </View>
@@ -244,7 +245,7 @@ export function PlanForm({
             />
           </View>
           <Text style={s.other} numberOfLines={1}>
-            {base > 0 ? (mode === 'pct' ? (isFinite(p[k]) ? short((base * p[k]) / 100) : '') : isFinite(a[k]) ? `%${Math.round((a[k] / base) * 100)}` : '') : ''}
+            {base > 0 ? (mode === 'pct' ? (isFinite(p[k]) ? short((base * p[k]) / 100) : '') : isFinite(a[k]) ? fmtPct(Math.round((a[k] / base) * 100)) : '') : ''}
           </Text>
         </View>
       ))}
