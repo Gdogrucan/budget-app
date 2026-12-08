@@ -67,6 +67,7 @@ export default function Home() {
   const [gunTurn, setGunTurn] = useState(''); // gün: senin sıran
   const [gunUnit, setGunUnit] = useState(''); // gün: '' = para, yoksa altın kodu (quarter, gram)
   const [gunQty, setGunQty] = useState('1');
+  const [gunTimes, setGunTimes] = useState(1); // gün: ayda kaç ödeme (paluwagan 15 günde bir dönebilir)
   const [gunRounds, setGunRounds] = useState(''); // gün: kaç tur döner
   const [cashNow, setCashNow] = useState(''); // devreden para: bugün hesaplardaki toplam
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
@@ -312,6 +313,7 @@ export default function Home() {
     setGunUnit('');
     setGunQty('1');
     setGunRounds('');
+    setGunTimes(1);
     setCashNow('');
     setInstText('');
   }
@@ -453,6 +455,9 @@ export default function Home() {
             return;
           }
           const N = total * rounds;
+          // Ayda birden fazla ödeme varsa ay mantığı korunur, aylık tutar = ödeme × sayı
+          const mult = gunUnit ? 1 : gunTimes;
+          const nm = Math.round(n * mult * 100) / 100;
           const g = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
           const day = Number(date.slice(8, 10));
           const gold = gunUnit ? { gunGold: { code: gunUnit, qty: parseNum(gunQty, lang) || 1 } } : {};
@@ -460,9 +465,9 @@ export default function Home() {
           for (let m = at; m <= N; m++) {
             const d0 = occurrenceOf(monthAdd(date.slice(0, 7), m - at), day);
             if (((m - 1) % total) + 1 === turn) {
-              list.push({ type: 'income', title: catLabel('gun_in', lang), cat: 'gun_in', tag: tg, amount: Math.round(n * (total - 1) * 100) / 100, date: d0, gunG: g });
+              list.push({ type: 'income', title: catLabel('gun_in', lang), cat: 'gun_in', tag: tg, amount: Math.round(nm * (total - 1) * 100) / 100, date: d0, gunG: g });
             } else {
-              list.push({ type: 'expense', title: catLabel('gun', lang), cat: 'gun', tag: tg, amount: n, date: d0, pay: p, inst: { g, i: m, n: N }, gunTurn: turn, gunN: total, gunAt: at, ...gold });
+              list.push({ type: 'expense', title: catLabel('gun', lang), cat: 'gun', tag: tg, amount: nm, date: d0, pay: p, inst: { g, i: m, n: N }, gunTurn: turn, gunN: total, gunAt: at, ...gold });
             }
           }
           addTxs(list);
@@ -1333,14 +1338,21 @@ export default function Home() {
                 {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
                 {edit ? L(' · Düzenle', ' · Edit') : ''}
               </Text>
-              <TextInput
-                style={s.input}
-                placeholder={dedicated ? (isGun ? L('Bir kişinin aylık payı', 'Monthly share') : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
-                keyboardType="decimal-pad"
-                value={amount}
-                onChangeText={setAmount}
-                autoFocus={!edit}
-              />
+              <Text style={s.fieldLabel}>
+                {dedicated ? (isGun ? (gunTimes > 1 && !gunUnit ? L('Bir ödemede senin payın', 'Your share per payment') : L('Bir kişinin aylık payı', 'Monthly share per person')) : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
+              </Text>
+              <View style={s.amountBox}>
+                <Text style={s.amountSym}>{money(0, data.currency).replace(/[0-9.,\s\u00a0-]/g, '')}</Text>
+                <TextInput
+                  style={s.amountInput}
+                  placeholder="0"
+                  placeholderTextColor="#b3bccf"
+                  keyboardType="decimal-pad"
+                  value={amount}
+                  onChangeText={setAmount}
+                  autoFocus={!edit}
+                />
+              </View>
 
               {dedicated ? null : <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>}
               {dedicated ? null : modal === 'income' ? (
@@ -1456,7 +1468,7 @@ export default function Home() {
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>
                     {isGun
-                      ? L('Yukarıya bir kişinin aylık payını yaz. Sıran olmayan aylarda bu tutar sabit gider olur; sıran gelince diğerlerinin payı ((kişi − 1) × tutar) gelir olarak yazılır. Tur bitince yeniden başlıyorsa tur sayısını yaz.', 'Enter your monthly contribution. On your turn the payout (members × amount) is added as income.')
+                      ? L('Yukarıya bir ödemedeki payını yaz; ayda birden fazla ödeniyorsa aşağıdan seç. Sıran olmayan aylarda bu tutar sabit gider olur; sıran gelince diğerlerinin payı ((kişi − 1) × tutar) gelir olarak yazılır. Tur bitince yeniden başlıyorsa tur sayısını yaz.', 'Enter your share per payment. Paid twice a month? Pick it below; it is tracked as one monthly total. On your turn the others\' shares are added as income.')
                       : isFinance
                       ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
                       : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir.', 'Enter the monthly installment above. Remaining installments are added every month automatically.')}
@@ -1528,7 +1540,27 @@ export default function Home() {
                             />
                             <Text style={s.note}>{L('Tutar güncel altın fiyatından hesaplandı; her ay aynı tutar yazılır, gerekirse o ayın kaydından düzeltirsin.', 'Amount uses today’s gold price; edit a month’s entry if needed.')}</Text>
                           </>
-                        ) : null}
+                        ) : (
+                          <>
+                            <Text style={s.fieldLabel}>{L('Ayda kaç kez ödeniyor', 'Payments per month')}</Text>
+                            <View style={s.chips}>
+                              {[
+                                { k: 1, t: L('Ayda 1', 'Monthly') },
+                                { k: 2, t: L('Ayda 2', 'Twice (15th & 30th)') },
+                                { k: 4, t: L('Haftalık', 'Weekly') },
+                              ].map((o) => (
+                                <TouchableOpacity key={o.k} style={[s.chip, gunTimes === o.k && s.chipOn]} onPress={() => setGunTimes(o.k)}>
+                                  <Text style={[s.chipText, gunTimes === o.k && s.chipTextOn]}>{o.t}</Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
+                            {gunTimes > 1 && parseNum(amount, lang) > 0 ? (
+                              <Text style={s.note}>
+                                {L('Aylık toplam: ', 'Monthly total: ') + money(parseNum(amount, lang) * gunTimes, data.currency) + L(' (ay bazında takip edilir)', ' (tracked per month)')}
+                              </Text>
+                            ) : null}
+                          </>
+                        )}
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Senin sıran (kaçıncı)', 'Your turn (#)')}</Text>
@@ -2004,6 +2036,9 @@ const s = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
+  amountBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 2, borderColor: '#0b1f4d', borderRadius: 12, paddingHorizontal: 14, marginTop: 6, backgroundColor: '#fff' },
+  amountSym: { fontSize: 24, fontWeight: '700', color: '#0b1f4d', marginRight: 6 },
+  amountInput: { flex: 1, minWidth: 0, width: '100%', fontSize: 26, fontWeight: '700', color: '#0b1f4d', paddingVertical: 10, outlineStyle: 'none' } as any,
   input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 10, fontSize: 16 },
   fieldLabel: { fontSize: 13, color: '#7a859f', marginTop: 16 },
   note: { fontSize: 13, color: '#0B1F4B', marginTop: 8 },
