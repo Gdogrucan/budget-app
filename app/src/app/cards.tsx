@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { webNarrow } from '../web';
@@ -8,6 +8,10 @@ import { useStore, money, parseNum, today, showDate } from '../store';
 import type { Card, CardKind } from '../store';
 import { cardStat, limitColor, loanGroups, gunPosition } from '../cards';
 import type { LoanGroup } from '../cards';
+import { DEBT_UNITS, debtValue, isGoldUnit, unitLabel } from '../debts';
+import { cachedPrices, refreshPrices } from '../prices';
+import type { Prices } from '../prices';
+import type { Debt } from '../store';
 import { catLabel, LOAN_CATS } from '../categories';
 import { confirmAction } from '../confirm';
 
@@ -20,7 +24,7 @@ export default function Cards() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanMeta } = useStore();
+  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanMeta, addDebt, updateDebt, removeDebt } = useStore();
   const [loanId, setLoanId] = useState<string | null>(null); // açık kredi (taksit grubu)
   const [loanAmt, setLoanAmt] = useState('');
   const [loanDay, setLoanDay] = useState('');
@@ -45,6 +49,24 @@ export default function Cards() {
   const [err, setErr] = useState('');
   const [showAllTx, setShowAllTx] = useState(false);
   const [addMenu, setAddMenu] = useState(false);
+  // Alacak / verecek
+  const [debtForm, setDebtForm] = useState<null | { id?: string; person: string; dir: Debt['dir']; unit: string; qty: string; note: string }>(null);
+  const [debtErr, setDebtErr] = useState('');
+  const [prices, setPrices] = useState<Prices>({});
+  const needGold = data.debts.some((x) => isGoldUnit(x.unit));
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const old = await cachedPrices();
+      if (live) setPrices(old);
+      if (!data.debts.length) return;
+      const r = await refreshPrices(old, data.assets, data.currency, needGold);
+      if (live) setPrices(r.prices);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [data.debts.length, needGold, data.currency]);
 
   const open = data.cards.find((c) => c.id === openId) ?? null;
 
@@ -63,6 +85,8 @@ export default function Cards() {
   const [showClosed, setShowClosed] = useState(false);
   const [closing, setClosing] = useState<null | { amt: string; date: string }>(null);
   const debits = data.cards.filter((c) => c.kind === 'debit');
+
+  const numTxt = (n: number) => (lang === 'tr' ? String(n).replace('.', ',') : String(n));
 
   // Kredi maliyeti: toplam geri ödeme (uygulamadan önce ödenmiş taksitler ilk kayıtlı taksitle aynı sayılır)
   // ve taksitlerden bulunan yıllık maliyet oranı (bankaların 'yıllık maliyet oranı' ile aynı mantık)
@@ -307,8 +331,8 @@ export default function Cards() {
                   {x.next ? L(` · sıradaki ${showDate(x.next).slice(0, 5)}`, ` · next ${showDate(x.next).slice(0, 5)}`) : ''}
                   {x.deliver ? (x.n - x.left >= x.deliver ? L(' · teslim alındı', ' · delivered') : L(` · teslim ${x.deliver}. taksit`, ` · delivery at #${x.deliver}`)) : ''}
                   {x.cat === 'gun' && x.gunTurn
-                    ? x.gunGot && x.gunGot.date > now
-                      ? L(` · sıran ${showDate(x.gunGot.date).slice(3)}`, ` · your turn ${showDate(x.gunGot.date).slice(3)}`)
+                    ? x.gunNext
+                      ? L(` · sıran ${showDate(x.gunNext).slice(3)}`, ` · your turn ${showDate(x.gunNext).slice(3)}`)
                       : L(' · sıranı aldın', ' · payout received')
                     : ''}
                 </Text>
@@ -371,6 +395,39 @@ export default function Cards() {
               : null}
           </View>
         ) : null}
+        {data.debts.length ? (
+          <>
+            <Text style={s.loansTitle}>{L('Alacak / Verecek', 'Owed / Owing')}</Text>
+            {data.debts.map((x) => {
+              const v = debtValue(x, cur, prices);
+              const owe = x.dir === 'owe';
+              return (
+                <TouchableOpacity
+                  key={x.id}
+                  style={[s.loan, { borderLeftColor: owe ? '#c0392b' : '#1e8449' }]}
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    setDebtErr('');
+                    setDebtForm({ id: x.id, person: x.person, dir: x.dir, unit: x.unit, qty: String(x.qty), note: x.note });
+                  }}
+                >
+                  <View style={s.loanTop}>
+                    <Text style={s.loanBank} numberOfLines={1}>
+                      {x.person}
+                      <Text style={s.loanSub}>{owe ? L('  · borcum', '  · I owe') : L('  · alacağım', '  · owes me')}</Text>
+                    </Text>
+                    <Text style={[s.loanV, !owe && { color: '#1e8449' }]}>{v === undefined ? '—' : money(v, cur)}</Text>
+                  </View>
+                  <Text style={s.loanSub} numberOfLines={1}>
+                    {isGoldUnit(x.unit) ? `${numTxt(x.qty)} × ${unitLabel(x.unit, lang)}` : money(x.qty, x.unit)}
+                    {x.note ? ` · ${x.note}` : ''}
+                    {isGoldUnit(x.unit) ? L(' · güncel altın fiyatıyla', ' · at today’s gold price') : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </>
+        ) : null}
       </ScrollView>
 
       {/* + Ekle: kart burada eklenir; kredi, nakit avans ve finansman gider formunu o modda açar (taksitler gider olduğu için tek giriş yolu) */}
@@ -383,6 +440,7 @@ export default function Cards() {
               { k: 'advance', t: L('Nakit avans', 'Cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
               { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
               { k: 'gun', t: L('Gün (altın günü)', 'Paluwagan'), d: L('Her ay para ya da altın koyup sırayla alınan gün', 'Rotating savings group') },
+              { k: 'debt_p', t: L('Alacak / Verecek', 'Owed / Owing'), d: L('Kişilere borcun ya da kişilerden alacağın (TL ya da altın)', 'Money or gold between people') },
             ].map((o) => (
               <TouchableOpacity
                 key={o.k}
@@ -390,7 +448,10 @@ export default function Cards() {
                 onPress={() => {
                   setAddMenu(false);
                   if (o.k === 'card') startAdd();
-                  else router.navigate({ pathname: '/', params: { add: o.k } });
+                  else if (o.k === 'debt_p') {
+                    setDebtErr('');
+                    setDebtForm({ person: '', dir: 'owe', unit: 'TRY', qty: '', note: '' });
+                  } else router.navigate({ pathname: '/', params: { add: o.k } });
                 }}
               >
                 <Text style={s.menuT}>{o.t}</Text>
@@ -530,6 +591,86 @@ export default function Cards() {
                 </>
               );
             })()}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Alacak / verecek */}
+      <Modal visible={debtForm !== null} transparent animationType="slide" onRequestClose={() => setDebtForm(null)}>
+        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.sheet}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {debtForm ? (
+                <>
+                  <Text style={s.sheetTitle}>{L('Alacak / Verecek', 'Owed / Owing')}</Text>
+                  <View style={s.chips}>
+                    {(['owe', 'owed'] as const).map((d) => (
+                      <TouchableOpacity key={d} style={[s.chip, debtForm.dir === d && s.chipOn]} onPress={() => setDebtForm({ ...debtForm, dir: d })}>
+                        <Text style={[s.chipText, debtForm.dir === d && { color: 'white' }]}>{d === 'owe' ? L('Ben borçluyum', 'I owe') : L('Bana borçlu', 'Owes me')}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={s.label}>{L('Kim', 'Who')}</Text>
+                  <TextInput style={s.input} value={debtForm.person} onChangeText={(v) => setDebtForm({ ...debtForm, person: v })} placeholder={L('ör. Kardeşim, Gökay', 'e.g. brother')} maxLength={30} />
+                  <Text style={s.label}>{L('Ne olarak', 'In')}</Text>
+                  <View style={s.chips}>
+                    {DEBT_UNITS.map((u) => (
+                      <TouchableOpacity key={u.code} style={[s.chip, debtForm.unit === u.code && s.chipOn]} onPress={() => setDebtForm({ ...debtForm, unit: u.code })}>
+                        <Text style={[s.chipText, debtForm.unit === u.code && { color: 'white' }]}>{u[lang]}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={s.label}>{isGoldUnit(debtForm.unit) ? L('Kaç adet / gram', 'How many') : L('Tutar', 'Amount')}</Text>
+                  <TextInput style={s.input} value={debtForm.qty} onChangeText={(v) => setDebtForm({ ...debtForm, qty: v })} keyboardType="decimal-pad" placeholder={isGoldUnit(debtForm.unit) ? '10' : '14600'} />
+                  {(() => {
+                    const q = parseNum(debtForm.qty, lang);
+                    const v = q > 0 ? debtValue({ unit: debtForm.unit, qty: q }, cur, prices) : undefined;
+                    return isGoldUnit(debtForm.unit) && v !== undefined ? <Text style={s.small2}>{L(`Bugünkü değeri ~${money(v, cur)}`, `Worth ~${money(v, cur)} today`)}</Text> : null;
+                  })()}
+                  <Text style={s.label}>{L('Not (isteğe bağlı)', 'Note (optional)')}</Text>
+                  <TextInput style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. annemin kirası payı', 'e.g. rent share')} maxLength={40} />
+                  {debtErr ? <Text style={s.err}>{debtErr}</Text> : null}
+                  <View style={[s.chips, { marginTop: 16 }]}>
+                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setDebtForm(null)}>
+                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[s.btn, { backgroundColor: '#FFD60A' }]}
+                      onPress={() => {
+                        const q = parseNum(debtForm.qty, lang);
+                        if (!debtForm.person.trim()) return setDebtErr(L('Kişinin adını yaz', 'Enter a name'));
+                        if (!(q > 0)) return setDebtErr(L('Miktarı yaz', 'Enter the amount'));
+                        const x = { person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), date: today() };
+                        if (debtForm.id) updateDebt(debtForm.id, x);
+                        else addDebt(x);
+                        setDebtForm(null);
+                      }}
+                    >
+                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {debtForm.id ? (
+                    <TouchableOpacity
+                      style={[s.btn, { backgroundColor: '#eef7f1', marginTop: 10 }]}
+                      onPress={() =>
+                        confirmAction({
+                          title: L('Kapandı mı?', 'Settled?'),
+                          message: L('Ödendiyse listeden kaldırılır. Para el değiştirdiyse gelir ya da gider olarak ayrıca girebilirsin.', 'Removes it from the list.'),
+                          yes: L('Kapandı', 'Settled'),
+                          no: L('Vazgeç', 'Cancel'),
+                          onYes: () => {
+                            removeDebt(debtForm.id!);
+                            setDebtForm(null);
+                          },
+                        })
+                      }
+                    >
+                      <Text style={[s.btnText, { color: '#1e8449', fontSize: 14 }]}>{L('Ödendi / kapandı', 'Settled')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </>
+              ) : null}
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>

@@ -13,6 +13,7 @@ import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, unitPrice, 
 import type { Prices } from '../prices';
 import { catLabel } from '../categories';
 import { cardStat, loanGroups, gunPosition } from '../cards';
+import { debtValue, isGoldUnit } from '../debts';
 
 const GREEN = '#2e9e5b';
 const RED = '#c0392b';
@@ -50,7 +51,7 @@ export default function Invest() {
     running.current = running.current.then(async () => {
       const old = latest.current ?? (await cachedPrices());
       setPrices(old);
-      const r = await refreshPrices(old, assets, currency);
+      const r = await refreshPrices(old, assets, currency, data.debts.some((x) => isGoldUnit(x.unit)));
       latest.current = r.prices;
       setPrices(r.prices);
       setFailed(r.failed);
@@ -294,10 +295,13 @@ export default function Invest() {
     loanDebt += g.late * g.monthly;
   }
   const cardDebt = data.cards.filter((c) => c.kind === 'credit').reduce((n, c) => n + Math.max(0, cardStat(data, c).used), 0);
-  const debt = loanDebt + cardDebt;
+  // Kişiler arası: alacak varlığa, borç borca (altın güncel fiyatla)
+  const personOwe = data.debts.filter((x) => x.dir === 'owe').reduce((n, x) => n + (debtValue(x, currency, prices) ?? 0), 0);
+  const personOwed = data.debts.filter((x) => x.dir === 'owed').reduce((n, x) => n + (debtValue(x, currency, prices) ?? 0), 0);
+  const debt = loanDebt + cardDebt + personOwe;
   // Banka hesaplarındaki para da varlıktır (banka kartı bakiyeleri)
   const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + Math.max(0, cardStat(data, c).balance), 0);
-  const assetsAll = total + gunCredit + bankCash;
+  const assetsAll = total + gunCredit + bankCash + personOwed;
 
   // Arşiv: kâr/zarar satışın para biriminde
   const soldRows = data.sold.map((x) => {

@@ -98,7 +98,12 @@ export type LoanGroup = {
   late: number;
   deliver?: number;
   gunTurn?: number;
-  gunGot?: { amount: number; date: string }; // gün: sıra gelince alınan para
+  gunGot?: { amount: number; date: string }; // gün: sıra gelince alınan para (eski tek tur)
+  gunN?: number;
+  gunAt?: number;
+  paidRec: number; // uygulamaya girilmiş ve vadesi geçmiş taksitler
+  gunGotSum: number; // gün: bugüne kadar alınan paralar
+  gunNext?: string; // gün: sıradaki alış tarihi
   pay?: string;
 };
 export function loanGroups(d: Data, now = today()): LoanGroup[] {
@@ -123,6 +128,10 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
       late: x.late ?? 0,
       deliver: x.deliver,
       gunTurn: x.gunTurn,
+      gunN: x.gunN,
+      gunAt: x.gunAt,
+      paidRec: 0,
+      gunGotSum: 0,
       pay: x.pay,
     });
     if (x.date > g.last) g.last = x.date;
@@ -135,18 +144,26 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
         g.next = x.date;
         g.monthly = x.amount;
       }
-    } else g.paidSum += x.amount;
+    } else {
+      g.paidSum += x.amount;
+      g.paidRec += x.amount;
+    }
   }
   for (const x of d.txs) {
     // Bütün taksitleri silinmiş (kapama günü ya da sonrası) kredi: kapama kaydındaki özetten
     if (x.closeOf && !map[x.closeOf] && x.snap) {
-      map[x.closeOf] = { g: x.closeOf, cat: x.cat ?? 'debt', tag: (x.tag ?? '').replace(/ · (erken kapama|early payoff)$/, ''), n: x.snap.n, monthly: x.snap.monthly, left: 0, rest: 0, first: x.snap.first, last: x.date, minI: x.snap.minI, paidSum: 0, payoff: 0, principal: x.snap.principal, fee: x.snap.fee, late: 0, pay: x.pay };
+      map[x.closeOf] = { g: x.closeOf, cat: x.cat ?? 'debt', tag: (x.tag ?? '').replace(/ · (erken kapama|early payoff)$/, ''), n: x.snap.n, monthly: x.snap.monthly, left: 0, rest: 0, first: x.snap.first, last: x.date, minI: x.snap.minI, paidSum: 0, payoff: 0, principal: x.snap.principal, fee: x.snap.fee, late: 0, pay: x.pay, paidRec: 0, gunGotSum: 0 };
     }
     if (x.closeOf && map[x.closeOf]) {
       map[x.closeOf].payoff += x.amount;
       map[x.closeOf].payDate = x.date;
     }
-    if (x.gunG && map[x.gunG]) map[x.gunG].gunGot = { amount: x.amount, date: x.date };
+    if (x.gunG && map[x.gunG]) {
+      const g = map[x.gunG];
+      g.gunGot = { amount: x.amount, date: x.date };
+      if (x.date <= now) g.gunGotSum += x.amount;
+      else if (!g.gunNext || x.date < g.gunNext) g.gunNext = x.date;
+    }
   }
   for (const g of Object.values(map)) {
     if (!g.next) g.monthly = d.txs.find((x) => x.inst?.g === g.g && x.date === g.last)?.amount ?? g.monthly;
@@ -159,10 +176,18 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
   return Object.values(map);
 }
 
-// Gün: sıradan önce alacak (koyduğun para), sıradan sonra borç (alınanın kalanı)
+// Gün: koyduğun para − aldığın para. Artıysa alacaklısın, eksiyse borçlusun.
+// Yeni gün (gunN): kendi sıranda ödemezsin, diğerlerinin payını alırsın; tur tekrar edebilir.
 export function gunPosition(g: LoanGroup, now = today()) {
+  if (g.gunN && g.gunTurn) {
+    const N = g.gunN;
+    const at = g.gunAt ?? 1;
+    let pre = 0;
+    for (let m = 1; m < at; m++) pre += ((m - 1) % N) + 1 === g.gunTurn ? -(N - 1) * g.monthly : g.monthly;
+    return pre + g.paidRec - g.gunGotSum;
+  }
   const got = g.gunGot && g.gunGot.date <= now ? g.gunGot.amount : 0;
-  // Sıran uygulamaya girmeden geçtiyse para önceden alınmıştır
+  // Eski tek turlu gün: sıran uygulamaya girmeden geçtiyse para önceden alınmıştır
   const before = !g.gunGot && (g.gunTurn ?? 0) < g.minI ? g.monthly * g.n : 0;
   return g.paidSum - got - before;
 }

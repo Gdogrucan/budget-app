@@ -56,7 +56,7 @@ export async function cachedPrices(): Promise<Prices> {
 }
 
 // Yalnızca gereken ve eskimiş fiyatları çeker. Kaynak yanıt vermezse son bilinen fiyat kalır.
-export async function refreshPrices(old: Prices, assets: Asset[], currency: string) {
+export async function refreshPrices(old: Prices, assets: Asset[], currency: string, extraGold = false) {
   const next: Prices = { ...old };
   let failed = false;
   const stale = (q: { got: number } | undefined, age: number) => !q || Date.now() - q.got > age;
@@ -73,7 +73,7 @@ export async function refreshPrices(old: Prices, assets: Asset[], currency: stri
   const ids = [...new Set(live.filter((a) => a.kind === 'crypto').map((a) => a.code))].sort();
   const jobs: Promise<void>[] = [];
   if (needFx && stale(old.fx, 60 * MIN)) jobs.push(run(getFx().then((q) => void (next.fx = q))));
-  if (live.some((a) => a.kind === 'gold') && stale(old.gold, 2 * MIN)) {
+  if ((extraGold || live.some((a) => a.kind === 'gold')) && stale(old.gold, 2 * MIN)) {
     jobs.push(run(getGold().then((q) => void (next.gold = q))));
   }
   if (ids.length && (stale(old.crypto, 2 * MIN) || ids.some((id) => !old.crypto?.v[id]))) {

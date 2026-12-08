@@ -34,6 +34,10 @@ export type Tx = {
   snap?: { n: number; minI: number; first: string; monthly: number; principal?: number; fee?: number }; // kapama anında kredinin özeti (taksit kaydı kalmasa da arşivde görünsün)
   gunG?: string; // gün: sıra gelince alınan toplu para (gelir), bağlı gün grubu
   gunTurn?: number; // gün: senin sıran (kaçıncı ay)
+  gunN?: number; // gün: kişi sayısı (tur uzunluğu)
+  gunAt?: number; // gün: uygulamaya girildiği ay (kaçıncı ay); öncesi hesaplanır
+  oldDebtOf?: string; // eski kart borcuna ödeme: hangi kart (uygulama öncesi harcama, ödendiği ay gider sayılır)
+  payId?: string; // bağlı kart ödemesi
   gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
   amount: number;
   date: string;
@@ -96,8 +100,10 @@ export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
-export type PlanMode = 'pct' | 'amt'; // autoPlan null: kullanıcı henüz seçmedi
+export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+export type PlanMode = 'pct' | 'amt';
+// Kişiler arası alacak / verecek: TL ya da altın (gram, çeyrek...) cinsinden; altında değer güncel fiyattan
+export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string }; // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanAmt(p: unknown): Plan {
   const out: Plan = {};
@@ -133,6 +139,10 @@ type Ctx = {
   updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
   removeCard: (id: string) => void;
   addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
+  addTxs: (list: Omit<Tx, 'id' | 'by'>[]) => void;
+  addDebt: (x: Omit<Debt, 'id' | 'by'>) => void;
+  updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>) => void;
+  removeDebt: (id: string) => void;
   removeCardPay: (id: string) => void;
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
   updateRec: (id: string, p: Partial<Pick<Rec, 'cat' | 'tag' | 'amount' | 'day' | 'pay'>>) => void;
@@ -175,6 +185,7 @@ function normalize(d: any): Data {
     recs: d.recs ?? [],
     assets: d.assets ?? [],
     sold: d.sold ?? [],
+    debts: d.debts ?? [],
     looseDocs: d.looseDocs ?? [],
     cards: d.cards ?? [],
     cardPays: d.cardPays ?? [],
@@ -325,6 +336,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     recs: [],
     assets: [],
     sold: [],
+    debts: [],
     looseDocs: [],
     cards: [],
     cardPays: [],
@@ -446,8 +458,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         txs: d.txs.map((x) => (x.pay === id ? { ...x, pay: undefined } : x)),
         recs: d.recs.map((r) => (r.pay === id ? { ...r, pay: undefined } : r)),
       })),
-    addCardPay: (p) => setData((d) => ({ ...d, cardPays: [{ ...p, id: newId(), ts: Date.now() }, ...d.cardPays] })),
-    removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id) })),
+    // Kart ödemesi gider değildir; ama kartın uygulama öncesi (açılış) borcuna giden kısmı o harcamalar hiç girilmediği için ödendiği ay gider sayılır
+    addCardPay: (p) =>
+      setData((d) => {
+        const id = newId();
+        const card = d.cards.find((c) => c.id === p.cardId);
+        const covered = d.txs.filter((x) => x.oldDebtOf === p.cardId).reduce((n, x) => n + x.amount, 0);
+        const left = Math.max(0, (card?.opening ?? 0) - covered);
+        const old = Math.round(Math.min(left, p.amount) * 100) / 100;
+        const tx: Tx[] =
+          card && old > 0
+            ? [{ id: id + 'o', type: 'expense', title: catLabel('card_old', i18n.language.startsWith('tr') ? 'tr' : 'en'), cat: 'card_old', tag: card.bank + (card.name ? ` ${card.name}` : ''), amount: old, date: p.date, by: d.me, ts: Date.now(), oldDebtOf: card.id, payId: id }]
+            : [];
+        return { ...d, cardPays: [{ ...p, id, ts: Date.now() }, ...d.cardPays], txs: [...tx, ...d.txs] };
+      }),
+    removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id), txs: d.txs.filter((x) => x.payId !== id) })),
+    addTxs: (list) => setData((d) => ({ ...d, txs: [...list.map((t, k) => ({ ...t, id: newId() + k, by: d.me, ts: Date.now() })), ...d.txs] })),
+    addDebt: (x) => setData((d) => ({ ...d, debts: [{ ...x, id: newId(), by: d.me }, ...d.debts] })),
+    updateDebt: (id, p) => setData((d) => ({ ...d, debts: d.debts.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+    removeDebt: (id) => setData((d) => ({ ...d, debts: d.debts.filter((x) => x.id !== id) })),
     updateTx: (id, p) =>
       setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     removeTx: (id) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.id !== id) })),

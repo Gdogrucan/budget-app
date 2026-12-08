@@ -27,6 +27,7 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'advance', en: 'Cash advance', tr: 'Nakit avans' },
   { key: 'finance', en: 'Savings finance', tr: 'Tasarruf finansmanı' },
   { key: 'gun', en: 'Paluwagan', tr: 'Gün (altın günü)' },
+  { key: 'card_old', en: 'Old card debt', tr: 'Eski kart borcu' }, // uygulama öncesi kart borcuna ödeme (formda seçilmez)
   { key: 'gun_in', en: 'Paluwagan payout', tr: 'Gün parası' }, // gelir tarafı: sıra gelince alınan toplu para (formda seçilmez)
   { key: 'advance_in', en: 'Cash advance', tr: 'Nakit avans' }, // gelir tarafı: çekilen nakit (formda seçilmez)
   { key: 'invest_sale', en: 'Investment sale', tr: 'Yatırım satışı' }, // gelir tarafı: varlık satışı (formda seçilmez)
@@ -102,7 +103,7 @@ const INCOME_COLORS: Record<string, string> = {
   advance_in: '#d4ac0d',
 };
 const SUB_COLORS: Record<string, string> = {
-  housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', finance: '#6c3483', gun: '#b7950b', gun_in: '#d4ac0d', bills: '#a569bd', subs: '#00a8c6', education: '#6c5ce7', loan_fee: '#4a235a',
+  housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', finance: '#6c3483', gun: '#b7950b', card_old: '#7f8c8d', gun_in: '#d4ac0d', bills: '#a569bd', subs: '#00a8c6', education: '#6c5ce7', loan_fee: '#4a235a',
   grocery: '#e67e22', fuel: '#d35400', transport: '#f5b041', health: '#ca6f1e', clothing: '#eb984e', electronics: '#a04000', car: '#784212',
   travel: '#e84393', leisure: '#f1948a', fun: '#c0392b', dining: '#ff7675',
   savings: '#1e8449', invest: '#27ae60',
