@@ -713,6 +713,28 @@ export default function Home() {
   }
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  // Ödeme penceresi: ödenecek satıra dokununca (kart borcunda kısmi ödeme ve hangi hesaptan)
+  const [payItem, setPayItem] = useState<Item | null>(null);
+  const [payAmt, setPayAmt] = useState('');
+  const [payFrom, setPayFrom] = useState('');
+  const [payErr, setPayErr] = useState('');
+  function openPay(item: Item) {
+    setPayItem(item);
+    setPayAmt(numText(item.amount, lang));
+    setPayFrom('');
+    setPayErr('');
+  }
+  function doPay() {
+    if (!payItem) return;
+    if (payItem.cardDue) {
+      const v = parseNum(payAmt, lang);
+      if (!(v > 0)) return setPayErr(L('Ödediğin tutarı yaz', 'Enter the amount paid'));
+      if (v > payItem.amount + 0.005) return setPayErr(L('Borçtan fazla olamaz', 'More than the balance'));
+      addCardPay({ cardId: payItem.cardDue, amount: Math.round(v * 100) / 100, date: today(), ...(payFrom ? { from: payFrom } : {}) });
+      if (v >= payItem.amount - 0.005) updateCard(payItem.cardDue, { deferYm: undefined });
+    } else markPaid(payItem);
+    setPayItem(null);
+  }
   function groupCard(head: Item) {
     const isInc = head.type === 'income';
     const list = (isInc ? incItems : expItems).filter((x) => x.cat === head.cat && !x.fromPlan && !isPending(x)).sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -837,7 +859,7 @@ export default function Home() {
       <TouchableOpacity
         key={item.id}
         activeOpacity={0.7}
-        onPress={() => (item.cardDue ? router.navigate('/cards') : openEdit(item))}
+        onPress={() => (pend && item.date.slice(0, 7) <= monthAdd(cur, item.cardDue ? 1 : 0) && !isInc ? openPay(item) : item.cardDue ? router.navigate('/cards') : openEdit(item))}
         style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, isLate && s.cLate]}
       >
         <View style={s.cHead}>
@@ -863,7 +885,7 @@ export default function Home() {
           </Text>
           {pend && item.date.slice(0, 7) <= monthAdd(cur, item.cardDue ? 1 : 0) ? (
             <>
-              <TouchableOpacity style={s.payBtn} onPress={() => markPaid(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+              <TouchableOpacity style={s.payBtn} onPress={() => (isInc ? markPaid(item) : openPay(item))} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
                 <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
               </TouchableOpacity>
               {!isInc && !item.virtual ? (
@@ -1057,6 +1079,64 @@ export default function Home() {
           </View>
         </View>
       </ScrollView>
+
+      {/* Ödeme penceresi */}
+      <Modal visible={payItem !== null} transparent animationType="fade" onRequestClose={() => setPayItem(null)}>
+        <KeyboardAvoidingView style={s.payBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.payPop}>
+            {payItem ? (
+              <>
+                <Text style={s.sheetTitle} numberOfLines={1}>
+                  {payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
+                </Text>
+                <Text style={s.note}>
+                  {L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
+                  {payItem.cardDue ? (payItem.late ? L(' · faiz işliyor', ' · accruing') : L(` · son ödeme ${showDate(payItem.date)}`, ` · due ${showDate(payItem.date)}`)) : ` · ${showDate(payItem.date)}`}
+                </Text>
+                {payItem.cardDue ? (
+                  <>
+                    <Text style={s.fieldLabel}>{L('Ödediğin tutar (kısmi olabilir)', 'Amount paid (can be partial)')}</Text>
+                    <TextInput style={s.input} value={payAmt} onChangeText={setPayAmt} keyboardType="decimal-pad" />
+                    {data.cards.some((c) => c.kind === 'debit') ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Hangi hesaptan', 'From account')}</Text>
+                        <View style={s.chips}>
+                          {[{ id: '', label: L('Belirtme', 'Not set') }, ...data.cards.filter((c) => c.kind === 'debit').map((c) => ({ id: c.id, label: c.bank }))].map((o) => (
+                            <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => setPayFrom(o.id)}>
+                              <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </>
+                    ) : null}
+                    <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
+                  </>
+                ) : null}
+                {payErr ? <Text style={s.err}>{payErr}</Text> : null}
+                <View style={[s.row, { marginTop: 16 }]}>
+                  {!payItem.virtual ? (
+                    <TouchableOpacity
+                      style={[s.btn, { backgroundColor: '#eef0f6' }]}
+                      onPress={() => {
+                        defer(payItem);
+                        setPayItem(null);
+                      }}
+                    >
+                      <Text style={[s.btnText, { color: '#5b6785' }]}>{L('Ertele', 'Defer')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={doPay}>
+                    <Text style={[s.btnText, { color: 'white' }]}>{L('Öde', 'Pay')}</Text>
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity onPress={() => setPayItem(null)} style={{ alignItems: 'center', marginTop: 12 }}>
+                  <Text style={{ color: '#7a859f', fontWeight: '600' }}>{L('Vazgeç', 'Cancel')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={discard}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -1701,6 +1781,8 @@ const s = StyleSheet.create({
   loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
   subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
+  payBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
+  payPop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420 },
   secHead: { fontSize: 12, fontWeight: '800', color: '#5b6785', marginTop: 4, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 },
   cPend: { backgroundColor: '#fffdf3', borderStyle: 'dashed', borderWidth: 1, borderColor: '#e6c84f' },
   cLate: { borderColor: '#c0392b', backgroundColor: '#fff5f4' },
