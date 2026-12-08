@@ -42,6 +42,8 @@ export type Tx = {
   payId?: string; // bağlı kart ödemesi
   paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı
   deferred?: string; // ertelendiyse asıl tarihi
+  paidTs?: number; // 'Öde' ile onaylandığı an (bakiye mutabakatı için)
+  recon?: boolean; // mutabakatla girilen kayıt (sonraki farka katılmaz)
   gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
   amount: number;
   date: string;
@@ -105,7 +107,7 @@ export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
 export type PlanMode = 'pct' | 'amt';
 // Kişiler arası alacak / verecek: TL ya da altın (gram, çeyrek...) cinsinden; altında değer güncel fiyattan
 export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string }; // autoPlan null: kullanıcı henüz seçmedi
@@ -145,6 +147,8 @@ type Ctx = {
   removeCard: (id: string) => void;
   addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
   addTxs: (list: Omit<Tx, 'id' | 'by'>[]) => void;
+  // Bakiye mutabakatı: hesap bakiyeleri güncellendiği an ve toplamı
+  setRecon: (r: { ts: number; total: number }) => void;
   // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
   payRec: (rid: string, date: string) => void;
   addDebt: (x: Omit<Debt, 'id' | 'by'>) => void;
@@ -193,6 +197,7 @@ function normalize(d: any): Data {
     assets: d.assets ?? [],
     sold: d.sold ?? [],
     debts: d.debts ?? [],
+    recon: d.recon,
     looseDocs: d.looseDocs ?? [],
     cards: d.cards ?? [],
     cardPays: d.cardPays ?? [],
@@ -487,6 +492,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: r.amount, date, by: r.by, rid: r.id, pay: r.pay, ts: Date.now(), paid: true };
         return { ...d, recs: d.recs.map((x) => (x.id === rid ? { ...x, last: date.slice(0, 7) } : x)), txs: [tx, ...d.txs] };
       }),
+    setRecon: (r) => setData((d) => ({ ...d, recon: r })),
     addTxs: (list) => setData((d) => ({ ...d, txs: [...list.map((t, k) => ({ ...t, id: newId() + k, by: d.me, ts: Date.now() })), ...d.txs] })),
     addDebt: (x) => setData((d) => ({ ...d, debts: [{ ...x, id: newId(), by: d.me }, ...d.debts] })),
     updateDebt: (id, p) => setData((d) => ({ ...d, debts: d.debts.map((x) => (x.id === id ? { ...x, ...p } : x)) })),

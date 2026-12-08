@@ -34,7 +34,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -272,6 +272,7 @@ export default function Home() {
   }
 
   function close() {
+    setReconMark(false);
     if (backTo) {
       router.navigate(backTo as '/cards');
       setBackTo('');
@@ -501,7 +502,8 @@ export default function Home() {
           if (!a) return;
           addAssetWithTx(a, { type: 'expense', title: catLabel(c, lang), cat: c, tag: tg || assetLabel(a), amount: n, date, nid, photo: photo || undefined, pay: p });
         } else {
-          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p });
+          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(reconMark ? { recon: true } : {}) });
+          setReconMark(false);
         }
       }
       const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
@@ -697,7 +699,7 @@ export default function Home() {
       return;
     }
     if (item.virtual && item.rid) payRec(item.rid, item.date);
-    else updateTx(item.id, { paid: true, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
+    else updateTx(item.id, { paid: true, paidTs: Date.now(), ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
@@ -724,6 +726,50 @@ export default function Home() {
     setPayFrom('');
     setPayErr('');
   }
+  // ---------- Hesaplar ve bakiye mutabakatı ----------
+  const debits = data.cards.filter((c) => c.kind === 'debit');
+  const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0);
+  const [balOpen, setBalOpen] = useState(false);
+  const [balIn, setBalIn] = useState<Record<string, string>>({});
+  const [diffInfo, setDiffInfo] = useState<null | { diff: number }>(null);
+  const [reconMark, setReconMark] = useState(false); // fark penceresinden açılan kayıt sonraki mutabakata katılmasın
+  // Referans andan beri hesaba giren/çıkan para (kredi kartıyla yapılan harcama hesabı etkilemez)
+  function flowSince(ts0: number) {
+    const t = today();
+    let net = 0;
+    for (const x of data.txs) {
+      if (x.recon || x.fromPlan || x.cat === OPENING_CAT || x.oldDebtOf || x.date > t) continue;
+      if (x.pay && creditIds.has(x.pay)) continue;
+      const sched = !!(x.inst || x.rid);
+      const counted = sched ? !!x.paid && ((x.paidTs ?? x.ts ?? 0) > ts0) : (x.ts ?? 0) > ts0;
+      if (counted) net += x.type === 'income' ? x.amount : -x.amount;
+    }
+    for (const y of data.cardPays) if (y.ts > ts0) net -= y.amount;
+    return net;
+  }
+  function openBalances() {
+    setBalIn(Object.fromEntries(debits.map((c) => [c.id, numText(Math.round(cardStat(data, c).balance * 100) / 100, lang)])));
+    setBalOpen(true);
+  }
+  function saveBalances() {
+    const now = Date.now();
+    let actual = 0;
+    for (const c of debits) {
+      const v = parseNum(balIn[c.id] ?? '', lang);
+      const b = isFinite(v) ? v : cardStat(data, c).balance;
+      actual += b;
+      updateCard(c.id, { balance: Math.round(b * 100) / 100, balanceAt: now });
+    }
+    const r = data.recon;
+    setRecon({ ts: now, total: Math.round(actual * 100) / 100 });
+    setBalOpen(false);
+    if (r) {
+      const diff = Math.round((actual - (r.total + flowSince(r.ts))) * 100) / 100;
+      if (Math.abs(diff) >= 100) setDiffInfo({ diff });
+    }
+  }
+  const reconOld = debits.length > 0 && (!data.recon || Date.now() - data.recon.ts > 30 * 86400000);
+
   function doPay() {
     if (!payItem) return;
     if (payItem.cardDue) {
@@ -927,6 +973,13 @@ export default function Home() {
             <Text style={s.depBannerText}>🏦 {L('Mevduat faizi geldi mi? Yatırım ekranında onayla →', 'Deposit interest due? Confirm in Investments →')}</Text>
           </TouchableOpacity>
         ) : null}
+        {reconOld && off === 0 ? (
+          <TouchableOpacity style={s.depBanner} onPress={openBalances}>
+            <Text style={s.depBannerText}>
+              🏦 {data.recon ? L('Hesap bakiyelerini güncelle (1 dk), farkı kontrol edelim →', 'Update account balances (1 min) →') : L('Hesap bakiyelerini bir kez gir; sonra uygulama farkı kendisi kontrol eder →', 'Enter account balances once; the app checks differences later →')}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         <View style={s.card}>
           {/* Üst sıra: solda Harcanabilir, sağda Gider sütunuyla aynı hizada "Gelirin dağılımı" ve pasta */}
           <View style={[s.row, { marginBottom: 14, alignItems: 'flex-start' }]}>
@@ -935,6 +988,19 @@ export default function Home() {
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {leftText}
               </Text>
+              {debits.length && off === 0 ? (
+                <TouchableOpacity onPress={openBalances} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                  <Text style={s.cashLine} numberOfLines={2}>
+                    {L('Hesaplarda ', 'In accounts ')}
+                    <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
+                    {'\n'}
+                    {L('hepsini ödeyince ', 'after dues ')}
+                    <Text style={{ color: cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) < 0 ? '#ff6b6b' : '#7ee2a8', fontWeight: '800' }}>
+                      {num(cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0))}
+                    </Text>
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
               {budgetLeft > 0 ? (
                 <Text style={s.budgetLeft} numberOfLines={1}>
                   {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
@@ -1079,6 +1145,75 @@ export default function Home() {
           </View>
         </View>
       </ScrollView>
+
+      {/* Bakiye güncelleme */}
+      <Modal visible={balOpen} transparent animationType="fade" onRequestClose={() => setBalOpen(false)}>
+        <KeyboardAvoidingView style={s.payBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.payPop}>
+            <Text style={s.sheetTitle}>{L('Hesaplarında şu an ne var?', 'What is in your accounts now?')}</Text>
+            <Text style={s.note}>{L('Bankadaki güncel bakiyeleri yaz. Uygulama son güncellemeden beri girdiğin kayıtlarla karşılaştırır.', 'Enter the current balances; the app compares them with your entries since last time.')}</Text>
+            {debits.map((c) => (
+              <View key={c.id} style={[s.row, { alignItems: 'center', marginTop: 10 }]}>
+                <Text style={[s.fieldLabel, { flex: 1, marginTop: 0 }]}>{c.bank + (c.name ? ` ${c.name}` : '')}</Text>
+                <TextInput style={[s.input, { flex: 1, marginTop: 0 }]} value={balIn[c.id] ?? ''} onChangeText={(v) => setBalIn({ ...balIn, [c.id]: v })} keyboardType="decimal-pad" />
+              </View>
+            ))}
+            <View style={[s.row, { marginTop: 16 }]}>
+              <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6' }]} onPress={() => setBalOpen(false)}>
+                <Text style={[s.btnText, { color: '#5b6785' }]}>{L('Vazgeç', 'Cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={saveBalances}>
+                <Text style={[s.btnText, { color: 'white' }]}>{L('Kaydet', 'Save')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Fark çıktı: nasıl kapatılsın */}
+      <Modal visible={diffInfo !== null} transparent animationType="fade" onRequestClose={() => setDiffInfo(null)}>
+        <View style={s.payBackdrop}>
+          <View style={s.payPop}>
+            {diffInfo ? (
+              <>
+                <Text style={s.sheetTitle}>
+                  {diffInfo.diff < 0
+                    ? L(`Hesaplarında beklenenden ${num(-diffInfo.diff)} az var`, `${num(-diffInfo.diff)} less than expected`)
+                    : L(`Hesaplarında beklenenden ${num(diffInfo.diff)} fazla var`, `${num(diffInfo.diff)} more than expected`)}
+                </Text>
+                <Text style={s.note}>{L('Son güncellemeden beri girdiğin gelir ve giderler bu farkı açıklamıyor. Ne oldu?', 'Your entries since last time do not explain this. What happened?')}</Text>
+                <TouchableOpacity
+                  style={[s.diffOpt]}
+                  onPress={() => {
+                    const d0 = diffInfo.diff;
+                    setDiffInfo(null);
+                    setReconMark(true);
+                    openNew(d0 < 0 ? 'expense' : 'income');
+                    setAmount(numText(Math.abs(d0), lang));
+                  }}
+                >
+                  <Text style={s.diffOptT}>{diffInfo.diff < 0 ? L('Girmediğim bir harcama var', 'I missed an expense') : L('Girmediğim bir gelir var', 'I missed some income')}</Text>
+                  <Text style={s.small2b}>{L('Form tutarı dolu açılır, kalemini seçip kaydedersin', 'Opens the form with the amount filled in')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.diffOpt]}
+                  onPress={() => {
+                    const d0 = diffInfo.diff;
+                    addTx({ type: d0 < 0 ? 'expense' : 'income', title: catLabel('adjust', lang), cat: 'adjust', tag: '', amount: Math.abs(d0), date: today(), recon: true, paid: true });
+                    setDiffInfo(null);
+                  }}
+                >
+                  <Text style={s.diffOptT}>{L('Bilmiyorum, eşitle', 'Not sure, balance it')}</Text>
+                  <Text style={s.small2b}>{L('"Açıklanamayan fark" diye kaydedilir; Analiz\'de ayrı görünür', 'Recorded as "Unexplained difference"')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setDiffInfo(null)} style={{ alignItems: 'center', marginTop: 12 }}>
+                  <Text style={{ color: '#7a859f', fontWeight: '600' }}>{L('Sonra bakarım', 'Later')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
 
       {/* Ödeme penceresi */}
       <Modal visible={payItem !== null} transparent animationType="fade" onRequestClose={() => setPayItem(null)}>
@@ -1781,6 +1916,10 @@ const s = StyleSheet.create({
   loanHint: { fontSize: 12, color: '#5b6785' },
   subsCount: { fontSize: 12, fontWeight: '500', color: '#7a859f' },
   subsAdd: { fontSize: 12, fontWeight: '700', color: '#6c4fd8' },
+  cashLine: { color: '#aab6d6', fontSize: 11, marginTop: 4, lineHeight: 15 },
+  diffOpt: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 12, padding: 12, marginTop: 10 },
+  diffOptT: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
+  small2b: { fontSize: 12, color: '#7a859f', marginTop: 2 },
   payBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
   payPop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420 },
   secHead: { fontSize: 12, fontWeight: '800', color: '#5b6785', marginTop: 4, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 },
