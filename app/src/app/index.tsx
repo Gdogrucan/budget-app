@@ -21,7 +21,8 @@ import { DOCS_ON } from '../features';
 import { track } from '../analytics';
 import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
-import { cardStat } from '../cards';
+import { cardStat, cardInterest } from '../cards';
+import { cardLabel } from '../names';
 import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset, Tx } from '../store';
@@ -124,9 +125,9 @@ export default function Home() {
       return {
         id: 'carddue-' + c.id,
         type: 'expense' as const,
-        title: c.bank,
+        title: cardLabel(c, data.cards, lang),
         cat: 'card_old',
-        tag: c.bank + (c.name ? ` ${c.name}` : ''),
+        tag: cardLabel(c, data.cards, lang),
         amount: Math.round((stmt ? st.toPay : st.carryLeft) * 100) / 100,
         date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : late ? today() : st.due,
         by: '',
@@ -968,9 +969,14 @@ export default function Home() {
     const icon = item.virtual ? '🔁 ' : '';
     const pend = isPending(item);
     const late = pend ? Math.round((Date.parse(tdy + 'T12:00:00') - Date.parse(item.date + 'T12:00:00')) / 86400000) : 0;
+    // Kart ekstresinde faiz işliyorsa bugüne kadarki tahmini faiz
+    const dueCard = item.cardDue && item.late ? data.cards.find((c) => c.id === item.cardDue) : undefined;
+    const fi = dueCard ? cardInterest(data, dueCard) : null;
     const dateLabel = item.cardDue
       ? item.late
-        ? L('faiz işliyor', 'accruing')
+        ? fi && fi.soFar >= 1
+          ? L(`faiz ~${moneyShort(fi.soFar, data.currency)}`, `interest ~${moneyShort(fi.soFar, data.currency)}`)
+          : L('faiz işliyor', 'accruing')
         : `${item.date.slice(8)}.${item.date.slice(5, 7)}`
       : pend
         ? late > 0
@@ -1253,7 +1259,7 @@ export default function Home() {
             <Text style={s.note}>{L('Bankadaki güncel bakiyeleri yaz. Uygulama son güncellemeden beri girdiğin kayıtlarla karşılaştırır.', 'Enter the current balances; the app compares them with your entries since last time.')}</Text>
             {debits.map((c) => (
               <View key={c.id} style={[s.row, { alignItems: 'center', marginTop: 10 }]}>
-                <Text style={[s.fieldLabel, { flex: 1, marginTop: 0 }]}>{c.bank + (c.name ? ` ${c.name}` : '')}</Text>
+                <Text style={[s.fieldLabel, { flex: 1, marginTop: 0 }]}>{cardLabel(c, data.cards, lang)}</Text>
                 <TextInput style={[s.input, { flex: 1, marginTop: 0 }]} value={balIn[c.id] ?? ''} onChangeText={(v) => setBalIn({ ...balIn, [c.id]: v })} keyboardType="decimal-pad" />
               </View>
             ))}
@@ -1338,7 +1344,7 @@ export default function Home() {
                   <>
                     <Text style={s.fieldLabel}>{L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
                     <View style={s.chips}>
-                      {[...debits.map((c) => ({ id: c.id, label: L(`${c.bank} hesabı`, `${c.bank} account`) + (c.name ? ` ${c.name}` : '') })), { id: '', label: L('Nakit / diğer', 'Cash / other') }].map((o) => (
+                      {[...debits.map((c) => ({ id: c.id, label: cardLabel(c, data.cards, lang) })), { id: '', label: L('Nakit / diğer', 'Cash / other') }].map((o) => (
                         <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => { setPayFrom(o.id); setPayErr(''); }}>
                           <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
                         </TouchableOpacity>
@@ -1522,7 +1528,7 @@ export default function Home() {
                         <View style={s.chips}>
                           {creditCards.map((c) => (
                             <TouchableOpacity key={c.id} style={[s.chip, pay === c.id && s.chipOn]} onPress={() => setPay(c.id)}>
-                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{c.bank + (c.name ? ` ${c.name}` : '')}</Text>
+                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{cardLabel(c, data.cards, lang)}</Text>
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -1795,7 +1801,7 @@ export default function Home() {
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <View style={s.chips}>
-                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: c.kind === 'debit' ? L(`${c.bank} hesabı`, `${c.bank} account`) : c.bank + (c.name ? ` ${c.name}` : '') }))].map((o) => (
+                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: cardLabel(c, data.cards, lang) }))].map((o) => (
                           <TouchableOpacity
                             key={o.id || 'cash'}
                             style={[s.chip, pay === o.id && s.chipOn]}
