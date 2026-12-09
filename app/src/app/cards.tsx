@@ -241,7 +241,7 @@ export default function Cards() {
           {f.days > 0
             ? L(`Son ${f.days} günde ~${money(f.soFar, cur)}`, `Last ${f.days} days: ~${money(f.soFar, cur)}`)
             : L('Bugün başladı', 'Started today')}
-          {L(` · ${ddmm} ekstresine ~${money(f.toStmt, cur)} yansıyabilir`, ` · ~${money(f.toStmt, cur)} on the ${ddmm} statement`)}
+          {L(` · ${ddmm} ekstresine ~${money(f.toStmt, cur)} yansıyabilir${f.tax ? ' (vergiler dahil)' : ''}`, ` · ~${money(f.toStmt, cur)} on the ${ddmm} statement${f.tax ? ' (incl. taxes)' : ''}`)}
         </Text>
         {full ? (
           <Text style={s.intNote}>
