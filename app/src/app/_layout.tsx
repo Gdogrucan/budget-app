@@ -1,6 +1,8 @@
 import { DOCS_ON } from '../features';
 import '../i18n';
-import { Tabs } from 'expo-router';
+import { Tabs, usePathname } from 'expo-router';
+import { useEffect } from 'react';
+import { track } from '../analytics';
 import { View, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StoreProvider } from '../store';
@@ -8,6 +10,15 @@ import { MoneyIcon, DocIcon, ChartIcon, GearIcon, CardIcon } from '../TabIcons';
 
 export default function RootLayout() {
   const { t } = useTranslation();
+  const path = usePathname();
+  useEffect(() => {
+    track('app_opened');
+  }, []);
+  useEffect(() => {
+    // Yalnız ekran adı (home, cards, invest, settings) gider
+    const name = path.replace(/^\/(budget-app\/?)?/, '').split('/')[0] || 'home';
+    track('screen_viewed', { screen: name });
+  }, [path]);
   return (
     <StoreProvider>
       {/* Web'de bilgisayar ekranında her şey tüm genişliğe yayılmasın: telefon genişliğinde ortala */}

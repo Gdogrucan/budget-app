@@ -5,6 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { useStore, monthItems, today } from '../store';
 import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
 import { exportBackup, pickBackup } from '../backup';
+import { exportExcel } from '../excel';
+import { statsAvailable } from '../analytics';
+import { setFlags, useFlags } from '../flags';
 import { confirmAction } from '../confirm';
 
 const LANGS = [
@@ -22,14 +25,15 @@ export default function Settings() {
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
   const base = computeSuggestion(monthItems(data, today().slice(0, 7)), data.plan, amtOf(data)).base;
   const [saved, setSaved] = useState(false);
+  const flags = useFlags();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>{t('settings.title')}</Text>
         <Text style={[s.dataNote, { marginBottom: 10 }]}>
           {lang === 'tr'
-            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Ara sıra yedeği indir; telefon değişirse ya da kaybolursa onunla geri yüklersin.'
-            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Download a backup now and then.'}
+            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Ara sıra yedek al; telefon değişirse ya da kaybolursa onunla geri yüklersin.'
+            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Back up now and then.'}
         </Text>
 
         {/* Yedek: veriler sadece telefonda; telefon değişince ya da kaybolunca bu dosyayla geri gelir */}
@@ -38,7 +42,7 @@ export default function Settings() {
             style={[s.chip, { flex: 1, alignItems: 'center' }]}
             onPress={() => exportBackup(data).then(() => setBmsg(L('Yedek dosyası hazırlandı ✓', 'Backup file ready ✓'))).catch(() => setBmsg(L('Yedek alınamadı', 'Backup failed')))}
           >
-            <Text style={s.chipText}>⬇ {L('Yedeği indir', 'Download backup')}</Text>
+            <Text style={s.chipText}>⬆ {L('Yedek al', 'Back up')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[s.chip, { flex: 1, alignItems: 'center' }]}
@@ -66,11 +70,36 @@ export default function Settings() {
               }
             }}
           >
-            <Text style={s.chipText}>⬆ {L('Yedeği yükle', 'Load backup')}</Text>
+            <Text style={s.chipText}>⬇ {L('Yedeği yükle', 'Load backup')}</Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={[s.chip, { alignItems: 'center', marginTop: 8 }]}
+          onPress={() => exportExcel(data, lang).then(() => setBmsg(L('Excel dosyası hazırlandı ✓', 'Excel file ready ✓'))).catch(() => setBmsg(L('Excel çıktısı alınamadı', 'Export failed')))}
+        >
+          <Text style={s.chipText}>📊 {L('Excel çıktısı al', 'Export to Excel')}</Text>
+        </TouchableOpacity>
         {bmsg ? <Text style={s.saved}>{bmsg}</Text> : null}
-        <Text style={s.hint2}>{L('Fiş ve belge fotoğrafları yedeğe girmez, telefonda kalır.', 'Receipt photos are not included.')}</Text>
+        <Text style={s.hint2}>
+          {L('Yedek al, telefonun paylaş menüsünü açar: kendine Mail, WhatsApp ya da iCloud Drive / Google Drive ile gönderebilirsin. Excel çıktısı da aynı yoldan gelir. Fiş ve belge fotoğrafları yedeğe girmez.', 'Back up opens the share menu: send it to yourself by mail, WhatsApp or cloud drive. Excel export works the same way. Receipt photos are not included.')}
+        </Text>
+
+        {statsAvailable && flags ? (
+          <View style={[s.line, { marginTop: 14 }]}>
+            <Text style={[s.lineLabel, { fontSize: 14 }]}>{L('İsimsiz kullanım istatistiği', 'Anonymous usage stats')}</Text>
+            {([true, false] as const).map((on) => {
+              const sel = !flags.statsOff === on;
+              return (
+                <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => setFlags({ statsOff: !on })}>
+                  <Text style={[s.miniText, sel && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+        {statsAvailable ? (
+          <Text style={s.hint2}>{L('Sadece uygulamanın açıldığı, kayıt eklendiği ve hangi ekranın kullanıldığı sayılır. Tutar, kalem, banka ya da isim gönderilmez.', 'Only app opens, entries added and screens used are counted. No amounts, categories, banks or names are sent.')}</Text>
+        ) : null}
 
         <Text style={s.h2}>{t('settings.name')}</Text>
         <TextInput

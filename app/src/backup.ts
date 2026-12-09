@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
-import { File, Paths } from 'expo-file-system';
+import { File as FsFile, Paths } from 'expo-file-system';
 import type { Data } from './store';
 
 // Yedek: bütün kayıtlar tek JSON dosyasında. Fotoğraf ve PDF belgeleri telefonda kalır, yedeğe girmez.
@@ -13,22 +13,40 @@ export function backupName() {
 
 export async function exportBackup(data: Data) {
   const json = JSON.stringify({ app: 'aile-butcem', v: 1, at: new Date().toISOString(), ...data }, null, 1);
+  await shareFile(backupName(), json, 'application/json', 'Yedek');
+}
+
+// Dosyayı telefonun paylaş menüsüyle gönderir (Mail, WhatsApp, iCloud Drive, Drive...).
+// Web'de tarayıcı dosya paylaşabiliyorsa paylaş menüsü açılır; yoksa dosya indirilir.
+export async function shareFile(name: string, text: string, mime: string, title: string) {
   if (Platform.OS === 'web') {
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const blob = new Blob([text], { type: mime });
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    try {
+      const file = new File([blob], name, { type: mime });
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({ files: [file], title });
+        return;
+      }
+    } catch (e) {
+      // Kullanıcı paylaşımı kapattıysa indirme de yapılmaz
+      if (e instanceof Error && e.name === 'AbortError') return;
+    }
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = backupName();
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     return;
   }
-  const f = new File(Paths.cache, backupName());
+  const f = new FsFile(Paths.cache, name);
   if (f.exists) f.delete();
   f.create();
-  f.write(json);
-  await Sharing.shareAsync(f.uri, { mimeType: 'application/json', dialogTitle: 'Yedek' });
+  f.write(text);
+  await Sharing.shareAsync(f.uri, { mimeType: mime, dialogTitle: title });
 }
 
 // Seçilen dosyanın içeriği; vazgeçilirse null
@@ -36,6 +54,6 @@ export async function pickBackup(): Promise<unknown | null> {
   const r = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'text/plain', '*/*'], copyToCacheDirectory: true });
   if (r.canceled || !r.assets?.[0]) return null;
   const a = r.assets[0];
-  const text = Platform.OS === 'web' && a.file ? await a.file.text() : await new File(a.uri).text();
+  const text = Platform.OS === 'web' && a.file ? await a.file.text() : await new FsFile(a.uri).text();
   return JSON.parse(text);
 }

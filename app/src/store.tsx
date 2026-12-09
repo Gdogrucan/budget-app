@@ -49,7 +49,7 @@ export type Tx = {
   date: string;
   by: string;
 };
-export type Item = Tx & { virtual?: boolean; spent?: number; cardDue?: string }; // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
+export type Item = Tx & { virtual?: boolean; spent?: number; cardDue?: string; cardStmt?: boolean }; // cardStmt: kart ekstresi uygulamadaki harcamalardan (gider toplamına girmez) // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -151,7 +151,7 @@ type Ctx = {
   // Bakiye mutabakatı: hesap bakiyeleri güncellendiği an ve toplamı
   setRecon: (r: { ts: number; total: number }) => void;
   // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
-  payRec: (rid: string, date: string) => void;
+  payRec: (rid: string, date: string, pay?: string) => void;
   addDebt: (x: Omit<Debt, 'id' | 'by'>) => void;
   updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>) => void;
   removeDebt: (id: string) => void;
@@ -486,11 +486,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...d, cardPays: [{ ...p, id, ts: Date.now() }, ...d.cardPays], txs: [...tx, ...d.txs] };
       }),
     removeCardPay: (id) => setData((d) => ({ ...d, cardPays: d.cardPays.filter((x) => x.id !== id), txs: d.txs.filter((x) => x.payId !== id) })),
-    payRec: (rid, date) =>
+    payRec: (rid, date, pay) =>
       setData((d) => {
         const r = d.recs.find((x) => x.id === rid);
         if (!r) return d;
-        const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: r.amount, date, by: r.by, rid: r.id, pay: r.pay, ts: Date.now(), paid: true };
+        const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: r.amount, date, by: r.by, rid: r.id, pay: pay === undefined ? r.pay : pay || undefined, ts: Date.now(), paidTs: Date.now(), paid: true };
         return { ...d, recs: d.recs.map((x) => (x.id === rid ? { ...x, last: date.slice(0, 7) } : x)), txs: [tx, ...d.txs] };
       }),
     setRecon: (r) => setData((d) => ({ ...d, recon: r })),
@@ -500,7 +500,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     removeDebt: (id) => setData((d) => ({ ...d, debts: d.debts.filter((x) => x.id !== id) })),
     updateTx: (id, p) =>
       setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
-    removeTx: (id) => setData((d) => ({ ...d, txs: d.txs.filter((x) => x.id !== id) })),
+    // Gider silinince bağlı varlık kalır, yalnız bağlantı kopar
+    removeTx: (id) =>
+      setData((d) => ({
+        ...d,
+        txs: d.txs.filter((x) => x.id !== id),
+        assets: d.assets.some((a) => a.txId === id) ? d.assets.map((a) => (a.txId === id ? { ...a, txId: undefined } : a)) : d.assets,
+      })),
     addLooseDoc: (x) => setData((d) => ({ ...d, looseDocs: [{ ...x, id: newId(), by: d.me }, ...d.looseDocs] })),
     removeLooseDoc: (id) => setData((d) => ({ ...d, looseDocs: d.looseDocs.filter((x) => x.id !== id) })),
     addRec: (r, replaceTxId) =>

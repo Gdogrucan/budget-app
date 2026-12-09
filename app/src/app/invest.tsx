@@ -93,7 +93,7 @@ export default function Invest() {
   const [rate, setRate] = useState(''); // mevduat: yıllık net faiz %
   const [term, setTerm] = useState(32);
   const [next, setNext] = useState('');
-  const [toBudget, setToBudget] = useState(true);
+  const [toBudget, setToBudget] = useState(false);
   const [buyTotal, setBuyTotal] = useState(false); // alış: 1 adet fiyatı mı, toplam ödenen mi
   const [coinQ, setCoinQ] = useState('');
   const [coinRes, setCoinRes] = useState<{ id: string; name: string; symbol: string }[]>([]);
@@ -149,7 +149,7 @@ export default function Invest() {
     setRate(a?.rate !== undefined ? numText(a.rate, lang) : '');
     setTerm(a?.term ?? 32);
     setNext(a?.next ?? '');
-    setToBudget(true);
+    setToBudget(false);
     setBuyTotal(false);
     setCoinQ('');
     setCoinRes([]);
