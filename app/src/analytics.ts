@@ -4,8 +4,10 @@ import { loadFlags, setFlags } from './flags';
 // Kullanım istatistiği (PostHog). İsimsiz cihaz kimliği ve yalnızca olay adları gider:
 // 'app_opened', 'entry_added' (gelir mi gider mi), 'screen_viewed' (ekran adı).
 // Tutar, kategori, etiket, banka adı, kişi adı GÖNDERİLMEZ. Anahtar boşsa hiçbir şey gönderilmez.
-const KEY = process.env.EXPO_PUBLIC_POSTHOG_KEY ?? '';
-const HOST = process.env.EXPO_PUBLIC_POSTHOG_HOST ?? 'https://us.i.posthog.com';
+// Proje anahtarı herkese açık türdendir (yalnız olay göndermeye yarar). Derlemede EXPO_PUBLIC_POSTHOG_KEY ile değiştirilebilir.
+// Bölge: PostHog adresi eu.posthog.com ise EU, us.posthog.com ise US.
+const KEY = process.env.EXPO_PUBLIC_POSTHOG_KEY || 'phc_qvBudS3H2MMxQq29vfzEHeGD5s4Tse7L767vgEbP9Ldy';
+const HOST = process.env.EXPO_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com';
 
 export const statsAvailable = KEY !== '';
 
