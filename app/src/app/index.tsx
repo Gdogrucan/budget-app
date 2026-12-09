@@ -18,6 +18,8 @@ import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
+import { track } from '../analytics';
+import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat } from '../cards';
 import { pct as fmtPct } from '../pct';
@@ -36,7 +38,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, removeAssetAndTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -86,6 +88,8 @@ export default function Home() {
   const [photo, setPhoto] = useState('');
   const [viewPhoto, setViewPhoto] = useState('');
   const [off, setOff] = useState(0);
+  const [autoSum, closeAutoSum] = useAutoSummary();
+  const [sumYm, setSumYm] = useState<string | null>(null); // elle açılan ay özeti
 
   // Tekrarlanan gelir/giderlerin ve kredi taksitlerinin hatırlatmalarını güncel tut.
   // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
@@ -107,22 +111,30 @@ export default function Home() {
   const openingSum = items.filter((x) => x.type === 'income' && x.cat === OPENING_CAT).reduce((n, x) => n + x.amount, 0);
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
+  const tdy0 = today();
   const cardDues: Item[] = data.cards
     .filter((c) => c.kind === 'credit')
     .map((c) => ({ c, st: cardStat(data, c) }))
-    .filter(({ c, st }) => st.carryLeft > 0.005 && target === (c.deferYm && c.deferYm > cur ? c.deferYm : cur))
-    .map(({ c, st }) => ({
-      id: 'carddue-' + c.id,
-      type: 'expense' as const,
-      title: c.bank,
-      cat: 'card_old',
-      tag: c.bank + (c.name ? ` ${c.name}` : ''),
-      amount: Math.round(st.carryLeft * 100) / 100,
-      date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : st.carryLate ? today() : st.due,
-      by: '',
-      cardDue: c.id,
-      ...(st.carryLate ? { late: 1 } : {}),
-    }));
+    // Elle girilen ödenmemiş ekstre yoksa, uygulamaya girilen harcamalardan kesilen son ekstre (geçmiş tarihli harcamalar dahil) ödenecek olur.
+    // Bu harcamalar zaten gider sayıldığı için ekstre tutarı (cardStmt) gider toplamına ikinci kez eklenmez.
+    .map(({ c, st }) => ({ c, st, stmt: st.carryLeft <= 0.005 && st.toPay > 0.005 }))
+    .filter(({ c, st, stmt }) => (st.carryLeft > 0.005 || stmt) && target === (c.deferYm && c.deferYm > cur ? c.deferYm : cur))
+    .map(({ c, st, stmt }) => {
+      const late = stmt ? tdy0 > st.due : st.carryLate;
+      return {
+        id: 'carddue-' + c.id,
+        type: 'expense' as const,
+        title: c.bank,
+        cat: 'card_old',
+        tag: c.bank + (c.name ? ` ${c.name}` : ''),
+        amount: Math.round((stmt ? st.toPay : st.carryLeft) * 100) / 100,
+        date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : late ? today() : st.due,
+        by: '',
+        cardDue: c.id,
+        ...(stmt ? { cardStmt: true } : {}),
+        ...(late ? { late: 1 } : {}),
+      };
+    });
   const expItems = [...items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan)), ...cardDues];
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
@@ -147,7 +159,7 @@ export default function Home() {
   const pendExp = [...overdue, ...expItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
   // Geçen aydan kalıp bu ay ödenen taksitler: Ödendi'de görünür (tutarı geçen ayın giderinde sayılı)
   const latePaid: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.paid && x.paidOn?.startsWith(cur) && x.date < `${cur}-01`) : [];
-  const pendExpThis = expItems.filter(isPending).reduce((n, x) => n + x.amount, 0);
+  const pendExpThis = expItems.filter((x) => isPending(x) && !x.cardStmt).reduce((n, x) => n + x.amount, 0);
   const pendInc = incItems.filter(isPending).sort((a, b) => (a.date < b.date ? -1 : 1));
   // Ödenmişlerde kart ödemeleri tek grup kartında
   const pendIncSum = pendInc.reduce((n, x) => n + x.amount, 0);
@@ -181,7 +193,7 @@ export default function Home() {
   }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
-  const expense = expItems.filter((x) => !x.fromPlan).reduce((s, x) => s + x.amount, 0);
+  const expense = expItems.filter((x) => !x.fromPlan && !x.cardStmt).reduce((s, x) => s + x.amount, 0);
   const budgetLeft = expItems.filter((x) => x.fromPlan).reduce((s, x) => s + x.amount, 0);
   // Geçen aylardan devreden para da harcanabilir paraya eklenir
   const carry = carryFor(data, target);
@@ -489,6 +501,7 @@ export default function Home() {
             at
           );
         }
+        track('entry_added', { type: 'loan' });
         const k0 = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
@@ -516,6 +529,7 @@ export default function Home() {
           setReconMark(false);
         }
       }
+      if (!edit) track('entry_added', { type: modal });
       const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
       if (k !== undefined) setOff(k);
       close();
@@ -600,17 +614,16 @@ export default function Home() {
       });
       return;
     }
+    // Yatırım gideri silinince varlık Yatırım ekranında kalır; yalnız bağlantı kopar
     if (item.assetId && data.assets.some((a) => a.id === item.assetId)) {
-      const aid = item.assetId;
       confirmAction({
         title: L('Yatırım gideri silinsin mi?', 'Delete this investment expense?'),
-        message: L('Yatırım ekranındaki bağlı varlık da silinsin mi? İptal dersen sadece gider silinir, varlık kalır.', 'Delete the linked asset too? Cancel deletes only the expense.'),
-        yes: L('İkisini de sil', 'Delete both'),
+        message: L('Yatırım ekranındaki varlık silinmez, orada kalır.', 'The asset stays in the Investments tab.'),
+        yes: L('Gideri sil', 'Delete expense'),
         no: L('Vazgeç', 'Cancel'),
-        onNo: { text: L('Sadece gideri sil', 'Only the expense'), run: () => removeTx(item.id) },
         onYes: () => {
           deleteReceipt(item.photo);
-          removeAssetAndTx(aid, item.id);
+          removeTx(item.id);
         },
       });
       return;
@@ -702,14 +715,16 @@ export default function Home() {
   // Normal kart: başlık ve etiket bir satırda, tutar, altında tarih · kişi · oran (kart kısa kalsın)
   // Abonelikler grup kartı: toplam ve her aboneliğin adı/bedeli; en pahalı 5'i, gerisi 'Tümü' ile
   // Ödendi / Geldi: tekrarlayan kayıt gerçek kayda çevrilir; geçen aydan kalan taksit ödenince kredinin gecikme sayacı da düşer
-  function markPaid(item: Item) {
+  // from: ödemenin çıktığı banka hesabı ('' nakit); verilmezse kaydın kendi ödeme bilgisi kalır
+  function markPaid(item: Item, from?: string) {
     if (item.cardDue) {
-      addCardPay({ cardId: item.cardDue, amount: item.amount, date: today() });
+      addCardPay({ cardId: item.cardDue, amount: item.amount, date: today(), ...(from ? { from } : {}) });
       updateCard(item.cardDue, { deferYm: undefined });
       return;
     }
-    if (item.virtual && item.rid) payRec(item.rid, item.date);
-    else updateTx(item.id, { paid: true, paidTs: Date.now(), ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
+    const payP = from === undefined ? {} : { pay: from || undefined };
+    if (item.virtual && item.rid) payRec(item.rid, item.date, from);
+    else updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
@@ -718,7 +733,9 @@ export default function Home() {
 
   // Ertele: bir sonraki aya taşır, asıl tarihi saklar (borç kaybolmaz, ödenecekte kalır)
   function defer(item: Item) {
-    const nextYm = monthAdd(cur, 1);
+    // Bu aydan ya da geçen aydan ertelenen bir sonraki aya; gelecek aydaki kayıt kendi ayından bir sonrakine
+    const own = monthAdd(item.date.slice(0, 7), 1);
+    const nextYm = own > monthAdd(cur, 1) ? own : monthAdd(cur, 1);
     if (item.cardDue) return updateCard(item.cardDue, { deferYm: nextYm });
     if (item.virtual) return;
     updateTx(item.id, { date: occurrenceOf(nextYm, Number(item.date.slice(8, 10))), deferred: item.deferred ?? item.date });
@@ -733,9 +750,18 @@ export default function Home() {
   function openPay(item: Item) {
     setPayItem(item);
     setPayAmt(numText(item.amount, lang));
-    setPayFrom('');
+    // Kayıtta banka hesabı seçiliyse o gelir; yoksa kullanıcı seçer (banka bakiyesi doğru kalsın)
+    const own = item.pay && data.cards.some((c) => c.id === item.pay && c.kind === 'debit') ? item.pay : '';
+    setPayFrom(own || (data.cards.some((c) => c.kind === 'debit') ? '?' : ''));
     setPayErr('');
   }
+  // Öde düğmesi: ödenecek kayıt bugünden en fazla bir ay sonraya kadar (kart ekstresinde gelecek ay dahil)
+  const payHorizon = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 31);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+  const canPayNow = (item: Item) => (item.cardDue ? item.date.slice(0, 7) <= monthAdd(cur, 1) : item.date <= payHorizon);
   // ---------- Hesaplar ve bakiye mutabakatı ----------
   const debits = data.cards.filter((c) => c.kind === 'debit');
   const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0);
@@ -749,7 +775,7 @@ export default function Home() {
     const t = today();
     let net = 0;
     for (const x of data.txs) {
-      if (x.recon || x.fromPlan || x.cat === OPENING_CAT || x.oldDebtOf || x.date > t) continue;
+      if (x.recon || x.fromPlan || x.cat === OPENING_CAT || x.oldDebtOf || (x.date > t && !x.paid)) continue;
       if (x.pay && creditIds.has(x.pay)) continue;
       const sched = !!(x.inst || x.rid);
       const counted = sched ? !!x.paid && ((x.paidTs ?? x.ts ?? 0) > ts0) : (x.ts ?? 0) > ts0;
@@ -796,13 +822,14 @@ export default function Home() {
 
   function doPay() {
     if (!payItem) return;
+    if (payFrom === '?') return setPayErr(L('Hangi hesaptan ödediğini seç', 'Pick the account you paid from'));
     if (payItem.cardDue) {
       const v = parseNum(payAmt, lang);
       if (!(v > 0)) return setPayErr(L('Ödediğin tutarı yaz', 'Enter the amount paid'));
       if (v > payItem.amount + 0.005) return setPayErr(L('Borçtan fazla olamaz', 'More than the balance'));
       addCardPay({ cardId: payItem.cardDue, amount: Math.round(v * 100) / 100, date: today(), ...(payFrom ? { from: payFrom } : {}) });
       if (v >= payItem.amount - 0.005) updateCard(payItem.cardDue, { deferYm: undefined });
-    } else markPaid(payItem);
+    } else markPaid(payItem, payFrom);
     setPayItem(null);
   }
   function groupCard(head: Item) {
@@ -826,6 +853,7 @@ export default function Home() {
                   {x.tag || catLabel(x.cat ?? '', lang)} · {x.date.slice(8)}.{x.date.slice(5, 7)}
                 </Text>
                 <Text style={s.subsAmt}>{num(x.amount)}</Text>
+                <Text style={s.editMark}>✎</Text>
               </TouchableOpacity>
             ))
           : null}
@@ -871,6 +899,7 @@ export default function Home() {
                       <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
                         <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>
                         <Text style={[s.subsAmt, { fontSize: 11, fontWeight: '600' }]}>{num(x.amount)}</Text>
+                        <Text style={s.editMark}>✎</Text>
                       </TouchableOpacity>
                     ))
                   : null}
@@ -911,6 +940,7 @@ export default function Home() {
                 {x.tag || catLabel('subs', lang)}
               </Text>
               <Text style={s.subsAmt}>{num(x.amount)}</Text>
+              <Text style={s.editMark}>✎</Text>
             </TouchableOpacity>
           ))}
           {list.length > 5 ? (
@@ -955,7 +985,7 @@ export default function Home() {
       <TouchableOpacity
         key={item.id}
         activeOpacity={0.7}
-        onPress={() => (pend && item.date.slice(0, 7) <= monthAdd(cur, item.cardDue ? 1 : 0) && !isInc ? openPay(item) : item.cardDue ? router.navigate('/cards') : openEdit(item))}
+        onPress={() => (pend && canPayNow(item) && !isInc ? openPay(item) : item.cardDue ? router.navigate('/cards') : openEdit(item))}
         style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, isLate && s.cLate]}
       >
         <View style={s.cHead}>
@@ -979,7 +1009,8 @@ export default function Home() {
             {item.inst ? ` · ${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
           </Text>
-          {pend && item.date.slice(0, 7) <= monthAdd(cur, item.cardDue ? 1 : 0) ? (
+          {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
+          {pend && canPayNow(item) ? (
             <>
               <TouchableOpacity style={s.payBtn} onPress={() => (isInc ? markPaid(item) : openPay(item))} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
                 <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
@@ -1018,6 +1049,12 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
+        <AddToHomeBanner lang={lang} />
+        {off === -1 && items.some((x) => !x.fromPlan) ? (
+          <TouchableOpacity style={s.sumBtn} onPress={() => setSumYm(target)}>
+            <Text style={s.sumBtnT}>🗓 {L(`${monthName(target)} özeti: ne geldi, ne gitti, ne kaldı →`, `${monthName(target)} in review →`)}</Text>
+          </TouchableOpacity>
+        ) : null}
         {data.assets.some((a) => a.kind === 'deposit' && a.next && a.next <= today()) ? (
           <TouchableOpacity style={s.depBanner} onPress={() => router.navigate('/invest')}>
             <Text style={s.depBannerText}>🏦 {L('Mevduat faizi geldi mi? Yatırım ekranında onayla →', 'Deposit interest due? Confirm in Investments →')}</Text>
@@ -1150,7 +1187,9 @@ export default function Home() {
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.income')}</Text>
             <Text style={[s.colTotal, { color: '#2e9e5b' }]}>{money(income, data.currency)}</Text>
-            {incItems.length === 0 && <Text style={s.empty}>—</Text>}
+            {incItems.length === 0 && (
+              <Text style={s.empty}>{items.length === 0 && off >= 0 ? L('Maaş gibi gelirlerini "+ Gelir" ile ekle; her ay tekrarlanabilir.', 'Add income like your salary with "+ Income"; it can repeat monthly.') : '—'}</Text>
+            )}
             {pendInc.length ? (
               <>
                 <Text style={s.secHead}>{L('Beklenen', 'Expected')} · {num(pendInc.reduce((n, x) => n + x.amount, 0))}</Text>
@@ -1190,7 +1229,9 @@ export default function Home() {
                 onConfirm={confirmPlan}
               />
             )}
-            {expItems.length === 0 && pendExp.length === 0 && <Text style={s.empty}>—</Text>}
+            {expItems.length === 0 && pendExp.length === 0 && (
+              <Text style={s.empty}>{items.length === 0 && off >= 0 ? L('Kira, fatura ve harcamaları "+ Gider" ile ekle. Kayda dokununca düzenlersin.', 'Add rent, bills and spending with "+ Expense". Tap an entry to edit it.') : '—'}</Text>
+            )}
             {pendExp.length ? (
               <>
                 <Text style={s.secHead}>{L('Ödenecek', 'To pay')} · {num(pendExp.reduce((n, x) => n + x.amount, 0))}</Text>
@@ -1290,19 +1331,19 @@ export default function Home() {
                   <>
                     <Text style={s.fieldLabel}>{L('Ödediğin tutar (kısmi olabilir)', 'Amount paid (can be partial)')}</Text>
                     <TextInput style={s.input} value={payAmt} onChangeText={setPayAmt} keyboardType="decimal-pad" />
-                    {data.cards.some((c) => c.kind === 'debit') ? (
-                      <>
-                        <Text style={s.fieldLabel}>{L('Hangi hesaptan', 'From account')}</Text>
-                        <View style={s.chips}>
-                          {[{ id: '', label: L('Belirtme', 'Not set') }, ...data.cards.filter((c) => c.kind === 'debit').map((c) => ({ id: c.id, label: L(`${c.bank} hesabı`, `${c.bank} account`) }))].map((o) => (
-                            <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => setPayFrom(o.id)}>
-                              <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                      </>
-                    ) : null}
                     <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
+                  </>
+                ) : null}
+                {debits.length ? (
+                  <>
+                    <Text style={s.fieldLabel}>{L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
+                    <View style={s.chips}>
+                      {[...debits.map((c) => ({ id: c.id, label: L(`${c.bank} hesabı`, `${c.bank} account`) + (c.name ? ` ${c.name}` : '') })), { id: '', label: L('Nakit / diğer', 'Cash / other') }].map((o) => (
+                        <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => { setPayFrom(o.id); setPayErr(''); }}>
+                          <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
                   </>
                 ) : null}
                 {payErr ? <Text style={s.err}>{payErr}</Text> : null}
@@ -1934,11 +1975,15 @@ export default function Home() {
           <Text style={s.viewerClose}>{L('Kapatmak için dokun', 'Tap to close')}</Text>
         </TouchableOpacity>
       </Modal>
+      <Onboarding />
+      <MonthSummaryModal ym={sumYm ?? autoSum} onClose={() => (sumYm ? setSumYm(null) : closeAutoSum())} />
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
+  sumBtn: { backgroundColor: '#f7f4ff', borderWidth: 1, borderColor: '#6c4fd8', borderRadius: 10, padding: 10, marginBottom: 10 },
+  sumBtnT: { color: '#4a3d8f', fontWeight: '700', fontSize: 13 },
   screen: { flex: 1, backgroundColor: '#f4f6fb' },
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'white', borderWidth: 1.5, borderColor: '#0B1F4B' },
@@ -2003,7 +2048,7 @@ const s = StyleSheet.create({
   col: { flex: 1 },
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
   colTotal: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
-  empty: { color: '#7a859f', marginTop: 4 },
+  empty: { color: '#7a859f', marginTop: 4, fontSize: 12 },
   cardLine: { marginTop: 10, backgroundColor: 'white', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#e1e6f2' },
   cardLineText: { fontSize: 13, color: '#0B1F4B' },
   depBanner: { backgroundColor: '#fff8db', borderWidth: 1, borderColor: '#f1c40f', borderRadius: 10, padding: 10, marginBottom: 10 },
@@ -2012,6 +2057,7 @@ const s = StyleSheet.create({
   cBig: { backgroundColor: '#fff1e0' },
   cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cX: { fontSize: 16, color: '#999', paddingLeft: 4 },
+  editMark: { fontSize: 12, color: '#9aa5c0', paddingLeft: 6 }, // dokununca düzenleme açıldığını gösterir
   cTitle: { fontSize: 13, fontWeight: '700', color: '#0B1F4B' },
   pill: { borderRadius: 10, paddingVertical: 1, paddingHorizontal: 6, maxWidth: '50%', flexShrink: 1 },
   pillText: { fontSize: 11, fontWeight: '600' },
