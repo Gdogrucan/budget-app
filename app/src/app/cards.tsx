@@ -6,7 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate } from '../store';
 import type { Card, CardKind } from '../store';
-import { cardStat, limitColor, loanGroups, gunPosition } from '../cards';
+import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES } from '../cards';
+import type { CardInterest } from '../cards';
+import { cardLabel } from '../names';
+import BankBadge from '../BankBadge';
 import type { LoanGroup } from '../cards';
 import { DEBT_UNITS, debtValue, isGoldUnit, unitLabel } from '../debts';
 import { cachedPrices, refreshPrices } from '../prices';
@@ -17,8 +20,8 @@ import { confirmAction } from '../confirm';
 
 // Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
 // Kartla yapılan harcama gider sayılır; ekstre ödemesi gider değil, borç kapatmadır.
-type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay: string; dueDay: string; balance: string; used: string; carry: string };
-const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '', used: '', carry: '' };
+type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay: string; dueDay: string; balance: string; used: string; carry: string; rate: string };
+const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '', used: '', carry: '', rate: '' };
 
 export default function Cards() {
   const { i18n } = useTranslation();
@@ -145,6 +148,7 @@ export default function Cards() {
       balance: c.balance !== undefined ? String(c.balance) : '',
       used: c.kind === 'credit' ? String(Math.round(cardStat(data, c).used * 100) / 100) : '',
       carry: c.kind === 'credit' && cardStat(data, c).carryLeft > 0 ? String(Math.round(cardStat(data, c).carryLeft * 100) / 100) : '',
+      rate: c.rate ? numTxt(c.rate) : '',
     });
     setErr('');
   }
@@ -166,6 +170,8 @@ export default function Cards() {
       const carryN = form.carry.trim() ? parseNum(form.carry, lang) : 0;
       if (usedN !== undefined && !(usedN >= 0)) return setErr(L('Kullanılan limiti sayı olarak yaz', 'Enter the used amount as a number'));
       if (!(carryN >= 0)) return setErr(L('Ekstre borcunu sayı olarak yaz', 'Enter the unpaid statement as a number'));
+      const rateN = form.rate.trim() ? parseNum(form.rate.replace('%', ''), lang) : undefined;
+      if (rateN !== undefined && !(rateN > 0 && rateN < 50)) return setErr(L('Faiz oranını aylık yüzde olarak yaz (ör. 3,58)', 'Enter the monthly rate in percent (e.g. 3.5)'));
       const old = editId ? data.cards.find((x) => x.id === editId) : undefined;
       // Kullanılan limit bankadakiyle eşitlenir: uygulamadaki harcamalar dışındaki kısım açılış borcu olur
       const base = old ? cardStat(data, old).base : 0;
@@ -179,6 +185,7 @@ export default function Cards() {
         dueDay,
         ...(usedN !== undefined ? { opening: Math.round((usedN - base) * 100) / 100 } : {}),
         ...(Math.abs(carryN - oldCarry) > 0.005 ? { carry: carryN, carryAt: today() } : {}),
+        rate: rateN,
       };
       if (editId) updateCard(editId, c);
       else addCard(c);
@@ -220,15 +227,43 @@ export default function Cards() {
     setAction(null);
   }
 
+  // Faiz sayacı: son ödeme günü geçmiş, tamamı ödenmemiş ekstre için tahmini faiz
+  const interestOf = (c: Card, st0: ReturnType<typeof cardStat>) => cardInterest(data, c, st0, now);
+  const pctTxt = (n: number) => '%' + numTxt(Math.round(n * 100) / 100);
+  function interestBox(f: CardInterest, full: boolean) {
+    const ddmm = showDate(f.stmtDate).slice(0, 5);
+    return (
+      <View style={[s.intBox, full && s.intBoxFull]}>
+        <Text style={[s.intHead, full && { color: '#7a4b00' }]}>
+          {L(`Ödenmemiş ${money(f.left, cur)} için faiz işliyor (tahmini)`, `Interest is accruing on the unpaid ${money(f.left, cur)} (estimate)`)}
+        </Text>
+        <Text style={[s.intLine, full && { color: '#5c3a00' }]}>
+          {f.days > 0
+            ? L(`Son ${f.days} günde ~${money(f.soFar, cur)}`, `Last ${f.days} days: ~${money(f.soFar, cur)}`)
+            : L('Bugün başladı', 'Started today')}
+          {L(` · ${ddmm} ekstresine ~${money(f.toStmt, cur)} yansıyabilir`, ` · ~${money(f.toStmt, cur)} on the ${ddmm} statement`)}
+        </Text>
+        {full ? (
+          <Text style={s.intNote}>
+            {L(
+              `Aylık ${pctTxt(f.rate)} ${f.custom ? '(senin girdiğin oran)' : `(TCMB azami oranı, ${f.stmtTotal < 30000 ? '30.000 TL altı' : f.stmtTotal < 180000 ? '30.000–180.000 TL' : '180.000 TL üzeri'} dönem borcu)`}${f.tax ? ' + KKDF ve BSMV' : ''} ile hesaplandı; bankanın tutarı biraz farklı olabilir. Kalanı erken ödersen o günden sonra faiz işlemez. Oranı Düzenle'den değiştirebilirsin.`,
+              `Monthly ${pctTxt(f.rate)}${f.custom ? ' (your rate)' : ' (CBRT maximum)'}${f.tax ? ' + taxes' : ''}; your bank's figure may differ a little. Paying the rest early stops further interest. Change the rate under Edit.`
+            )}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
   function cardView(c: Card) {
     const st = cardStat(data, c);
     const credit = c.kind === 'credit';
     return (
       <TouchableOpacity key={c.id} style={[s.card, { backgroundColor: credit ? '#0B1F4B' : '#0f5c55' }]} onPress={() => { setOpenId(c.id); setShowAllTx(false); }} activeOpacity={0.85}>
         <View style={s.cardTop}>
+          <BankBadge bank={c.bank} />
           <Text style={s.bank} numberOfLines={1}>
-            {c.bank}
-            {c.name ? <Text style={s.cardName}> · {c.name}</Text> : null}
+            {cardLabel(c, data.cards, lang)}
           </Text>
           <Text style={s.kind}>{credit ? L('Kredi kartı', 'Credit card') : L('Banka hesabı', 'Bank account')}</Text>
         </View>
@@ -246,13 +281,14 @@ export default function Cards() {
             </Text>
             {st.carryLeft > 0 ? (
               st.carryLate ? (
-                <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
+                interestOf(c, st) ? null : <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
               ) : (
                 <Text style={[s.carryWarn, { backgroundColor: '#FFD60A', color: '#0B1F4B' }]}>
                   {L(`Ödenecek ekstre ${money(st.carryLeft, cur)} · son ödeme ${showDate(st.due)}`, `Statement ${money(st.carryLeft, cur)} · due ${showDate(st.due)}`)}
                 </Text>
               )
             ) : null}
+            {interestOf(c, st) ? interestBox(interestOf(c, st)!, false) : null}
             {st.toPay > 0 ? (
               <Text style={[s.due, st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
                 {L('Ödenecek', 'To pay')} {money(st.toPay, cur)} · {L('son ödeme', 'due')} {showDate(st.due)}{' '}
@@ -354,10 +390,10 @@ export default function Cards() {
                 const b = cardStat(data, c).balance;
                 return (
                   <TouchableOpacity key={c.id} style={[s.loan, { borderLeftColor: '#0f5c55' }]} onPress={() => startEdit(c)} activeOpacity={0.7}>
-                    <View style={s.loanTop}>
-                      <Text style={s.loanBank} numberOfLines={1}>
-                        {c.bank}
-                        {c.name && c.name !== 'Hesap' ? <Text style={s.loanSub}> · {c.name}</Text> : null}
+                    <View style={[s.loanTop, { alignItems: 'center' }]}>
+                      <BankBadge bank={c.bank} size={22} />
+                      <Text style={[s.loanBank, { flex: 1 }]} numberOfLines={1}>
+                        {cardLabel(c, data.cards, lang)}
                       </Text>
                       <Text style={[s.loanV, { color: b < 0 ? '#c0392b' : '#1e8449' }]}>{money(b, cur)}</Text>
                     </View>
@@ -825,6 +861,21 @@ export default function Cards() {
                       <Text style={s.label}>{L('Ödenmemiş ekstre borcu (isteğe bağlı)', 'Unpaid statement balance (optional)')}</Text>
                       <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" />
                       <Text style={s.small2}>{L('Ekstrenin bir kısmını ödediysen kalanı yaz; kartta "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'If you paid part of the statement, enter the rest; a warning shows until paid.')}</Text>
+                      <Text style={s.label}>{L('Aylık faiz oranı % (isteğe bağlı)', 'Monthly interest rate % (optional)')}</Text>
+                      <TextInput
+                        style={s.input}
+                        value={form.rate}
+                        onChangeText={(v) => setForm({ ...form, rate: v })}
+                        keyboardType="decimal-pad"
+                        placeholder={cur === 'TRY' ? L(`Boş: TCMB azamisi (%${numTxt(TR_CARD_RATES.tiers[0].rate)}–%${numTxt(TR_CARD_RATES.tiers[2].rate)})`, `Empty: CBRT maximum`) : L('ör. 3', 'e.g. 3')}
+                        placeholderTextColor="#b3bccf"
+                        maxLength={6}
+                      />
+                      <Text style={s.small2}>
+                        {cur === 'TRY'
+                          ? L('Ekstre tamamı ödenmezse kalan için tahmini faizi gösterir. Bankanın oranını biliyorsan yaz; boşsa TCMB\'nin izin verdiği en yüksek oran kullanılır.', 'Used to estimate interest on an unpaid statement. Leave empty to use the CBRT maximum.')
+                          : L('Ekstre tamamı ödenmezse kalan için tahmini faizi gösterir.', 'Used to estimate interest when the statement is not paid in full. Check your bank statement for the rate.')}
+                      </Text>
                     </>
                   ) : (
                     <>
@@ -858,9 +909,9 @@ export default function Cards() {
                   {/* Kartın kendisi: aynı renk ve düzen, içinde temel bilgiler */}
                   <View style={[s.face, { backgroundColor: open.kind === 'credit' ? '#0B1F4B' : '#0f5c55' }]}>
                     <View style={s.cardTop}>
+                      <BankBadge bank={open.bank} />
                       <Text style={s.bank} numberOfLines={1}>
-                        {open.bank}
-                        {open.name ? <Text style={s.cardName}> · {open.name}</Text> : null}
+                        {cardLabel(open, data.cards, lang)}
                       </Text>
                       <TouchableOpacity onPress={() => { setOpenId(null); setAction(null); }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                         <Text style={s.faceX}>×</Text>
@@ -902,6 +953,7 @@ export default function Cards() {
                     )}
                   </View>
                   <View style={{ padding: 16 }}>
+                  {open.kind === 'credit' && interestOf(open, st) ? interestBox(interestOf(open, st)!, true) : null}
 
                   {action ? (
                     <View style={s.actionBox}>
@@ -917,7 +969,7 @@ export default function Cards() {
                         <>
                           <Text style={s.label}>{L('Hangi hesaptan?', 'Paid from')}</Text>
                           <View style={s.chips}>
-                            {[{ id: '', label: L('Nakit', 'Cash') }, ...debits.map((d) => ({ id: d.id, label: d.bank + (d.name ? ` ${d.name}` : '') }))].map((o) => (
+                            {[{ id: '', label: L('Nakit', 'Cash') }, ...debits.map((d) => ({ id: d.id, label: cardLabel(d, data.cards, lang) }))].map((o) => (
                               <TouchableOpacity key={o.id || 'cash'} style={[s.chip, from === o.id && s.chipOn]} onPress={() => setFrom(o.id)}>
                                 <Text style={[s.chipText, from === o.id && { color: 'white' }]}>{o.label}</Text>
                               </TouchableOpacity>
@@ -1030,6 +1082,11 @@ const s = StyleSheet.create({
   card: { borderRadius: 14, padding: 14, marginBottom: 10 },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 },
   bank: { color: 'white', fontSize: 16, fontWeight: '800', flex: 1 },
+  intBox: { marginTop: 8, backgroundColor: 'rgba(255,214,10,0.14)', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8 },
+  intBoxFull: { marginTop: 0, marginBottom: 4, backgroundColor: '#fff6d6', borderWidth: 1, borderColor: '#f5d36b', padding: 10 },
+  intHead: { color: '#FFD60A', fontSize: 12, fontWeight: '800' },
+  intLine: { color: '#f3e7b3', fontSize: 12, marginTop: 2 },
+  intNote: { color: '#7a6a3a', fontSize: 11, marginTop: 6, lineHeight: 15 },
   cardName: { fontWeight: '500', color: '#c9d3ee' },
   kind: { color: '#aab6d6', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   lbl: { color: '#aab6d6', fontSize: 12 },

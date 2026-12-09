@@ -198,3 +198,60 @@ export function gunPosition(g: LoanGroup, now = today()) {
   const before = !g.gunGot && (g.gunTurn ?? 0) < g.minI ? g.monthly * g.n : 0;
   return g.paidSum - got - before;
 }
+
+// ---- Kart faiz sayacı ----
+// TCMB'nin ilan ettiği TL kredi kartı azami aylık akdi faiz oranları, dönem borcuna göre kademeli.
+// 1 Aralık 2026'dan itibaren geçerli. TCMB oranı değiştirince sadece burası güncellenir.
+export const TR_CARD_RATES = {
+  from: '2026-12-01',
+  tiers: [
+    { upTo: 30000, rate: 3.08 },
+    { upTo: 180000, rate: 3.58 },
+    { upTo: Number.POSITIVE_INFINITY, rate: 4.08 },
+  ],
+};
+// Faize eklenen vergiler (Türkiye): KKDF %15 + BSMV %15
+export const TR_CARD_TAX = 0.3;
+
+export function defaultCardRate(statement: number) {
+  return TR_CARD_RATES.tiers.find((t) => statement < t.upTo)?.rate ?? TR_CARD_RATES.tiers[TR_CARD_RATES.tiers.length - 1].rate;
+}
+
+export type CardInterest = {
+  left: number; // faiz işleyen kalan tutar
+  start: string; // faizin bu dönem için başladığı gün
+  days: number; // bugüne kadar geçen gün
+  soFar: number; // bugüne kadar işleyen tahmini faiz (vergiler dahil)
+  stmtDate: string; // faizin yansıyacağı sonraki ekstre (kesim) günü
+  stmtDays: number;
+  toStmt: number; // sonraki ekstreye yansıyacak tahmini faiz (vergiler dahil)
+  rate: number; // aylık %
+  custom: boolean; // oran kullanıcının
+  tax: number;
+  stmtTotal: number; // kademe için kullanılan dönem borcu
+};
+
+// Son ödeme günü geçmiş ve tamamı ödenmemiş ekstre için tahmini faiz. Basit günlük hesap:
+// kalan × aylık oran × gün / 30 × (1 + vergi). Bankanın hesabı biraz farklı olabilir; ekranda "tahmini" yazar.
+// TL dışında varsayılan oran yok: kullanıcı kart ayarında oran girerse vergisiz hesaplanır.
+export function cardInterest(d: Data, c: Card, st: CardStat = cardStat(d, c), now = today()): CardInterest | null {
+  if (c.kind !== 'credit') return null;
+  // Ana sayfadaki gibi: elle girilen ödenmemiş ekstre varsa o, yoksa uygulamadaki son ekstrenin kalanı
+  const useCarry = st.carryLeft > 0.005;
+  const late = useCarry ? st.carryLate : now > st.due;
+  const left = useCarry ? st.carryLeft : st.toPay;
+  if (!late || left < 1) return null;
+  const tl = d.currency === 'TRY';
+  const custom = typeof c.rate === 'number' && isFinite(c.rate) && c.rate > 0;
+  if (!custom && !tl) return null;
+  // Kademe dönem borcuna (ekstre tutarına) göre, kart limitine göre değil
+  const stmtTotal = Math.max(st.lastStatement, left, useCarry ? c.carry ?? 0 : 0);
+  const rate = custom ? (c.rate as number) : defaultCardRate(stmtTotal);
+  const tax = tl ? TR_CARD_TAX : 0;
+  // Bu dönemin faizi: son ödeme günü geçtiyse o günden, değilse (önceki dönemden kalan) son kesimden başlar
+  const start = now > st.due ? st.due : st.lastCut;
+  const days = Math.max(0, dayDiff(now, start));
+  const stmtDays = Math.max(days, dayDiff(st.nextCut, start));
+  const f = (n: number) => Math.round(((left * rate) / 100) * (n / 30) * (1 + tax) * 100) / 100;
+  return { left, start, days, soFar: f(days), stmtDate: st.nextCut, stmtDays, toStmt: f(stmtDays), rate, custom, tax, stmtTotal };
+}

@@ -101,6 +101,7 @@ export type Card = {
   carry?: number; // kredi kartı: ödenmemiş ekstre borcu (asgari ödenip kalan; faiz işler)
   carryAt?: string; // o tutarın girildiği gün (sonraki kart ödemeleri bundan düşer)
   deferYm?: string; // ödenmemiş ekstre bu aya ertelendi (o aya kadar ödeneceklerde görünmez)
+  rate?: number; // kredi kartı: aylık akdi faiz % (boşsa TL'de TCMB azamisi, bkz. cards.ts)
 };
 // Kredi kartı borç ödemesi: gider değil, borç kapatma (çift sayım olmasın diye)
 export type CardPay = { id: string; cardId: string; amount: number; date: string; from?: string; ts: number };

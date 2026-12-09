@@ -8,6 +8,7 @@ import type { Item } from './store';
 import { catLabel, catColor, subColor, groupOf } from './categories';
 import { KINDS } from './assets';
 import { Pie } from './Pie';
+import { cardLabel } from './names';
 
 // Analiz: seçilen ayda para nereden geldi, nereye gitti; bütçe tuttu mu; geçen aya göre ne değişti;
 // hangi kartla ne harcandı; yatırıma ne ayrıldı.
@@ -99,7 +100,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   const payRows = Object.entries(byPay)
     .map(([id, v]) => {
       const c = data.cards.find((k) => k.id === id);
-      return { id, v, label: c ? `${c.bank}${c.name ? ' ' + c.name : ''}` : L('Nakit', 'Cash') };
+      return { id, v, label: c ? cardLabel(c, data.cards, lang) : L('Nakit', 'Cash') };
     })
     .sort((a, b) => b.v - a.v);
 
