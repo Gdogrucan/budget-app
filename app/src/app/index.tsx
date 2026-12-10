@@ -22,7 +22,7 @@ import { track } from '../analytics';
 import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest } from '../cards';
-import { cardLabel } from '../names';
+import { cardLabel, loanName, LOAN_KINDS } from '../names';
 import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset, Tx } from '../store';
@@ -68,6 +68,7 @@ export default function Home() {
   const [principal, setPrincipal] = useState(''); // kredi: çekilen tutar
   const [totalRepay, setTotalRepay] = useState(''); // kredi: bankanın toplam geri ödeme rakamı
   const [loanFee, setLoanFee] = useState(''); // kredi: dosya masrafı, sigorta
+  const [loanKind, setLoanKind] = useState(''); // kredi türü: İhtiyaç / Taşıt / Konut (adın sonuna eklenir)
   const [gunTurn, setGunTurn] = useState(''); // gün: senin sıran
   const [gunUnit, setGunUnit] = useState(''); // gün: '' = para, yoksa altın kodu (quarter, gram)
   const [gunQty, setGunQty] = useState('1');
@@ -323,6 +324,7 @@ export default function Home() {
     setPrincipal('');
     setTotalRepay('');
     setLoanFee('');
+    setLoanKind('');
     setGunTurn('');
     setGunUnit('');
     setGunQty('1');
@@ -406,7 +408,7 @@ export default function Home() {
       return;
     }
     if ((cat || 'other') === 'subs' && tg && takenSubs(date.slice(0, 7)).has(tg.toLocaleLowerCase())) {
-      setErr(L(`${tg} zaten ekli. Değiştirmek için Abonelikler kartından aç.`, `${tg} is already added. Open it from the Subscriptions card to change it.`));
+      setErr(L(`${tg} zaten ekli. Değiştirmek için Dijital abonelikler kartından aç.`, `${tg} is already added. Open it from the Subscriptions card to change it.`));
       return;
     }
     // Henüz gelmemiş tekrar kalemi: kuralın kendisi değişir
@@ -497,7 +499,7 @@ export default function Home() {
           const tr = parseNum(totalRepay, lang);
           const fe = parseNum(loanFee, lang);
           addLoan(
-            { type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: tg, amount: n, date, pay: p, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}), ...(isFinite(tr) && tr > 0 ? { totalRepay: tr } : {}), ...(isFinite(fe) && fe > 0 ? { fee: fe } : {}) },
+            { type: 'expense', title: catLabel('debt', lang), cat: 'debt', tag: (() => { const k = LOAN_KINDS.find((x) => x.key === loanKind); return k && tg ? `${tg} · ${k[lang]}` : tg; })(), amount: n, date, pay: p, ...(isFinite(pr) && pr > 0 ? { principal: pr } : {}), ...(isFinite(tr) && tr > 0 ? { totalRepay: tr } : {}), ...(isFinite(fe) && fe > 0 ? { fee: fe } : {}) },
             total,
             at
           );
@@ -871,7 +873,8 @@ export default function Home() {
   }
 
   const [openPayCard, setOpenPayCard] = useState<Record<string, boolean>>({});
-  // Kart ödemeleri: her kart bir satır (toplam); karta dokununca o kartın ödemeleri tarihleriyle açılır
+  const [payCardsOpen, setPayCardsOpen] = useState(false);
+  // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
     const list = [...cardPayItems].sort((a, b) => (a.date < b.date ? 1 : -1));
     const total = list.reduce((n, x) => n + x.amount, 0);
@@ -884,13 +887,15 @@ export default function Home() {
       g.sum += x.amount;
     }
     return (
-      <View key="group-cardpay" style={[s.cItem, { borderLeftColor: catColor('card_old') }]}>
+      <TouchableOpacity key="group-cardpay" activeOpacity={0.7} onPress={() => setPayCardsOpen(!payCardsOpen)} style={[s.cItem, { borderLeftColor: catColor('card_old') }]}>
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {L('Kart ödemeleri', 'Card payments')}
           </Text>
           <Text style={[s.cAmt, { color: '#c0392b' }]}>{moneyShort(total, data.currency)}</Text>
         </View>
+        <Text style={s.cMeta}>{payCardsOpen ? L('▾ kapat', '▾ hide') : L('▸ dokun, aç', '▸ tap to open')}</Text>
+        {payCardsOpen ? (
         <View style={{ marginTop: 3 }}>
           {byCard.map((g) => {
             const open = !!openPayCard[g.tag];
@@ -916,7 +921,8 @@ export default function Home() {
             );
           })}
         </View>
-      </View>
+        ) : null}
+      </TouchableOpacity>
     );
   }
 
@@ -1005,7 +1011,7 @@ export default function Home() {
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {/* Kart ödemesi, kredi ve finansmanda banka / firma adı yeter (dar sütunda kategori adı yer kaplıyor) */}
-            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? item.tag : item.cat ? catLabel(item.cat, lang) : item.title}
+            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
             {item.tag && item.cat !== 'card_old' && !LOAN_CATS.includes(item.cat ?? '') ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
           <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]} numberOfLines={1}>
@@ -1335,7 +1341,7 @@ export default function Home() {
             {payItem ? (
               <>
                 <Text style={s.sheetTitle} numberOfLines={1}>
-                  {payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
+                  {payItem.cat === 'debt' || payItem.cat === 'advance' ? loanName(payItem.tag, lang) : payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
                 </Text>
                 <Text style={s.note}>
                   {L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
@@ -1439,8 +1445,8 @@ export default function Home() {
                               onPress={() => {
                                 // Seçili türe tekrar basınca ana kaleme döner
                                 setCat(on ? mainGroup.key : k);
-                                // Abonelik neredeyse hep her ay tekrarlanır
-                                if (!edit && !on && k === 'subs') {
+                                // Abonelik ve BES katkısı neredeyse hep her ay tekrarlanır
+                                if (!edit && !on && (k === 'subs' || k === 'bes')) {
                                   setRepeat(true);
                                   setInst(1);
                                 }
@@ -1659,6 +1665,18 @@ export default function Home() {
                       <>
                         <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
                         <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('Banka adını yaz', 'Type the bank name')} maxLength={30} />
+                        {cat === 'debt' ? (
+                          <>
+                            <Text style={s.fieldLabel}>{L('Kredi türü (isteğe bağlı)', 'Loan type (optional)')}</Text>
+                            <View style={s.chips}>
+                              {LOAN_KINDS.map((k) => (
+                                <TouchableOpacity key={k.key} style={[s.chip, loanKind === k.key && s.chipOn]} onPress={() => setLoanKind(loanKind === k.key ? '' : k.key)}>
+                                  <Text style={[s.chipText, loanKind === k.key && s.chipTextOn]}>{k[lang]}</Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
+                          </>
+                        ) : null}
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Çekilen tutar', 'Borrowed')}</Text>

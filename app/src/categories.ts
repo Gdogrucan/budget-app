@@ -13,7 +13,7 @@ export const INCOME_CATS: CatDef[] = [
 // Sabit'te tür zorunlu (kira, kredi, fatura... sabit gider hesabı buna dayanır); diğerlerinde isteğe bağlı.
 export type Group = { key: string; tr: string; en: string; color: string; subs: string[]; subRequired?: boolean };
 export const GROUPS: Group[] = [
-  { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'finance', 'gun', 'bills', 'subs', 'education', 'loan_fee'], subRequired: true },
+  { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'finance', 'gun', 'bills', 'subs', 'bes', 'education', 'loan_fee'], subRequired: true },
   { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'bazaar', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
   { key: 'joy', tr: 'Keyif', en: 'Leisure', color: '#e84393', subs: ['travel', 'leisure', 'fun', 'dining'] },
   { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: [] },
@@ -33,7 +33,8 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'advance_in', en: 'Cash advance', tr: 'Nakit avans' }, // gelir tarafı: çekilen nakit (formda seçilmez)
   { key: 'invest_sale', en: 'Investment sale', tr: 'Yatırım satışı' }, // gelir tarafı: varlık satışı (formda seçilmez)
   { key: 'bills', en: 'Bills', tr: 'Faturalar' },
-  { key: 'subs', en: 'Subscriptions', tr: 'Abonelikler' },
+  { key: 'subs', en: 'Digital subscriptions', tr: 'Dijital abonelikler' },
+  { key: 'bes', en: 'Pension contribution', tr: 'BES katkısı' }, // bireysel emeklilik / PERA, MP2: her ay sabit, kartla da ödenebilir
   { key: 'education', en: 'Education', tr: 'Eğitim' },
   { key: 'loan_fee', en: 'Loan fees', tr: 'Kredi masrafı' },
   { key: 'grocery', en: 'Groceries', tr: 'Market' },
@@ -65,7 +66,7 @@ export function groupOf(key?: string): string {
 // Kullanıcı yüzdeleri değiştirebilir; toplam 100'ü geçemez.
 export const PLAN_CATS = ['life', 'joy', 'save'];
 // Sabit gider türleri: tutarı ve vadesi belli, kaçınılmaz ödemeler. Sadece bunlarda 'Her ay tekrarla' çıkar.
-export const FIXED_CATS = ['housing', 'bills', 'subs', 'debt', 'advance', 'finance', 'gun', 'education'];
+export const FIXED_CATS = ['housing', 'bills', 'subs', 'bes', 'debt', 'advance', 'finance', 'gun', 'education'];
 // Taksitleri kendiliğinden gelen borçlar (kredi, kredi kartından nakit avans)
 // Yatırım getirisi ve satışı tekrarlansa bile ekstra gelir sayılır (faizin çoğu enflasyon karşılığı, hepsi harcanmasın)
 export const EXTRA_INCOME_CATS = ['invest_in', 'invest_sale', 'gun_in'];
@@ -105,7 +106,7 @@ const INCOME_COLORS: Record<string, string> = {
   advance_in: '#d4ac0d',
 };
 const SUB_COLORS: Record<string, string> = {
-  housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', finance: '#6c3483', gun: '#b7950b', card_old: '#7f8c8d', adjust: '#95a5a6', gun_in: '#d4ac0d', bills: '#a569bd', subs: '#00a8c6', education: '#6c5ce7', loan_fee: '#4a235a',
+  housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', finance: '#6c3483', gun: '#b7950b', card_old: '#7f8c8d', adjust: '#95a5a6', gun_in: '#d4ac0d', bills: '#a569bd', subs: '#00a8c6', bes: '#2471a3', education: '#6c5ce7', loan_fee: '#4a235a',
   grocery: '#e67e22', fuel: '#d35400', transport: '#f5b041', health: '#ca6f1e', clothing: '#eb984e', electronics: '#a04000', car: '#784212',
   travel: '#e84393', leisure: '#f1948a', fun: '#c0392b', dining: '#ff7675',
   savings: '#1e8449', invest: '#27ae60',
