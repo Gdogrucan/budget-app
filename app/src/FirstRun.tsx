@@ -157,33 +157,80 @@ export function Onboarding() {
 
 // ---------- 'Ana Ekrana Ekle' uyarısı (yalnız web) ----------
 // iPhone Safari, 7 gün açılmayan sitenin verisini silebiliyor; ana ekrana eklenen uygulamada bu olmaz.
+// Chrome (Android ve bilgisayar) kurulum penceresini kendisi açabiliyor: olay erkenden yakalanır, "Ekle" düğmesi onu açar.
+type InstallEvt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+let installEvt: InstallEvt | null = null;
+const installSubs = new Set<() => void>();
+if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installEvt = e as InstallEvt;
+    installSubs.forEach((f) => f());
+  });
+  window.addEventListener('appinstalled', () => {
+    installEvt = null;
+    setFlags({ a2hsDismissed: true });
+  });
+}
 function standalone() {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return true;
   const nav = navigator as Navigator & { standalone?: boolean };
   return !!nav.standalone || !!window.matchMedia?.('(display-mode: standalone)').matches;
 }
+function a2hsSteps(lang: 'tr' | 'en') {
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios) {
+    const safari = !/CriOS|FxiOS|EdgiOS/i.test(ua);
+    return safari
+      ? L('Alttaki Paylaş düğmesi (□↑) → aşağı kaydır → "Ana Ekrana Ekle" → Ekle.', 'Share button (□↑) at the bottom → scroll down → "Add to Home Screen" → Add.')
+      : L('Sağ üstteki Paylaş (□↑) → "Ana Ekrana Ekle". Çıkmazsa siteyi Safari\'de aç.', 'Share (□↑) at the top right → "Add to Home Screen". If missing, open the site in Safari.');
+  }
+  if (/Android/i.test(ua)) return L('Sağ üstteki menü (⋮) → "Ana ekrana ekle" ya da "Uygulamayı yükle".', 'Menu (⋮) at the top right → "Add to Home screen" or "Install app".');
+  return L('Adres çubuğunun sağındaki yükle simgesi (⊕) ya da menü (⋮) → "Yayınla, kaydet ve paylaş" → "Sayfayı uygulama olarak yükle".', 'The install icon (⊕) at the right of the address bar, or menu (⋮) → "Cast, save and share" → "Install page as app".');
+}
 export function AddToHomeBanner({ lang }: { lang: 'tr' | 'en' }) {
   const flags = useFlags();
+  const [canInstall, setCanInstall] = useState(!!installEvt);
+  useEffect(() => {
+    const f = () => setCanInstall(!!installEvt);
+    installSubs.add(f);
+    return () => {
+      installSubs.delete(f);
+    };
+  }, []);
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   if (!flags || !flags.onboarded || flags.a2hsDismissed || standalone()) return null;
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  async function install() {
+    const e = installEvt;
+    if (!e) return;
+    installEvt = null;
+    setCanInstall(false);
+    await e.prompt();
+    const r = await e.userChoice.catch(() => ({ outcome: '' }));
+    if (r.outcome === 'accepted') setFlags({ a2hsDismissed: true });
+  }
   return (
     <View style={s.banner}>
       <Text style={s.bannerTitle}>📲 {L('Uygulamayı ana ekrana ekle', 'Add the app to your home screen')}</Text>
       <Text style={s.bannerText}>
         {ios
-          ? L(
-              'Kayıtların bu telefonda duruyor. iPhone, Safari\'de 7 gün açılmayan sitenin verisini silebilir. Ana ekrana eklersen silinmez: alttaki Paylaş (□↑) düğmesi → "Ana Ekrana Ekle".',
-              'Your records live on this phone. Safari may delete data of sites not opened for 7 days. Added to the home screen, it stays: Share (□↑) → "Add to Home Screen".'
-            )
-          : L(
-              'Kayıtların bu telefonda duruyor. Ana ekrana eklersen uygulama gibi açılır ve veriler daha güvende olur: tarayıcı menüsü (⋮) → "Ana ekrana ekle".',
-              'Your records live on this phone. Add it to the home screen so it opens like an app: browser menu (⋮) → "Add to Home screen".'
-            )}
+          ? L('Kayıtların bu telefonda duruyor. iPhone, Safari\'de 7 gün açılmayan sitenin verisini silebilir; ana ekrana eklersen silinmez.', 'Your records live on this phone. Safari may delete data of sites not opened for 7 days; added to the home screen, it stays.')
+          : L('Kayıtların bu cihazda duruyor. Ana ekrana eklersen uygulama gibi tek dokunuşla açılır.', 'Your records live on this device. Added to the home screen, it opens like an app.')}
       </Text>
-      <TouchableOpacity onPress={() => setFlags({ a2hsDismissed: true })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-        <Text style={s.bannerBtn}>{L('Tamam, ekledim / gerek yok', 'OK, got it')}</Text>
-      </TouchableOpacity>
+      {canInstall ? null : <Text style={s.bannerText}>{a2hsSteps(lang)}</Text>}
+      <View style={s.bannerRow}>
+        {canInstall ? (
+          <TouchableOpacity style={s.bannerAdd} onPress={install}>
+            <Text style={s.bannerAddText}>{L('Ekle', 'Add')}</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity onPress={() => setFlags({ a2hsDismissed: true })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <Text style={s.bannerBtn}>{L('İstemiyorum', 'No thanks')}</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -305,7 +352,10 @@ const s = StyleSheet.create({
   banner: { backgroundColor: '#eaf3ff', borderWidth: 1, borderColor: '#3b82f6', borderRadius: 10, padding: 10, marginBottom: 10 },
   bannerTitle: { color: '#0B1F4B', fontWeight: '800', fontSize: 14 },
   bannerText: { color: '#0B1F4B', fontSize: 13, marginTop: 4, lineHeight: 18 },
-  bannerBtn: { color: '#3b82f6', fontWeight: '700', marginTop: 8 },
+  bannerBtn: { color: '#5b6785', fontWeight: '700' },
+  bannerRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 8 },
+  bannerAdd: { backgroundColor: '#3b82f6', borderRadius: 8, paddingHorizontal: 18, paddingVertical: 7 },
+  bannerAddText: { color: 'white', fontWeight: '800' },
   sumRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
   sumLbl: { flex: 1, fontSize: 15, color: '#5b6785' },
   sumAmt: { fontSize: 16, fontWeight: '800', color: '#0B1F4B' },

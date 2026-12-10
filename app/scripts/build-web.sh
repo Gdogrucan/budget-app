@@ -7,9 +7,27 @@ export WEB_BASE=/budget-app
 rm -rf "$OUT"
 npx expo export --platform web --output-dir "$OUT"
 cp assets/images/icon.png "$OUT/icon.png"
+cp assets/images/pwa-192.png assets/images/pwa-512.png "$OUT/"
+# Chrome'un "uygulamayı yükle" penceresi için tanım dosyası (Ana Ekrana Ekle afişindeki Ekle düğmesi)
+cat > "$OUT/manifest.webmanifest" <<'JSON'
+{
+  "name": "Family Budget",
+  "short_name": "Family Budget",
+  "id": "/budget-app/",
+  "start_url": "/budget-app/",
+  "scope": "/budget-app/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0B1F4B",
+  "icons": [
+    { "src": "/budget-app/pwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/budget-app/pwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
+JSON
 node - "$OUT" <<'JS'
 const fs = require('fs'), f = process.argv[2] + '/index.html';
-const tags = `<meta name="robots" content="noindex"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Family Budget"><link rel="apple-touch-icon" href="/budget-app/icon.png">`;
+const tags = `<meta name="robots" content="noindex"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Family Budget"><link rel="apple-touch-icon" href="/budget-app/icon.png"><link rel="manifest" href="/budget-app/manifest.webmanifest"><meta name="theme-color" content="#0B1F4B">`;
 const html = fs.readFileSync(f, 'utf8').replace('</head>', tags + '</head>').replace(/<title>.*?<\/title>/, '<title>Family Budget</title>');
 fs.writeFileSync(f, html);
 JS

@@ -17,12 +17,13 @@ export async function exportBackup(data: Data) {
 }
 
 // Dosyayı telefonun paylaş menüsüyle gönderir (Mail, WhatsApp, iCloud Drive, Drive...).
-// Web'de tarayıcı dosya paylaşabiliyorsa paylaş menüsü açılır; yoksa dosya indirilir.
+// Web'de telefondaysa ve tarayıcı dosya paylaşabiliyorsa paylaş menüsü açılır; bilgisayarda dosya doğrudan indirilir.
 export async function shareFile(name: string, text: string, mime: string, title: string) {
   if (Platform.OS === 'web') {
     const blob = new Blob([text], { type: mime });
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-    try {
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    if (mobile) try {
       const file = new File([blob], name, { type: mime });
       if (nav.share && nav.canShare?.({ files: [file] })) {
         await nav.share({ files: [file], title });

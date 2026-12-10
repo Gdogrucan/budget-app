@@ -632,7 +632,7 @@ export default function Invest() {
                   {kind === 'crypto' ? (
                     <>
                       <Text style={s.fieldLabel}>{L('Listede yoksa ara', 'Not listed? Search')}</Text>
-                      <TextInput style={s.input} value={coinQ} onChangeText={setCoinQ} placeholder={L('ör. render, pepe', 'e.g. render, pepe')} autoCapitalize="none" />
+                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={coinQ} onChangeText={setCoinQ} placeholder={L('ör. render, pepe', 'e.g. render, pepe')} autoCapitalize="none" />
                       {coinRes.length ? (
                         <View style={s.chips}>
                           {coinRes.map((c) => (
@@ -659,7 +659,7 @@ export default function Invest() {
               ) : (
                 <>
                   <Text style={s.fieldLabel}>{moneyKind ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Adı', 'Name')}</Text>
-                  <TextInput
+                  <TextInput placeholderTextColor="#aab3c5"
                     style={s.input}
                     value={name}
                     onChangeText={setName}

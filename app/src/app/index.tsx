@@ -39,7 +39,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -215,10 +215,10 @@ export default function Home() {
     return MONTHS[lang][m];
   }
   const tabs = [
-    // İngilizce etiketler uzun, dar ekranda Analiz düğmesi taşıyordu: İngilizcede ay adı
-    { off: -1, label: L('Geçen ay', monthName(monthAdd(cur, -1)).slice(0, 3)) },
-    { off: 0, label: L('Bu ay', monthName(cur).slice(0, 3)) },
-    { off: 1, label: L('Gelecek ay', monthName(monthAdd(cur, 1)).slice(0, 3)) },
+    // Ay adları (Kasım / Aralık / Ocak). İngilizcede kısaltma: uzun adlar dar ekranda Analiz düğmesini taşırıyordu
+    { off: -1, label: lang === 'tr' ? monthName(monthAdd(cur, -1)) : monthName(monthAdd(cur, -1)).slice(0, 3) },
+    { off: 0, label: lang === 'tr' ? monthName(cur) : monthName(cur).slice(0, 3) },
+    { off: 1, label: lang === 'tr' ? monthName(monthAdd(cur, 1)) : monthName(monthAdd(cur, 1)).slice(0, 3) },
   ];
 
   // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
@@ -615,16 +615,24 @@ export default function Home() {
       });
       return;
     }
-    // Yatırım gideri silinince varlık Yatırım ekranında kalır; yalnız bağlantı kopar
-    if (item.assetId && data.assets.some((a) => a.id === item.assetId)) {
+    // Yatırım gideri: varlığın da silinip silinmeyeceği sorulur; "Sadece gideri sil"de varlık Yatırım ekranında kalır
+    const linkedAsset = item.assetId ? data.assets.find((a) => a.id === item.assetId) : undefined;
+    if (linkedAsset) {
       confirmAction({
         title: L('Yatırım gideri silinsin mi?', 'Delete this investment expense?'),
-        message: L('Yatırım ekranındaki varlık silinmez, orada kalır.', 'The asset stays in the Investments tab.'),
-        yes: L('Gideri sil', 'Delete expense'),
+        message: L('Yatırım ekranındaki varlık da silinsin mi?', 'Delete the asset in the Investments tab too?'),
+        yes: L('İkisini de sil', 'Delete both'),
         no: L('Vazgeç', 'Cancel'),
+        onNo: {
+          text: L('Sadece gideri sil', 'Only the expense'),
+          run: () => {
+            deleteReceipt(item.photo);
+            removeTx(item.id);
+          },
+        },
         onYes: () => {
           deleteReceipt(item.photo);
-          removeTx(item.id);
+          removeAssetAndTx(linkedAsset.id, item.id);
         },
       });
       return;
@@ -1351,7 +1359,9 @@ export default function Home() {
                       ))}
                     </View>
                   </>
-                ) : null}
+                ) : (
+                  <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen hangi hesaptan ödediğini sorar, bakiyeyi buna göre düşerim.', 'Add your bank account in Wallet and I will ask which account you paid from and update its balance.')}</Text>
+                )}
                 {payErr ? <Text style={s.err}>{payErr}</Text> : null}
                 <View style={[s.row, { marginTop: 16 }]}>
                   {!payItem.virtual ? (
@@ -1386,23 +1396,7 @@ export default function Home() {
                 {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
                 {edit ? L(' · Düzenle', ' · Edit') : ''}
               </Text>
-              <Text style={s.fieldLabel}>
-                {dedicated ? (isGun ? (gunTimes > 1 && !gunUnit ? L('Bir ödemede senin payın', 'Your share per payment') : L('Bir kişinin aylık payı', 'Monthly share per person')) : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
-              </Text>
-              <View style={s.amountBox}>
-                <Text style={s.amountSym}>{money(0, data.currency).replace(/[0-9.,\s\u00a0-]/g, '')}</Text>
-                <TextInput
-                  style={s.amountInput}
-                  placeholder="0"
-                  placeholderTextColor="#b3bccf"
-                  keyboardType="decimal-pad"
-                  value={amount}
-                  onChangeText={setAmount}
-                  autoFocus={!edit}
-                />
-              </View>
-
-              {dedicated ? null : <Text style={s.fieldLabel}>{L('Kalem', 'Category')}</Text>}
+              {dedicated ? null : <Text style={s.fieldLabel}>{L('Kategori', 'Category')}</Text>}
               {dedicated ? null : modal === 'income' ? (
                 <View style={s.chips}>
                   {INCOME_CATS.filter((c) => c.key !== OPENING_CAT || cat === OPENING_CAT).map((c) => (
@@ -1462,6 +1456,22 @@ export default function Home() {
                 </>
               )}
 
+              <Text style={s.fieldLabel}>
+                {dedicated ? (isGun ? (gunTimes > 1 && !gunUnit ? L('Bir ödemede senin payın', 'Your share per payment') : L('Bir kişinin aylık payı', 'Monthly share per person')) : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
+              </Text>
+              <View style={s.amountBox}>
+                <Text style={s.amountSym}>{money(0, data.currency).replace(/[0-9.,\s\u00a0-]/g, '')}</Text>
+                <TextInput
+                  style={s.amountInput}
+                  placeholder="0"
+                  placeholderTextColor="#b3bccf"
+                  keyboardType="decimal-pad"
+                  value={amount}
+                  onChangeText={setAmount}
+                  autoFocus={!edit && dedicated}
+                />
+              </View>
+
               {invMode ? (
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>{L('Ne aldın? Yatırım ekranına da eklenir; orada değeri ve kâr/zararı izlenir.', 'What did you buy? It is also added to the Investments tab.')}</Text>
@@ -1486,7 +1496,7 @@ export default function Home() {
                   ) : (
                     <>
                       <Text style={s.fieldLabel}>{isMoney(invKind) ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Ne aldın', 'What')}</Text>
-                      <TextInput style={s.input} value={invName} onChangeText={setInvName} placeholder={isMoney(invKind) ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu', 'e.g. ticker, fund')} maxLength={30} />
+                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={invName} onChangeText={setInvName} placeholder={isMoney(invKind) ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu', 'e.g. ticker, fund')} maxLength={30} />
                     </>
                   )}
                   {isMoney(invKind) ? (
@@ -1545,7 +1555,7 @@ export default function Home() {
                     isGun ? (
                       <>
                         <Text style={s.fieldLabel}>{L('Günün adı', 'Group name')}</Text>
-                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Kuzenler altın günü', 'e.g. Office paluwagan')} maxLength={30} />
+                        <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Kuzenler altın günü', 'e.g. Office paluwagan')} maxLength={30} />
                         <Text style={s.fieldLabel}>{L('Ne ile dönüyor', 'Paid in')}</Text>
                         <View style={s.chips}>
                           {[
@@ -1630,15 +1640,15 @@ export default function Home() {
                             </TouchableOpacity>
                           ))}
                         </View>
-                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('Listede yoksa yaz', 'Or type the name')} maxLength={30} />
+                        <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('Listede yoksa yaz', 'Or type the name')} maxLength={30} />
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Kaçıncı taksitte teslim', 'Delivery at installment')}</Text>
-                            <TextInput style={s.input} value={deliver} onChangeText={setDeliver} keyboardType="number-pad" placeholder={L('bilmiyorsan boş', 'blank if unknown')} maxLength={3} />
+                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={deliver} onChangeText={setDeliver} keyboardType="number-pad" placeholder={L('bilmiyorsan boş', 'blank if unknown')} maxLength={3} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Organizasyon ücreti', 'Organisation fee')}</Text>
-                            <TextInput style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" placeholder={L('yeni katıldıysan', 'if just joined')} />
+                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" placeholder={L('yeni katıldıysan', 'if just joined')} />
                           </View>
                         </View>
                         <Text style={s.fieldLabel}>{L('Finansman tutarı (isteğe bağlı)', 'Financing amount (optional)')}</Text>
@@ -1648,7 +1658,7 @@ export default function Home() {
                     ) : (
                       <>
                         <Text style={s.fieldLabel}>{L('Banka', 'Bank')}</Text>
-                        <TextInput style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                        <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('Banka adını yaz', 'Type the bank name')} maxLength={30} />
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Çekilen tutar', 'Borrowed')}</Text>
@@ -1742,9 +1752,9 @@ export default function Home() {
               {loanMode || (cat === 'subs' && !subsOther && !(tag && !SUBS_PRESETS.includes(tag))) ? null : (
               <>
               <Text style={s.fieldLabel}>{cat === 'subs' ? L('Servisin adı', 'Service name') : L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
-              <TextInput
+              <TextInput placeholderTextColor="#aab3c5"
                 style={s.input}
-                placeholder={L('ör. Garanti, Çekmeköy, şirket adı', 'e.g. Chase, Apartment 1, employer')}
+                placeholder={modal === 'income' ? L('İstersen yaz: şirket ya da kişi adı', 'Optional: employer or person') : L('İstersen yaz: mağaza, yer ya da kişi', 'Optional: store, place or person')}
                 value={tag}
                 onChangeText={setTag}
               />
@@ -1797,6 +1807,9 @@ export default function Home() {
                     </Text>
                   ) : null}
 
+                  {modal === 'income' && !payCards.length && !dedicated ? (
+                    <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen gelirin hangi hesaba geldiğini sorar, bakiyeyi buna göre artırırım.', 'Add your bank account in Wallet and I will ask which account the income went into.')}</Text>
+                  ) : null}
                   {payCards.length && !dedicated ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
@@ -1831,7 +1844,7 @@ export default function Home() {
                                 <Text style={[s.chipText, inst === k && !instText && s.chipTextOn]}>{k === 1 ? L('Tek çekim', 'Single') : String(k)}</Text>
                               </TouchableOpacity>
                             ))}
-                            <TextInput
+                            <TextInput placeholderTextColor="#aab3c5"
                               style={[s.instInput, instText ? { borderColor: '#0B1F4B', borderWidth: 2 } : null]}
                               value={instText}
                               onChangeText={(v) => {

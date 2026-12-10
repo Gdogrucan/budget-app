@@ -176,7 +176,7 @@ export default function Documents() {
             'Receipts, invoices and home/car insurance policies. Documents attached to expenses show up here too. Stored on this phone.'
           )}
         </Text>
-        <TextInput
+        <TextInput placeholderTextColor="#aab3c5"
           style={s.search}
           placeholder={L('Ara: mağaza, kategori, tarih, tutar', 'Search: store, category, date, amount')}
           value={q}
@@ -262,7 +262,7 @@ export default function Documents() {
               ) : null}
 
               <Text style={s.label}>{L('Başlık', 'Title')}</Text>
-              <TextInput
+              <TextInput placeholderTextColor="#aab3c5"
                 style={s.input}
                 value={title}
                 onChangeText={setTitle}

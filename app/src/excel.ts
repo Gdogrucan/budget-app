@@ -18,7 +18,7 @@ export function toCsv(d: Data, lang: 'tr' | 'en') {
     return c ? c.bank + (c.name ? ` ${c.name}` : '') : L('Nakit', 'Cash');
   };
   const rows: (string | number | undefined)[][] = [
-    [L('Tarih', 'Date'), L('Tür', 'Type'), L('Kalem', 'Category'), L('Etiket', 'Tag'), L('Tutar', 'Amount'), L('Para birimi', 'Currency'), L('Ödeme', 'Paid with'), L('Taksit', 'Installment'), L('Kişi', 'Person')],
+    [L('Tarih', 'Date'), L('Tür', 'Type'), L('Kategori', 'Category'), L('Etiket', 'Tag'), L('Tutar', 'Amount'), L('Para birimi', 'Currency'), L('Ödeme', 'Paid with'), L('Taksit', 'Installment'), L('Kişi', 'Person')],
   ];
   const txs = d.txs.filter((x) => !x.fromPlan).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   for (const x of txs) {
