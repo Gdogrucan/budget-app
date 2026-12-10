@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSPhotoLibraryUsageDescription": "Fiş ve faturaları kayıtlara ekleyebilmen için $(PRODUCT_NAME) fotoğraflarına erişmek istiyor."
+  }
+}
