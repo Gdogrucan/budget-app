@@ -8,7 +8,7 @@ import { useStore, money, parseNum, today, showDate } from '../store';
 import type { Card, CardKind } from '../store';
 import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES } from '../cards';
 import type { CardInterest } from '../cards';
-import { cardLabel } from '../names';
+import { cardLabel, loanName } from '../names';
 import BankBadge from '../BankBadge';
 import type { LoanGroup } from '../cards';
 import { DEBT_UNITS, debtValue, isGoldUnit, unitLabel } from '../debts';
@@ -83,7 +83,7 @@ export default function Cards() {
     // Bölüm başlığı türü söylüyor; satırda sadece banka / firma adı (nakit avansta tür kalsın, karıştırılmasın)
     const kind = g.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : '';
     const color = g.cat === 'finance' ? '#6c3483' : g.cat === 'advance' ? '#7d3c98' : g.cat === 'gun' ? '#b7950b' : '#7f8c8d';
-    loanMap[g.g] = { ...g, advance: g.cat === 'advance', bank: kind + (g.tag || L('Kredi', 'Loan')), color };
+    loanMap[g.g] = { ...g, advance: g.cat === 'advance', bank: kind + ((g.cat === 'debt' || g.cat === 'advance' ? loanName(g.tag, lang) : g.tag) || L('Kredi', 'Loan')), color };
   }
   const loans = Object.values(loanMap).filter((x) => x.left > 0 || x.late > 0).sort((a, b) => b.rest - a.rest);
   // Kapanan krediler: kalan taksiti olmayanlar (erken kapatılan ya da süresi biten)

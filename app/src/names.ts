@@ -87,3 +87,25 @@ export function bankInitials(bank: string) {
   const s = words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2);
   return s.toLocaleUpperCase('tr');
 }
+
+// Kredi adı kısa ve Türkçe: "Ziraat Bankası ev kredisi (Mortgage)" → "Ziraat · Konut". Kayıtlı veri değişmez, sadece gösterim.
+export const LOAN_KINDS = [
+  { key: 'personal', tr: 'İhtiyaç', en: 'Personal', re: /ihtiya[çc]|t[üu]ketici|personal|salary loan/ },
+  { key: 'car', tr: 'Taşıt', en: 'Car', re: /ta[şs][ıi]t|ara[çc]|otomobil|oto\b|\bcar\b|\bauto\b|vehicle/ },
+  { key: 'home', tr: 'Konut', en: 'Home', re: /konut|\bev\b|mortgage|housing|\bhome\b/ },
+] as const;
+export function loanName(tag: string | undefined, lang: 'tr' | 'en' = 'tr') {
+  const raw = (tag ?? '').trim();
+  if (!raw) return '';
+  const [left, right] = raw.split(/\s*·\s*/);
+  const lo = lower(raw);
+  const kind = LOAN_KINDS.find((k) => k.re.test(lo));
+  let bank = (right !== undefined ? left : raw)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/(?<!yap[ıi]\s)\b(kredi(si)?|loan)\b/gi, ' ');
+  if (kind) for (const w of lower(raw).match(new RegExp(kind.re.source, 'g')) ?? []) bank = bank.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ');
+  bank = bank.replace(/\s+/g, ' ').trim();
+  const b = bank ? bankShort(bank) : '';
+  const k = kind ? kind[lang] : right !== undefined ? right : '';
+  return b && k ? `${b} · ${k}` : b || k || raw;
+}
