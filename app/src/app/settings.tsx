@@ -102,7 +102,7 @@ export default function Settings() {
         ) : null}
 
         <Text style={s.h2}>{t('settings.name')}</Text>
-        <TextInput
+        <TextInput placeholderTextColor="#aab3c5"
           style={s.input}
           placeholder={t('settings.namePlaceholder')}
           value={data.me}

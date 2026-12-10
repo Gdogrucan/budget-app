@@ -570,7 +570,7 @@ export default function Cards() {
                   if (o.k === 'credit' || o.k === 'debit') startAdd(o.k);
                   else if (o.k === 'debt_p') {
                     setDebtErr('');
-                    setDebtForm({ person: '', dir: 'owe', unit: 'TRY', qty: '', note: '' });
+                    setDebtForm({ person: '', dir: 'owe', unit: cur, qty: '', note: '' });
                   } else router.navigate({ pathname: '/', params: { add: o.k } });
                 }}
               >
@@ -664,7 +664,7 @@ export default function Cards() {
                   <View style={s.chips}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.label}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
-                      <TextInput style={s.input} value={loanTot} onChangeText={setLoanTot} keyboardType="decimal-pad" placeholder={L('ödeme planından', 'from the schedule')} />
+                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={loanTot} onChangeText={setLoanTot} keyboardType="decimal-pad" placeholder={L('ödeme planından', 'from the schedule')} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={s.label}>{x.cat === 'finance' ? L('Organizasyon ücreti', 'Organisation fee') : L('Masraf (varsa)', 'Fees (if any)')}</Text>
@@ -753,10 +753,11 @@ export default function Cards() {
                     ))}
                   </View>
                   <Text style={s.label}>{L('Kim', 'Who')}</Text>
-                  <TextInput style={s.input} value={debtForm.person} onChangeText={(v) => setDebtForm({ ...debtForm, person: v })} placeholder={L('ör. Kardeşim, Gökay', 'e.g. brother')} maxLength={30} />
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.person} onChangeText={(v) => setDebtForm({ ...debtForm, person: v })} placeholder={L('ör. Kardeşim, Gökay', 'e.g. brother')} maxLength={30} />
                   <Text style={s.label}>{L('Ne olarak', 'In')}</Text>
                   <View style={s.chips}>
-                    {DEBT_UNITS.map((u) => (
+                    {/* Kullanıcının para birimi başta; listede yoksa (ör. GBP) eklenir */}
+                    {[DEBT_UNITS.find((u) => u.code === cur) ?? { code: cur, tr: cur, en: cur }, ...DEBT_UNITS.filter((u) => u.code !== cur)].map((u) => (
                       <TouchableOpacity key={u.code} style={[s.chip, debtForm.unit === u.code && s.chipOn]} onPress={() => setDebtForm({ ...debtForm, unit: u.code })}>
                         <Text style={[s.chipText, debtForm.unit === u.code && { color: 'white' }]}>{u[lang]}</Text>
                       </TouchableOpacity>
@@ -770,7 +771,7 @@ export default function Cards() {
                     return isGoldUnit(debtForm.unit) && v !== undefined ? <Text style={s.small2}>{L(`Bugünkü değeri ~${money(v, cur)}`, `Worth ~${money(v, cur)} today`)}</Text> : null;
                   })()}
                   <Text style={s.label}>{L('Not (isteğe bağlı)', 'Note (optional)')}</Text>
-                  <TextInput style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. annemin kirası payı', 'e.g. rent share')} maxLength={40} />
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. annemin kirası payı', 'e.g. rent share')} maxLength={40} />
                   {debtErr ? <Text style={s.err}>{debtErr}</Text> : null}
                   <View style={[s.chips, { marginTop: 16 }]}>
                     <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setDebtForm(null)}>
@@ -838,9 +839,9 @@ export default function Cards() {
                     ))}
                   </View>
                   <Text style={s.label}>{L('Banka', 'Bank')}</Text>
-                  <TextInput style={s.input} value={form.bank} onChangeText={(v) => setForm({ ...form, bank: v })} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={form.bank} onChangeText={(v) => setForm({ ...form, bank: v })} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
                   <Text style={s.label}>{L('Kart adı (isteğe bağlı)', 'Card name (optional)')}</Text>
-                  <TextInput style={s.input} value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} placeholder={L('ör. Bonus, Miles&Smiles', 'e.g. Platinum')} maxLength={30} />
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} placeholder={L('ör. Bonus, Miles&Smiles', 'e.g. Platinum')} maxLength={30} />
                   {form.kind === 'credit' ? (
                     <>
                       <Text style={s.label}>{L('Kart limiti', 'Card limit')}</Text>
