@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore, money, today, showDate, parseNum, numText } from '../store';
 import type { Asset, AssetKind, Tx } from '../store';
 import { confirmAction } from '../confirm';
+import PayChips from '../PayChips';
 import { DateField } from '../DateField';
 import { KINDS, CRYPTO, assetName, choices, isLive, isMoney } from '../assets';
 import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, searchCoins, unitPrice, usdRateOn } from '../prices';
@@ -94,6 +95,7 @@ export default function Invest() {
   const [term, setTerm] = useState(32);
   const [next, setNext] = useState('');
   const [toBudget, setToBudget] = useState(false);
+  const [payFrom, setPayFrom] = useState(''); // gider olarak yazılırsa hangi hesaptan / karttan ödendi ('' nakit)
   const [buyTotal, setBuyTotal] = useState(false); // alış: 1 adet fiyatı mı, toplam ödenen mi
   const [coinQ, setCoinQ] = useState('');
   const [coinRes, setCoinRes] = useState<{ id: string; name: string; symbol: string }[]>([]);
@@ -150,6 +152,7 @@ export default function Invest() {
     setTerm(a?.term ?? 32);
     setNext(a?.next ?? '');
     setToBudget(false);
+    setPayFrom(data.cards.find((c) => c.kind === 'debit')?.id ?? '');
     setBuyTotal(false);
     setCoinQ('');
     setCoinRes([]);
@@ -188,7 +191,7 @@ export default function Invest() {
     if (toBudget && buyGiven) {
       const amt = convert(qtyN * buyN, formCur, currency, prices);
       if (amt === undefined) return setErr(L('Kur alınamadı, gidere yazılamıyor. İnterneti kontrol et ya da "gider olarak yaz"ı kapat.', 'Exchange rate unavailable; turn off "add as expense" or retry.'));
-      tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date };
+      tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date, ...(payFrom && data.cards.some((c) => c.id === payFrom) ? { pay: payFrom } : {}) };
     }
     addAssetWithTx(a, tx);
     setOpen(false);
@@ -477,6 +480,9 @@ export default function Invest() {
                 {assetName(a, lang)}
               </Text>
               <Text style={s.value}>{value === undefined ? '—' : money(value, currency)}</Text>
+              <TouchableOpacity onPress={() => remove(a)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={s.quickX}>×</Text>
+              </TouchableOpacity>
             </View>
             {isMoney(a.kind) ? (
               <Text style={s.meta}>
@@ -793,6 +799,12 @@ export default function Invest() {
                   </Text>
                 </TouchableOpacity>
               ) : null}
+              {!edit && toBudget ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Hangi hesaptan / karttan ödedin?', 'Paid from which account or card?')}</Text>
+                  <PayChips cards={data.cards} all={data.cards} value={payFrom} lang={lang} onPick={setPayFrom} />
+                </>
+              ) : null}
 
               {edit ? (
                 <View style={s.btnRow}>
@@ -929,6 +941,7 @@ const s = StyleSheet.create({
   foot: { fontSize: 12, color: '#7a859f', marginTop: 8, marginBottom: 6 },
   link: { fontSize: 12, color: '#2980b9', paddingVertical: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  quickX: { color: '#9aa5c0', fontSize: 20, fontWeight: '700', paddingLeft: 10, lineHeight: 22 },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8, fontSize: 16, backgroundColor: 'white' },

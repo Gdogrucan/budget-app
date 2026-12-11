@@ -22,6 +22,15 @@ export function confirmAction({ title, message, yes, no, onYes, onNo }: Options)
   ]);
 }
 
+// Tek düğmeli bilgi penceresi
+export function notify(title: string, message?: string) {
+  if (Platform.OS === 'web') {
+    window.alert([title, message].filter(Boolean).join('\n\n'));
+    return;
+  }
+  Alert.alert(title, message);
+}
+
 function webChoice(title: string, message: string | undefined, btns: { text: string; run: () => void; color: string }[]) {
   const back = document.createElement('div');
   back.style.cssText = 'position:fixed;inset:0;background:rgba(11,31,75,.45);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;font-family:system-ui,-apple-system,sans-serif';

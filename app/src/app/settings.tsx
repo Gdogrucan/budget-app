@@ -115,7 +115,12 @@ export default function Settings() {
             <TouchableOpacity
               key={l.code}
               style={[s.chip, data.lang === l.code && s.chipOn]}
-              onPress={() => setLang(l.code)}
+              onPress={() => {
+                setLang(l.code);
+                // Türkçeye geçince para birimi TL değilse sorulur (rehberde atlanmış olabilir)
+                if (l.code === 'tr' && data.lang !== 'tr' && data.currency !== 'TRY')
+                  confirmAction({ title: 'Para birimi TL olsun mu?', message: `Şu an ${data.currency}. Tutarlar çevrilmez, sadece birim değişir.`, yes: "TL'ye geç", no: `${data.currency} kalsın`, onYes: () => setCurrency('TRY') });
+              }}
             >
               <Text style={[s.chipText, data.lang === l.code && { color: 'white' }]}>{l.name}</Text>
             </TouchableOpacity>
