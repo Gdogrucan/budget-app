@@ -44,9 +44,10 @@ export default function PayChips({
     );
   return (
     <View>
+      {both && !cashLast && cash ? <View style={[s.chips, { marginBottom: 2 }]}>{cash}</View> : null}
       {both ? <Text style={s.cap}>{L('Banka hesapları', 'Bank accounts')}</Text> : null}
       <View style={s.chips}>
-        {!cashLast ? cash : null}
+        {!cashLast && !both ? cash : null}
         {debits.map(chip)}
         {!both ? credits.map(chip) : null}
         {cashLast && !both ? cash : null}

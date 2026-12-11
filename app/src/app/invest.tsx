@@ -480,6 +480,9 @@ export default function Invest() {
                 {assetName(a, lang)}
               </Text>
               <Text style={s.value}>{value === undefined ? '—' : money(value, currency)}</Text>
+              <TouchableOpacity onPress={() => remove(a)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={s.quickX}>×</Text>
+              </TouchableOpacity>
             </View>
             {isMoney(a.kind) ? (
               <Text style={s.meta}>
@@ -938,6 +941,7 @@ const s = StyleSheet.create({
   foot: { fontSize: 12, color: '#7a859f', marginTop: 8, marginBottom: 6 },
   link: { fontSize: 12, color: '#2980b9', paddingVertical: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  quickX: { color: '#9aa5c0', fontSize: 20, fontWeight: '700', paddingLeft: 10, lineHeight: 22 },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8, fontSize: 16, backgroundColor: 'white' },

@@ -296,9 +296,15 @@ export function monthItems(d: Data, ym: string): Item[] {
 // Onaylanmış bütçeler gider sayılmaz. Eksiye düşen ay da eksi olarak devreder.
 export function carryFor(d: Data, ym: string) {
   const starts = [...d.txs.map((x) => x.date.slice(0, 7)), ...d.recs.map((r) => r.from)].filter(Boolean).sort();
-  if (!starts.length || starts[0] >= ym) return 0;
+  // Uygulamayı kullanmaya başlamadan önceki aylara sonradan girilen kayıtlar devir yapmaz
+  // (gelir girilmemiş geçmiş aya kartla gider girilince bu ay eksi devir çıkıyordu)
+  const tss = d.txs.map((x) => x.ts).filter((t): t is number => typeof t === 'number' && t > 0);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const used0 = tss.length ? (() => { const t = new Date(Math.min(...tss)); return `${t.getFullYear()}-${p2(t.getMonth() + 1)}`; })() : '';
+  const first = used0 && used0 > (starts[0] ?? '') ? used0 : starts[0];
+  if (!first || first >= ym) return 0;
   let carry = 0;
-  for (let m = starts[0]; m < ym; m = monthAdd(m, 1)) {
+  for (let m = first; m < ym; m = monthAdd(m, 1)) {
     const items = monthItems(d, m);
     const inc = items.filter((x) => x.type === 'income').reduce((s, x) => s + x.amount, 0);
     const exp = items.filter((x) => x.type === 'expense' && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
