@@ -273,11 +273,11 @@ export function MonthSummaryModal({ ym, onClose }: { ym: string | null; onClose:
           <Text style={s.step}>{L('Ay sonu özeti', 'Month in review')}</Text>
           <Text style={s.title}>{name}</Text>
           <View style={s.sumRow}>
-            <Text style={s.sumLbl}>{L('Ne geldi', 'Came in')}</Text>
+            <Text style={s.sumLbl}>{L('Gelir', 'Income')}</Text>
             <Text style={[s.sumAmt, { color: '#2e9e5b' }]}>{money(m.income, cur)}</Text>
           </View>
           <View style={s.sumRow}>
-            <Text style={s.sumLbl}>{L('Ne gitti', 'Went out')}</Text>
+            <Text style={s.sumLbl}>{L('Gider', 'Expenses')}</Text>
             <Text style={[s.sumAmt, { color: '#c0392b' }]}>{money(m.expense, cur)}</Text>
           </View>
           {Math.abs(m.start) >= 0.5 ? (
@@ -287,7 +287,7 @@ export function MonthSummaryModal({ ym, onClose }: { ym: string | null; onClose:
             </View>
           ) : null}
           <View style={[s.sumRow, { borderBottomWidth: 0 }]}>
-            <Text style={[s.sumLbl, { fontWeight: '800', color: '#0B1F4B' }]}>{L('Ne kaldı', 'Left over')}</Text>
+            <Text style={[s.sumLbl, { fontWeight: '800', color: '#0B1F4B' }]}>{L('Kalan', 'Left')}</Text>
             <Text style={[s.sumAmt, { fontSize: 20, color: m.left < 0 ? '#c0392b' : '#0B1F4B' }]}>{money(m.left, cur)}</Text>
           </View>
           {m.top.length ? (

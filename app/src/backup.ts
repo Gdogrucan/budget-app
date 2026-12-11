@@ -52,7 +52,9 @@ export async function shareFile(name: string, text: string, mime: string, title:
 
 // Seçilen dosyanın içeriği; vazgeçilirse null
 export async function pickBackup(): Promise<unknown | null> {
-  const r = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'text/plain', '*/*'], copyToCacheDirectory: true });
+  // Web'de sadece .json kabul edilir; böylece iPhone Safari fotoğraf/kamera seçeneklerini göstermez
+  const type = Platform.OS === 'web' ? ['.json', 'application/json'] : ['application/json', 'text/plain', '*/*'];
+  const r = await DocumentPicker.getDocumentAsync({ type, copyToCacheDirectory: true });
   if (r.canceled || !r.assets?.[0]) return null;
   const a = r.assets[0];
   const text = Platform.OS === 'web' && a.file ? await a.file.text() : await new FsFile(a.uri).text();

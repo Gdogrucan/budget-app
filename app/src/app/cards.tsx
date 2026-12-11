@@ -10,6 +10,7 @@ import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RA
 import type { CardInterest } from '../cards';
 import { cardLabel, loanName } from '../names';
 import BankBadge from '../BankBadge';
+import PayChips from '../PayChips';
 import type { LoanGroup } from '../cards';
 import { DEBT_UNITS, debtValue, isGoldUnit, unitLabel } from '../debts';
 import { cachedPrices, refreshPrices } from '../prices';
@@ -241,7 +242,7 @@ export default function Cards() {
           {f.days > 0
             ? L(`Son ${f.days} günde ~${money(f.soFar, cur)}`, `Last ${f.days} days: ~${money(f.soFar, cur)}`)
             : L('Bugün başladı', 'Started today')}
-          {L(` · ${ddmm} ekstresine ~${money(f.toStmt, cur)} yansıyabilir${f.tax ? ' (vergiler dahil)' : ''}`, ` · ~${money(f.toStmt, cur)} on the ${ddmm} statement${f.tax ? ' (incl. taxes)' : ''}`)}
+          {L(` · Ekstre gününe kadar tahmini ~${money(f.toStmt, cur)} faiz eklenir${f.tax ? ' (vergiler dahil)' : ''}.`, ` · ~${money(f.toStmt, cur)} interest expected by the ${ddmm} statement${f.tax ? ' (incl. taxes)' : ''}.`)}
         </Text>
         {full ? (
           <Text style={s.intNote}>
@@ -955,6 +956,11 @@ export default function Cards() {
                   </View>
                   <View style={{ padding: 16 }}>
                   {open.kind === 'credit' && interestOf(open, st) ? interestBox(interestOf(open, st)!, true) : null}
+                  {open.kind === 'credit' && !action ? (
+                    <TouchableOpacity style={s.diffBar} onPress={() => startAction('diff', open)}>
+                      <Text style={s.diffText}>{L('🧾 Bankanın ekstresi farklı mı? Ekstre tutarını gir →', '🧾 Bank statement different? Enter the statement total →')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
 
                   {action ? (
                     <View style={s.actionBox}>
@@ -969,13 +975,7 @@ export default function Cards() {
                       {action === 'pay' && debits.length ? (
                         <>
                           <Text style={s.label}>{L('Hangi hesaptan?', 'Paid from')}</Text>
-                          <View style={s.chips}>
-                            {[{ id: '', label: L('Nakit', 'Cash') }, ...debits.map((d) => ({ id: d.id, label: cardLabel(d, data.cards, lang) }))].map((o) => (
-                              <TouchableOpacity key={o.id || 'cash'} style={[s.chip, from === o.id && s.chipOn]} onPress={() => setFrom(o.id)}>
-                                <Text style={[s.chipText, from === o.id && { color: 'white' }]}>{o.label}</Text>
-                              </TouchableOpacity>
-                            ))}
-                          </View>
+                          <PayChips cards={debits} all={data.cards} value={from} lang={lang} onPick={setFrom} />
                         </>
                       ) : null}
                       {err ? <Text style={s.err}>{err}</Text> : null}
@@ -994,9 +994,6 @@ export default function Cards() {
                         <>
                           <TouchableOpacity style={s.actBtn} onPress={() => startAction('pay', open)}>
                             <Text style={s.actText}>{L('💳 Ödeme yaptım', '💳 I paid')}</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity style={s.actBtn} onPress={() => startAction('diff', open)}>
-                            <Text style={s.actText}>{L('🧾 Ekstre farkı', '🧾 Statement difference')}</Text>
                           </TouchableOpacity>
                         </>
                       ) : (
@@ -1107,6 +1104,8 @@ const s = StyleSheet.create({
   faceV: { color: 'white', fontSize: 13, fontWeight: '700', marginTop: 2 },
   more: { color: '#6c4fd8', fontWeight: '700', fontSize: 13 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  diffBar: { borderWidth: 1.5, borderColor: '#FFD60A', backgroundColor: '#fffbe6', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 4 },
+  diffText: { color: '#0B1F4B', fontWeight: '700', fontSize: 14 },
   sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 10 },
   label: { fontSize: 13, color: '#7a859f', marginTop: 12, marginBottom: 6 },

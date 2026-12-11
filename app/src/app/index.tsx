@@ -23,6 +23,7 @@ import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest } from '../cards';
 import { cardLabel, loanName, LOAN_KINDS } from '../names';
+import PayChips from '../PayChips';
 import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset, Tx } from '../store';
@@ -226,6 +227,14 @@ export default function Home() {
   const mainGroup = modal === 'expense' && cat ? GROUPS.find((g) => g.key === groupOf(cat)) : undefined;
   const payCards = modal === 'income' ? data.cards.filter((c) => c.kind === 'debit') : data.cards;
   const payCard = data.cards.find((c) => c.id === pay);
+  // Maaş: yattığı hesap varsayılan gelsin (önceki maaş kaydının hesabı, yoksa ilk banka hesabı)
+  useEffect(() => {
+    if (modal !== 'income' || cat !== 'salary' || edit || pay) return;
+    const prev = data.recs.find((r) => r.type === 'income' && r.cat === 'salary' && r.pay && data.cards.some((c) => c.id === r.pay))?.pay;
+    const first = data.cards.find((c) => c.kind === 'debit')?.id;
+    if (prev || first) setPay((prev || first)!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal, cat]);
   const recentTags: string[] = [];
   if (modal && cat) {
     for (const x of data.txs) {
@@ -1354,20 +1363,11 @@ export default function Home() {
                     <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
                   </>
                 ) : null}
-                {debits.length ? (
-                  <>
-                    <Text style={s.fieldLabel}>{L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
-                    <View style={s.chips}>
-                      {[...debits.map((c) => ({ id: c.id, label: cardLabel(c, data.cards, lang) })), { id: '', label: L('Nakit / diğer', 'Cash / other') }].map((o) => (
-                        <TouchableOpacity key={o.id || 'none'} style={[s.chip, payFrom === o.id && s.chipOn]} onPress={() => { setPayFrom(o.id); setPayErr(''); }}>
-                          <Text style={[s.chipText, payFrom === o.id && s.chipTextOn]}>{o.label}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </>
-                ) : (
-                  <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen hangi hesaptan ödediğini sorar, bakiyeyi buna göre düşerim.', 'Add your bank account in Wallet and I will ask which account you paid from and update its balance.')}</Text>
-                )}
+                <Text style={s.fieldLabel}>{L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
+                <PayChips cards={debits} all={data.cards} value={payFrom} lang={lang} cashLabel={L('Nakit / diğer', 'Cash / other')} onPick={(id) => { setPayFrom(id); setPayErr(''); }} />
+                {!debits.length ? (
+                  <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen hesabı da seçebilirsin, bakiyeyi buna göre düşerim.', 'Add your bank account in Wallet to pick it here and keep its balance right.')}</Text>
+                ) : null}
                 {payErr ? <Text style={s.err}>{payErr}</Text> : null}
                 <View style={[s.row, { marginTop: 16 }]}>
                   {!payItem.virtual ? (
@@ -1825,31 +1825,32 @@ export default function Home() {
                     </Text>
                   ) : null}
 
-                  {modal === 'income' && !payCards.length && !dedicated ? (
+                  {modal === 'income' && !payCards.length && !dedicated && cat === 'salary' ? (
+                    <TouchableOpacity style={s.depBanner} onPress={() => { close(); router.navigate('/cards'); }}>
+                      <Text style={s.depBannerText}>🏦 {L('Önce maaşın yattığı banka hesabını ekle; bakiyen doğru kalsın. Cüzdan\'a git →', 'Add the bank account your salary goes into first. Go to Wallet →')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {modal === 'income' && !payCards.length && !dedicated && cat !== 'salary' ? (
                     <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen gelirin hangi hesaba geldiğini sorar, bakiyeyi buna göre artırırım.', 'Add your bank account in Wallet and I will ask which account the income went into.')}</Text>
                   ) : null}
                   {payCards.length && !dedicated ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
-                      <View style={s.chips}>
-                        {[{ id: '', label: L('Nakit', 'Cash') }, ...payCards.map((c) => ({ id: c.id, label: cardLabel(c, data.cards, lang) }))].map((o) => (
-                          <TouchableOpacity
-                            key={o.id || 'cash'}
-                            style={[s.chip, pay === o.id && s.chipOn]}
-                            onPress={() => {
-                              setPay(o.id);
-                              setInst(1);
-                            }}
-                          >
-                            <Text style={[s.chipText, pay === o.id && s.chipTextOn]}>{o.label}</Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
+                      <PayChips
+                        cards={payCards}
+                        all={data.cards}
+                        value={pay}
+                        lang={lang}
+                        onPick={(id) => {
+                          setPay(id);
+                          setInst(1);
+                        }}
+                      />
                       {modal === 'expense' && payCard?.kind === 'credit' && !edit && !repeat && !loanMode ? (
                         <>
                           <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
                           <View style={s.chips}>
-                            {[1, 3, 6, 9, 12, 18, 24, 36].map((k) => (
+                            {[1, 3, 6, 9, 10, 12].map((k) => (
                               <TouchableOpacity
                                 key={k}
                                 style={[s.chip, inst === k && !instText && s.chipOn]}
