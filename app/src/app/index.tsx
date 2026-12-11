@@ -8,7 +8,7 @@ import * as Notifications from 'expo-notifications';
 import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
-import { confirmAction } from '../confirm';
+import { confirmAction, notify } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
 import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, EXTRA_INCOME_CATS, OPENING_CAT, catLabel, catColor, groupOf } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines, amtOf } from '../Suggest';
@@ -176,7 +176,7 @@ export default function Home() {
     }
     paidExpCards.push(x);
   }
-  // Aynı türden 3 ve üzeri kayıt tek kutuda (ödenecekler hariç; onların düğmesi var)
+  // Aynı türden 2 ve üzeri kayıt tek kutuda (ödenecekler hariç; onların düğmesi var)
   function grouped(list: Item[]): Item[] {
     const count: Record<string, number> = {};
     for (const x of list) if (!x.fromPlan && !x.id.startsWith('group-')) count[x.cat ?? ''] = (count[x.cat ?? ''] ?? 0) + 1;
@@ -184,7 +184,7 @@ export default function Home() {
     const out: Item[] = [];
     for (const x of list) {
       const k = x.cat ?? '';
-      if (x.fromPlan || x.id.startsWith('group-') || count[k] < 3) {
+      if (x.fromPlan || x.id.startsWith('group-') || count[k] < 2) {
         out.push(x);
         continue;
       }
@@ -225,7 +225,8 @@ export default function Home() {
 
   // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
   const mainGroup = modal === 'expense' && cat ? GROUPS.find((g) => g.key === groupOf(cat)) : undefined;
-  const payCards = modal === 'income' ? data.cards.filter((c) => c.kind === 'debit') : data.cards;
+  // Kredi taksiti kredi kartıyla ödenmez: seçilirse taksitler kartla ödenmiş sayılıp ödeneceklerde görünmüyordu
+  const payCards = modal === 'income' || (modal === 'expense' && LOAN_CATS.includes(cat)) ? data.cards.filter((c) => c.kind === 'debit') : data.cards;
   const payCard = data.cards.find((c) => c.id === pay);
   // Maaş: yattığı hesap varsayılan gelsin (önceki maaş kaydının hesabı, yoksa ilk banka hesabı)
   useEffect(() => {
@@ -279,6 +280,11 @@ export default function Home() {
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
 
   function openEdit(item: Item) {
+    // Ödenmiş kredi taksiti değiştirilemez (ödeme yöntemi vb. sonradan değişirse bakiye şaşar)
+    if (item.inst && item.paid && LOAN_CATS.includes(item.cat ?? '')) {
+      notify(L('Bu taksit ödendi', 'This installment is paid'), L('Ödenmiş taksit değiştirilemez. Krediyi Cüzdan > Krediler\'den düzenleyebilirsin.', 'A paid installment cannot be changed. Edit the loan in Wallet > Loans.'));
+      return;
+    }
     const rec = item.virtual ? data.recs.find((r) => r.id === item.rid) : undefined;
     setEdit(item);
     setCat(item.cat ?? '');
@@ -652,6 +658,18 @@ export default function Home() {
     removeTx(item.id);
   }
 
+  // Onay sorarak silme (taksit ve yatırım giderinde remove kendi sorusunu sorar)
+  function askRemove(item: Item) {
+    if (item.inst || item.assetId || item.virtual) return void remove(item);
+    confirmAction({
+      title: L('Kayıt silinsin mi?', 'Delete this entry?'),
+      message: `${item.tag || catLabel(item.cat ?? '', lang)} · ${money(item.amount, data.currency)}`,
+      yes: L('Sil', 'Delete'),
+      no: L('Vazgeç', 'Cancel'),
+      onYes: () => void remove(item),
+    });
+  }
+
   function num(n: number) {
     try {
       return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(n);
@@ -874,6 +892,9 @@ export default function Home() {
                 </Text>
                 <Text style={s.subsAmt}>{num(x.amount)}</Text>
                 <Text style={s.editMark}>✎</Text>
+                <TouchableOpacity onPress={() => askRemove(x)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Text style={[s.cX, { paddingLeft: 10 }]}>×</Text>
+                </TouchableOpacity>
               </TouchableOpacity>
             ))
           : null}
@@ -1833,7 +1854,7 @@ export default function Home() {
                   {modal === 'income' && !payCards.length && !dedicated && cat !== 'salary' ? (
                     <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen gelirin hangi hesaba geldiğini sorar, bakiyeyi buna göre artırırım.', 'Add your bank account in Wallet and I will ask which account the income went into.')}</Text>
                   ) : null}
-                  {payCards.length && !dedicated ? (
+                  {payCards.length && !dedicated && !(loanMode && isAdvance) ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <PayChips
@@ -1846,6 +1867,9 @@ export default function Home() {
                           setInst(1);
                         }}
                       />
+                      {modal === 'expense' && payCard?.kind === 'credit' && cardStat(data, payCard).carryLeft > 0.005 && date <= cardStat(data, payCard).lastCut ? (
+                        <Text style={s.note}>{L('ℹ️ Bu kartın ekstre borcunu girdin; bu harcama ekstreye ayrıca eklenmedi.', 'ℹ️ You entered this card\'s statement balance; this purchase is not added to it again.')}</Text>
+                      ) : null}
                       {modal === 'expense' && payCard?.kind === 'credit' && !edit && !repeat && !loanMode ? (
                         <>
                           <Text style={s.fieldLabel}>{L('Taksit', 'Installments')}</Text>
@@ -1949,6 +1973,18 @@ export default function Home() {
               {editRec ? (
                 <TouchableOpacity style={s.stopBtn} onPress={() => stopRepeat(editRec.id)}>
                   <Text style={s.stopText}>{L('Tekrarı durdur', 'Stop repeating')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {edit && !edit.virtual && !editRec ? (
+                <TouchableOpacity
+                  style={s.stopBtn}
+                  onPress={() => {
+                    const it = edit;
+                    close();
+                    askRemove(it);
+                  }}
+                >
+                  <Text style={s.stopText}>{L('Sil', 'Delete')}</Text>
                 </TouchableOpacity>
               ) : null}
               {err ? <Text style={s.err}>{err}</Text> : null}
