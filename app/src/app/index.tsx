@@ -881,7 +881,7 @@ export default function Home() {
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {head.cat ? catLabel(head.cat, lang) : head.title} <Text style={s.subsCount}>({list.length})</Text>
           </Text>
-          <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]}>{moneyShort(total, data.currency)}</Text>
+          <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : PAID_GREY }]}>{isInc ? '' : '✓ '}{moneyShort(total, data.currency)}</Text>
         </View>
         <Text style={s.cMeta}>{open ? L('▾ kapat', '▾ hide') : L('▸ dokun, aç', '▸ tap to open')}</Text>
         {open
@@ -922,7 +922,7 @@ export default function Home() {
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {L('Kart ödemeleri', 'Card payments')}
           </Text>
-          <Text style={[s.cAmt, { color: '#c0392b' }]}>{moneyShort(total, data.currency)}</Text>
+          <Text style={[s.cAmt, { color: PAID_GREY }]}>✓ {moneyShort(total, data.currency)}</Text>
         </View>
         <Text style={s.cMeta}>{payCardsOpen ? L('▾ kapat', '▾ hide') : L('▸ dokun, aç', '▸ tap to open')}</Text>
         {payCardsOpen ? (
@@ -976,7 +976,7 @@ export default function Home() {
             <Text style={s.subsAdd}>{L('+ Ekle', '+ Add')}</Text>
           </TouchableOpacity>
         </View>
-        <Text style={[s.cAmt, { color: '#c0392b' }]}>{money(total, data.currency)}</Text>
+        <Text style={[s.cAmt, { color: '#0B1F4B' }]}>{money(total, data.currency)}</Text>
         <View style={{ marginTop: 4 }}>
           {list.slice(0, 5).map((x) => (
             <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
@@ -1044,19 +1044,26 @@ export default function Home() {
             {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
             {item.tag && item.cat !== 'card_old' && !LOAN_CATS.includes(item.cat ?? '') ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
-          <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : '#c0392b' }]} numberOfLines={1}>
+          {/* Renk: gelir yeşil; giderde ödenen soluk gri ✓, ödenecek lacivert, sadece gecikmiş kırmızı */}
+          <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : isLate ? '#c0392b' : pend ? '#0B1F4B' : PAID_GREY }]} numberOfLines={1}>
+            {!isInc && !pend && !item.fromPlan ? '✓ ' : ''}
             {moneyShort(item.amount, data.currency)}
           </Text>
         </View>
+        {isLate ? (
+          <Text style={s.lateTag} numberOfLines={1}>
+            ⚠ {item.cardDue ? L('Gecikti', 'Late') : dateLabel}
+          </Text>
+        ) : null}
         <View style={s.cLine}>
           <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={1}>
-            {dateLabel}
+            {isLate && !item.cardDue ? '' : dateLabel}
             {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
             {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
             {!pend ? ` · ${fmtPct(share)}` : ''}
             {icon ? ' ' + icon.trim() : ''}
             {item.pay ? ' 💳' : ''}
-            {item.inst ? ` · ${item.inst.i}/${item.inst.n}` : ''}
+            {item.inst ? `${isLate && !item.cardDue ? '' : ' · '}${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
           </Text>
           {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
@@ -2062,6 +2069,7 @@ export default function Home() {
   );
 }
 
+const PAID_GREY = '#8a93a8'; // ödenmiş gider tutarı
 const s = StyleSheet.create({
   sumBtn: { backgroundColor: '#6c4fd8', borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16, marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
   sumBtnT: { color: 'white', fontWeight: '800', fontSize: 16 },
@@ -2109,7 +2117,8 @@ const s = StyleSheet.create({
   payPop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420 },
   secHead: { fontSize: 12, fontWeight: '800', color: '#5b6785', marginTop: 4, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.3 },
   cPend: { backgroundColor: '#fffdf3', borderStyle: 'dashed', borderWidth: 1, borderColor: '#e6c84f' },
-  cLate: { borderColor: '#c0392b', backgroundColor: '#fff5f4' },
+  cLate: { borderColor: '#c0392b', borderStyle: 'solid', borderWidth: 2, backgroundColor: '#fff5f4' },
+  lateTag: { alignSelf: 'flex-start', backgroundColor: '#c0392b', color: 'white', fontSize: 11, fontWeight: '800', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, marginTop: 3, overflow: 'hidden' },
   payBtn: { borderWidth: 1, borderColor: '#0B1F4B', borderRadius: 6, paddingVertical: 1, paddingHorizontal: 7 },
   payBtnT: { color: '#0B1F4B', fontWeight: '800', fontSize: 11 },
   deferBtn: { borderRadius: 6, paddingVertical: 1, paddingHorizontal: 6, backgroundColor: '#eef0f6' },
