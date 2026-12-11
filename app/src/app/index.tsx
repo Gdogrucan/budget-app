@@ -1102,7 +1102,8 @@ export default function Home() {
         <AddToHomeBanner lang={lang} />
         {off === -1 && items.some((x) => !x.fromPlan) ? (
           <TouchableOpacity style={s.sumBtn} onPress={() => setSumYm(target)}>
-            <Text style={s.sumBtnT}>🗓 {L(`${monthName(target)} özeti: ne geldi, ne gitti, ne kaldı →`, `${monthName(target)} in review →`)}</Text>
+            <Text style={s.sumBtnT}>🗓 {L(`${monthName(target)} özetini gör`, `See ${monthName(target)} in review`)}</Text>
+            <Text style={s.sumBtnS}>{L('Gelir, Gider, Kalan ve en çok nereye harcandı →', 'Income, expenses, what is left →')}</Text>
           </TouchableOpacity>
         ) : null}
         {data.assets.some((a) => a.kind === 'deposit' && a.next && a.next <= today()) ? (
@@ -1419,10 +1420,16 @@ export default function Home() {
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={s.sheetTitle}>
-                {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
-                {edit ? L(' · Düzenle', ' · Edit') : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                <Text style={[s.sheetTitle, { flex: 1 }]}>
+                  {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
+                  {edit ? L(' · Düzenle', ' · Edit') : ''}
+                </Text>
+                {/* Vazgeç ile aynı iş */}
+                <TouchableOpacity onPress={discard} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel={L('Vazgeç', 'Cancel')}>
+                  <Text style={s.formX}>×</Text>
+                </TouchableOpacity>
+              </View>
               {dedicated ? null : <Text style={s.fieldLabel}>{L('Kategori', 'Category')}</Text>}
               {dedicated ? null : modal === 'income' ? (
                 <View style={s.chips}>
@@ -2056,8 +2063,10 @@ export default function Home() {
 }
 
 const s = StyleSheet.create({
-  sumBtn: { backgroundColor: '#f7f4ff', borderWidth: 1, borderColor: '#6c4fd8', borderRadius: 10, padding: 10, marginBottom: 10 },
-  sumBtnT: { color: '#4a3d8f', fontWeight: '700', fontSize: 13 },
+  sumBtn: { backgroundColor: '#6c4fd8', borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16, marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
+  sumBtnT: { color: 'white', fontWeight: '800', fontSize: 16 },
+  sumBtnS: { color: '#e4ddff', fontWeight: '600', fontSize: 12, marginTop: 2 },
+  formX: { fontSize: 28, lineHeight: 28, color: '#7a859f', fontWeight: '600', paddingLeft: 12 },
   screen: { flex: 1, backgroundColor: '#f4f6fb' },
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'white', borderWidth: 1.5, borderColor: '#0B1F4B' },

@@ -236,11 +236,11 @@ export default function Cards() {
     return (
       <View style={[s.intBox, full && s.intBoxFull]}>
         <Text style={[s.intHead, full && { color: '#7a4b00' }]}>
-          {L(`Ödenmemiş ${money(f.left, cur)} için faiz işliyor (tahmini)`, `Interest is accruing on the unpaid ${money(f.left, cur)} (estimate)`)}
+          {L(`${money(f.left, cur)} ödenmedi, faiz işliyor`, `${money(f.left, cur)} unpaid, interest is accruing`)}
         </Text>
         <Text style={[s.intLine, full && { color: '#5c3a00' }]}>
           {f.days > 0
-            ? L(`Son ${f.days} günde ~${money(f.soFar, cur)}`, `Last ${f.days} days: ~${money(f.soFar, cur)}`)
+            ? L(`Son ${f.days} günde tahmini ~${money(f.soFar, cur)}`, `Last ${f.days} days: est. ~${money(f.soFar, cur)}`)
             : L('Bugün başladı', 'Started today')}
           {L(` · Ekstre gününe kadar tahmini ~${money(f.toStmt, cur)} faiz eklenir${f.tax ? ' (vergiler dahil)' : ''}.`, ` · ~${money(f.toStmt, cur)} interest expected by the ${ddmm} statement${f.tax ? ' (incl. taxes)' : ''}.`)}
         </Text>
@@ -857,12 +857,12 @@ export default function Cards() {
                           <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" maxLength={2} />
                         </View>
                       </View>
-                      <Text style={s.label}>{L('Şu an kullanılan limit (bankadaki güncel borç)', 'Currently used (balance at the bank)')}</Text>
+                      <Text style={s.label}>{L('Güncel borç (bankadaki, taksitler dahil)', 'Current balance at the bank (incl. installments)')}</Text>
                       <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" />
-                      <Text style={s.small2}>{L('Taksitler dahil. Yeni başlıyorsan bankadaki rakamı yaz; sonra girdiğin harcamalar üstüne eklenir.', 'Including installments. New spending you enter is added on top.')}</Text>
-                      <Text style={s.label}>{L('Ödenmemiş ekstre borcu (isteğe bağlı)', 'Unpaid statement balance (optional)')}</Text>
+                      <Text style={s.small2}>{L('Bankadaki toplam borç: bu ayın ekstresi, taksitler ve yeni dönem harcamaları birlikte. Sonra girdiğin harcamalar üstüne eklenir.', 'Total at the bank: statement, installments and new spending together. New spending you enter is added on top.')}</Text>
+                      <Text style={s.label}>{L('Bu ay ödenecek ekstre (dönem borcu, isteğe bağlı)', 'Statement amount due (optional)')}</Text>
                       <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" />
-                      <Text style={s.small2}>{L('Ekstrenin bir kısmını ödediysen kalanı yaz; kartta "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'If you paid part of the statement, enter the rest; a warning shows until paid.')}</Text>
+                      <Text style={s.small2}>{L('Ekstrenin henüz ödenmemiş kısmı. Taksitler ve gelecek dönem bu ikisinin farkından çıkar. Son ödeme günü geçtiyse "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'The unpaid part of the latest statement. Installments and the next period are the difference. After the due date an interest warning shows until paid.')}</Text>
                       <Text style={s.label}>{L('Aylık faiz oranı % (isteğe bağlı)', 'Monthly interest rate % (optional)')}</Text>
                       <TextInput
                         style={s.input}
