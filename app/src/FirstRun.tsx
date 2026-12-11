@@ -5,6 +5,7 @@ import { catLabel, groupOf, GROUPS, OPENING_CAT } from './categories';
 import { setFlags, useFlags } from './flags';
 import { MONTHS } from './DateField';
 import { pct } from './pct';
+import { cardLabel } from './names';
 
 const LANGS = [
   { code: 'tr', name: 'Türkçe' },
@@ -12,22 +13,27 @@ const LANGS = [
 ];
 const CURRENCIES = ['TRY', 'PHP', 'USD', 'EUR', 'GBP'];
 
-// ---------- İlk kullanım rehberi: en fazla üç adım, her adımda Atla ----------
+// ---------- İlk kullanım rehberi: dil, banka hesabı, maaş, kredi kartı; her adımda Atla ----------
 // Yalnızca hiç verisi olmayan yeni kullanıcıda açılır; eski kullanıcının verisine dokunmaz.
+// Hesap maaştan önce sorulur ki maaşın yattığı hesap seçilebilsin. Hesap ve kart ayrı adımlar, banka alanları da ayrı.
+const STEPS = 4;
 export function Onboarding() {
-  const { data, loaded, setLang, setCurrency, addRec, addCard } = useStore();
+  const { data, loaded, setLang, setCurrency, addRec, addCard, addTx, setRecon } = useStore();
   const flags = useFlags();
   const lang = data.lang.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [step, setStep] = useState(0);
   const [salary, setSalary] = useState('');
   const [payDay, setPayDay] = useState('');
-  const [kind, setKind] = useState<'credit' | 'debit'>('credit');
-  const [bank, setBank] = useState('');
+  const [salaryTo, setSalaryTo] = useState<string | null>(null); // null: henüz seçilmedi (ilk hesap varsayılan)
+  const [accBank, setAccBank] = useState('');
+  const [balance, setBalance] = useState('');
+  const [cardBank, setCardBank] = useState('');
   const [limit, setLimit] = useState('');
   const [cutDay, setCutDay] = useState('');
   const [dueDay, setDueDay] = useState('');
-  const [balance, setBalance] = useState('');
+  const [used, setUsed] = useState('');
+  const [stmt, setStmt] = useState('');
   const [err, setErr] = useState('');
 
   const fresh = data.txs.length === 0 && data.recs.length === 0 && data.cards.length === 0 && data.assets.length === 0;
@@ -42,10 +48,13 @@ export function Onboarding() {
     if (loaded && flags && !flags.onboarded && !fresh && !started) setFlags({ onboarded: true });
   }, [loaded, flags, fresh, started]);
 
+  const accounts = data.cards.filter((c) => c.kind === 'debit');
+  const salaryAcc = salaryTo ?? accounts[0]?.id ?? '';
+
   const finish = () => setFlags({ onboarded: true });
   const next = () => {
     setErr('');
-    if (step >= 2) finish();
+    if (step >= STEPS - 1) finish();
     else setStep(step + 1);
   };
   const day = (s: string) => {
@@ -53,38 +62,59 @@ export function Onboarding() {
     return Number.isInteger(n) && n >= 1 && n <= 31 ? n : NaN;
   };
 
+  function saveAccount() {
+    if (!accBank.trim()) return setErr(L('Banka adını yaz ya da Atla de', 'Enter the bank or tap Skip'));
+    const b = balance.trim() ? parseNum(balance, lang) : 0;
+    if (!isFinite(b)) return setErr(L('Bakiyeyi sayı olarak yaz', 'Enter the balance as a number'));
+    const now = Date.now();
+    addCard({ kind: 'debit', bank: accBank.trim(), name: '', balance: b, balanceAt: now });
+    // Bakiye burada girildi: ana sayfa "bakiyeleri gir" demesin. Ana sayfadaki ilk güncellemeyle aynı iş: ay başındaki para = bugünkü bakiye
+    if (balance.trim()) {
+      addTx({ type: 'income', title: catLabel(OPENING_CAT, lang), cat: OPENING_CAT, tag: '', amount: Math.round(b * 100) / 100, date: `${today().slice(0, 7)}-01`, recon: true });
+      setRecon({ ts: now, total: Math.round(b * 100) / 100 });
+    }
+    next();
+  }
   function saveSalary() {
     const n = parseNum(salary, lang);
     const d = day(payDay);
     if (!(n > 0)) return setErr(L('Maaşını yaz ya da Atla de', 'Enter your salary or tap Skip'));
     if (!isFinite(d)) return setErr(L('Maaş günü 1-31 arası olmalı', 'Pay day must be 1-31'));
-    addRec({ type: 'income', cat: 'salary', tag: '', amount: n, day: d, from: today().slice(0, 7) });
+    addRec({ type: 'income', cat: 'salary', tag: '', amount: n, day: d, from: today().slice(0, 7), ...(salaryAcc ? { pay: salaryAcc } : {}) });
     next();
   }
   function saveCard() {
-    if (!bank.trim()) return setErr(L('Banka adını yaz ya da Atla de', 'Enter the bank or tap Skip'));
-    if (kind === 'credit') {
-      const lim = parseNum(limit, lang);
-      const c = day(cutDay);
-      const du = day(dueDay);
-      if (!(lim > 0)) return setErr(L('Kart limitini yaz', 'Enter the card limit'));
-      if (!isFinite(c)) return setErr(L('Hesap kesim günü 1-31 arası olmalı', 'Statement day must be 1-31'));
-      if (!isFinite(du)) return setErr(L('Son ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
-      addCard({ kind: 'credit', bank: bank.trim(), name: '', limit: lim, cutDay: c, dueDay: du });
-    } else {
-      const b = balance.trim() ? parseNum(balance, lang) : 0;
-      if (!isFinite(b)) return setErr(L('Bakiyeyi sayı olarak yaz', 'Enter the balance as a number'));
-      addCard({ kind: 'debit', bank: bank.trim(), name: '', balance: b, balanceAt: Date.now() });
-    }
+    if (!cardBank.trim()) return setErr(L('Banka adını yaz ya da Atla de', 'Enter the bank or tap Skip'));
+    const lim = parseNum(limit, lang);
+    const c = day(cutDay);
+    const du = day(dueDay);
+    if (!(lim > 0)) return setErr(L('Kart limitini yaz', 'Enter the card limit'));
+    if (!isFinite(c)) return setErr(L('Hesap kesim günü 1-31 arası olmalı', 'Statement day must be 1-31'));
+    if (!isFinite(du)) return setErr(L('Son ödeme günü 1-31 arası olmalı', 'Due day must be 1-31'));
+    const u = used.trim() ? parseNum(used, lang) : 0;
+    const st = stmt.trim() ? parseNum(stmt, lang) : 0;
+    if (!(u >= 0)) return setErr(L('Güncel borcu sayı olarak yaz', 'Enter the current balance as a number'));
+    if (!(st >= 0)) return setErr(L('Dönem borcunu sayı olarak yaz', 'Enter the statement amount as a number'));
+    addCard({
+      kind: 'credit',
+      bank: cardBank.trim(),
+      name: '',
+      limit: lim,
+      cutDay: c,
+      dueDay: du,
+      ...(u > 0 ? { opening: Math.round(u * 100) / 100 } : {}),
+      ...(st > 0 ? { carry: Math.round(st * 100) / 100, carryAt: today() } : {}),
+    });
     next();
   }
 
+  const save = [next, saveAccount, saveSalary, saveCard][step];
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={finish}>
       <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.pop}>
           <ScrollView keyboardShouldPersistTaps="handled">
-            <Text style={s.step}>{L(`Adım ${step + 1} / 3`, `Step ${step + 1} of 3`)}</Text>
+            <Text style={s.step}>{L(`Adım ${step + 1} / ${STEPS}`, `Step ${step + 1} of ${STEPS}`)}</Text>
             {step === 0 ? (
               <>
                 <Text style={s.title}>{L('Hoş geldin! Dil ve para birimi', 'Welcome! Language and currency')}</Text>
@@ -106,34 +136,43 @@ export function Onboarding() {
               </>
             ) : step === 1 ? (
               <>
+                <Text style={s.title}>{L('Maaşının yattığı banka hesabı', 'The bank account your salary goes into')}</Text>
+                <Text style={s.note}>{L('Bakiyeni takip ederim; gelir ve ödemeleri hangi hesaba işlediğini sorarım. Başka hesapları sonra Cüzdan\'dan eklersin.', 'I track its balance and ask which account each payment uses. Add more in Wallet later.')}</Text>
+                <TextInput style={s.input} value={accBank} onChangeText={setAccBank} placeholder={L('Banka (ör. Ziraat)', 'Bank (e.g. BDO)')} placeholderTextColor="#b3bccf" maxLength={30} />
+                <TextInput style={s.input} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder={L('Şu anki bakiye', 'Current balance')} placeholderTextColor="#b3bccf" />
+              </>
+            ) : step === 2 ? (
+              <>
                 <Text style={s.title}>{L('Aylık maaşın ne kadar?', 'What is your monthly salary?')}</Text>
                 <Text style={s.note}>{L('Her ay kendiliğinden gelir olarak yazılır. Eşinin maaşını sonra ayrı gelir olarak eklersin.', 'It is added as income every month. Add other incomes later.')}</Text>
                 <TextInput style={s.input} value={salary} onChangeText={setSalary} keyboardType="decimal-pad" placeholder={L('Tutar', 'Amount')} placeholderTextColor="#b3bccf" />
                 <TextInput style={s.input} value={payDay} onChangeText={setPayDay} keyboardType="number-pad" maxLength={2} placeholder={L('Ayın kaçında yatıyor (ör. 15)', 'Pay day of month (e.g. 15)')} placeholderTextColor="#b3bccf" />
+                {accounts.length ? (
+                  <>
+                    <Text style={[s.note, { fontWeight: '700', color: '#0B1F4B' }]}>{L('Hangi hesaba yatıyor?', 'Into which account?')}</Text>
+                    <View style={s.chips}>
+                      {[...accounts.map((c) => ({ id: c.id, label: cardLabel(c, data.cards, lang) })), { id: '', label: L('Nakit', 'Cash') }].map((o) => (
+                        <TouchableOpacity key={o.id || 'cash'} style={[s.chip, salaryAcc === o.id && s.chipOn]} onPress={() => setSalaryTo(o.id)}>
+                          <Text style={[s.chipText, salaryAcc === o.id && s.chipTextOn]}>{o.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </>
+                ) : null}
               </>
             ) : (
               <>
-                <Text style={s.title}>{L('Kartın ya da banka hesabın var mı?', 'Add a card or bank account?')}</Text>
-                <Text style={s.note}>{L('İstersen. Kredi kartında son ödeme gününü ve limiti takip edersin; banka hesabında bakiyeni.', 'Optional. Track due dates and limits, or your account balance.')}</Text>
-                <View style={[s.chips, { marginTop: 10 }]}>
-                  {(['credit', 'debit'] as const).map((k) => (
-                    <TouchableOpacity key={k} style={[s.chip, kind === k && s.chipOn]} onPress={() => setKind(k)}>
-                      <Text style={[s.chipText, kind === k && s.chipTextOn]}>{k === 'credit' ? L('Kredi kartı', 'Credit card') : L('Banka hesabı', 'Bank account')}</Text>
-                    </TouchableOpacity>
-                  ))}
+                <Text style={s.title}>{L('Kredi kartın var mı?', 'Do you have a credit card?')}</Text>
+                <Text style={s.note}>{L('İstersen. Son ödeme gününü, limiti ve borcunu takip edersin. Başka kartları sonra Cüzdan\'dan eklersin.', 'Optional. Track its due date, limit and balance. Add more in Wallet later.')}</Text>
+                <TextInput style={s.input} value={cardBank} onChangeText={setCardBank} placeholder={L('Banka (ör. Garanti)', 'Bank (e.g. BDO)')} placeholderTextColor="#b3bccf" maxLength={30} />
+                <TextInput style={s.input} value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder={L('Limit', 'Limit')} placeholderTextColor="#b3bccf" />
+                <View style={s.chips}>
+                  <TextInput style={[s.input, { flex: 1 }]} value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" maxLength={2} placeholder={L('Kesim günü', 'Statement day')} placeholderTextColor="#b3bccf" />
+                  <TextInput style={[s.input, { flex: 1 }]} value={dueDay} onChangeText={setDueDay} keyboardType="number-pad" maxLength={2} placeholder={L('Son ödeme günü', 'Due day')} placeholderTextColor="#b3bccf" />
                 </View>
-                <TextInput style={s.input} value={bank} onChangeText={setBank} placeholder={L('Banka (ör. Garanti)', 'Bank (e.g. BDO)')} placeholderTextColor="#b3bccf" maxLength={30} />
-                {kind === 'credit' ? (
-                  <>
-                    <TextInput style={s.input} value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder={L('Limit', 'Limit')} placeholderTextColor="#b3bccf" />
-                    <View style={s.chips}>
-                      <TextInput style={[s.input, { flex: 1 }]} value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" maxLength={2} placeholder={L('Kesim günü', 'Statement day')} placeholderTextColor="#b3bccf" />
-                      <TextInput style={[s.input, { flex: 1 }]} value={dueDay} onChangeText={setDueDay} keyboardType="number-pad" maxLength={2} placeholder={L('Son ödeme günü', 'Due day')} placeholderTextColor="#b3bccf" />
-                    </View>
-                  </>
-                ) : (
-                  <TextInput style={s.input} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder={L('Şu anki bakiye', 'Current balance')} placeholderTextColor="#b3bccf" />
-                )}
+                <TextInput style={s.input} value={used} onChangeText={setUsed} keyboardType="decimal-pad" placeholder={L('Güncel borç (bankadaki, taksitler dahil)', 'Current balance at the bank (incl. installments)')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={stmt} onChangeText={setStmt} keyboardType="decimal-pad" placeholder={L('Bu ay ödenecek ekstre (dönem borcu)', 'Statement amount due this month')} placeholderTextColor="#b3bccf" />
+                <Text style={s.note}>{L('💡 Kartta taksitlerin varsa sonra Gider > kart > Taksit ile ekleyebilirsin; her ay kendiliğinden gelir.', '💡 Have installments on the card? Add them later via Expense > card > Installments.')}</Text>
               </>
             )}
             {err ? <Text style={s.err}>{err}</Text> : null}
@@ -141,8 +180,8 @@ export function Onboarding() {
               <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6' }]} onPress={next}>
                 <Text style={[s.btnText, { color: '#5b6785' }]}>{L('Atla', 'Skip')}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={step === 0 ? next : step === 1 ? saveSalary : saveCard}>
-                <Text style={[s.btnText, { color: 'white' }]}>{step === 2 ? L('Bitir', 'Finish') : L('Devam', 'Next')}</Text>
+              <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={save}>
+                <Text style={[s.btnText, { color: 'white' }]}>{step === STEPS - 1 ? L('Bitir', 'Finish') : L('Devam', 'Next')}</Text>
               </TouchableOpacity>
             </View>
             <TouchableOpacity onPress={finish} style={{ alignItems: 'center', marginTop: 12 }}>

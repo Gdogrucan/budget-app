@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore, money, today, showDate, parseNum, numText } from '../store';
 import type { Asset, AssetKind, Tx } from '../store';
 import { confirmAction } from '../confirm';
+import PayChips from '../PayChips';
 import { DateField } from '../DateField';
 import { KINDS, CRYPTO, assetName, choices, isLive, isMoney } from '../assets';
 import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, searchCoins, unitPrice, usdRateOn } from '../prices';
@@ -94,6 +95,7 @@ export default function Invest() {
   const [term, setTerm] = useState(32);
   const [next, setNext] = useState('');
   const [toBudget, setToBudget] = useState(false);
+  const [payFrom, setPayFrom] = useState(''); // gider olarak yazılırsa hangi hesaptan / karttan ödendi ('' nakit)
   const [buyTotal, setBuyTotal] = useState(false); // alış: 1 adet fiyatı mı, toplam ödenen mi
   const [coinQ, setCoinQ] = useState('');
   const [coinRes, setCoinRes] = useState<{ id: string; name: string; symbol: string }[]>([]);
@@ -150,6 +152,7 @@ export default function Invest() {
     setTerm(a?.term ?? 32);
     setNext(a?.next ?? '');
     setToBudget(false);
+    setPayFrom(data.cards.find((c) => c.kind === 'debit')?.id ?? '');
     setBuyTotal(false);
     setCoinQ('');
     setCoinRes([]);
@@ -188,7 +191,7 @@ export default function Invest() {
     if (toBudget && buyGiven) {
       const amt = convert(qtyN * buyN, formCur, currency, prices);
       if (amt === undefined) return setErr(L('Kur alınamadı, gidere yazılamıyor. İnterneti kontrol et ya da "gider olarak yaz"ı kapat.', 'Exchange rate unavailable; turn off "add as expense" or retry.'));
-      tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date };
+      tx = { type: 'expense', title: catLabel('save', lang), cat: 'save', tag: assetName(base, lang), amount: Math.round(amt * 100) / 100, date, ...(payFrom && data.cards.some((c) => c.id === payFrom) ? { pay: payFrom } : {}) };
     }
     addAssetWithTx(a, tx);
     setOpen(false);
@@ -792,6 +795,12 @@ export default function Invest() {
                     {!recentBuy ? L('\nEski birikimse kapat, yoksa o ayın bütçesi eksiye düşer.', '\nTurn off for old savings.') : ''}
                   </Text>
                 </TouchableOpacity>
+              ) : null}
+              {!edit && toBudget ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Hangi hesaptan / karttan ödedin?', 'Paid from which account or card?')}</Text>
+                  <PayChips cards={data.cards} all={data.cards} value={payFrom} lang={lang} onPick={setPayFrom} />
+                </>
               ) : null}
 
               {edit ? (
