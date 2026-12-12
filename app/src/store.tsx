@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import i18n from './i18n';
+import { notify } from './confirm';
 import { getLocales } from 'expo-localization';
 
 // İlk açılışta para birimi telefonun bölgesinden: Türkiye TRY, Filipinler PHP
@@ -134,6 +135,11 @@ function cleanPlan(p: unknown): Plan {
 type Ctx = {
   data: Data;
   loaded: boolean;
+  // Veri güvencesi: açılışta okunamayan veri ayrı saklanır; son iyi veri yedekte durur
+  unread: string | null; // okunamayan ham veri (silinmez)
+  bak: { count: number; at: number } | null; // yedekteki son iyi verinin kayıt sayısı ve zamanı
+  restoreBak: () => Promise<boolean>;
+  clearUnread: () => void;
   addTx: (t: Omit<Tx, 'id' | 'by'>) => void;
   updateTx: (id: string, p: Partial<Omit<Tx, 'id'>>) => void;
   removeTx: (id: string) => void;
@@ -217,6 +223,8 @@ function normalize(d: any): Data {
 }
 
 const KEY = 'budget-data-v1';
+const KEY_BAK = 'budget-data-v1-bak'; // son açılıştaki (ya da yedek yüklemeden önceki) dolu veri
+const KEY_UNREAD = 'budget-data-v1-unread'; // açılışta okunamayan ham veri; üzerine boş yazılmadan önce buraya alınır
 const StoreCtx = createContext<Ctx | null>(null);
 
 function pad(n: number) {
@@ -378,17 +386,52 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   });
   const [loaded, setLoaded] = useState(false);
 
+  const [unread, setUnread] = useState<string | null>(null);
+  const [bak, setBak] = useState<{ count: number; at: number } | null>(null);
+
   useEffect(() => {
-    AsyncStorage.getItem(KEY).then((raw) => {
+    (async () => {
+      const raw = await AsyncStorage.getItem(KEY).catch(() => null);
       if (raw) {
         try {
           const d = JSON.parse(raw);
+          if (!d || typeof d !== 'object') throw new Error('bad');
           setData(applyRecs(normalize(d)));
           if (d.lang) i18n.changeLanguage(d.lang);
+          // Dolu veri her açılışta yedeğe kopyalanır. Boş veri ya da kayıtların yarısından fazlası gitmişse yedek ezilmez (geri getirilebilsin)
+          if (Array.isArray(d.txs) && d.txs.length) {
+            let prev = 0;
+            try {
+              const o = await AsyncStorage.getItem(KEY_BAK);
+              if (o) prev = (JSON.parse(JSON.parse(o).raw).txs ?? []).length;
+            } catch {}
+            if (d.txs.length * 2 >= prev) await AsyncStorage.setItem(KEY_BAK, JSON.stringify({ at: Date.now(), raw })).catch(() => {});
+          }
+        } catch {
+          // Okunamayan veri silinmez: ayrı anahtara alınır (önceden saklanan varsa ona dokunulmaz), kullanıcı uyarılır
+          const had = await AsyncStorage.getItem(KEY_UNREAD).catch(() => null);
+          if (!had) await AsyncStorage.setItem(KEY_UNREAD, raw).catch(() => {});
+          setUnread(had || raw);
+          const tr = (i18n.language ?? '').startsWith('tr');
+          notify(
+            tr ? 'Kayıtlı verin okunamadı' : 'Your saved data could not be read',
+            tr ? 'Verin silinmedi, ayrı bir yerde saklandı. Ayarlar > Veri güvencesi bölümünden dosyaya alıp geliştiriciye gönderebilirsin.' : 'Nothing was deleted; it was kept aside. Export it from Settings > Data safety.'
+          );
+        }
+      }
+      const b = await AsyncStorage.getItem(KEY_BAK).catch(() => null);
+      if (b) {
+        try {
+          const x = JSON.parse(b);
+          setBak({ count: (JSON.parse(x.raw).txs ?? []).length, at: x.at });
         } catch {}
       }
+      if (!raw) {
+        const had = await AsyncStorage.getItem(KEY_UNREAD).catch(() => null);
+        if (had) setUnread(had);
+      }
       setLoaded(true);
-    });
+    })();
   }, []);
 
   useEffect(() => {
@@ -398,10 +441,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value: Ctx = {
     data,
     loaded,
+    unread,
+    bak,
+    restoreBak: async () => {
+      const b = await AsyncStorage.getItem(KEY_BAK).catch(() => null);
+      if (!b) return false;
+      try {
+        const d = JSON.parse(JSON.parse(b).raw);
+        if (!d || !Array.isArray(d.txs)) return false;
+        setData(applyRecs(normalize(d)));
+        if (d.lang) i18n.changeLanguage(d.lang);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    clearUnread: () => {
+      AsyncStorage.removeItem(KEY_UNREAD).catch(() => {});
+      setUnread(null);
+    },
     replaceAll: (raw) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const d = raw as any;
       if (!d || typeof d !== 'object' || !Array.isArray(d.txs)) throw new Error('invalid');
+      // Yedek yüklemeden önce mevcut dolu veri yedeğe alınır (yanlış dosya yüklenirse geri dönülebilsin)
+      if (data.txs.length) {
+        const at = Date.now();
+        AsyncStorage.setItem(KEY_BAK, JSON.stringify({ at, raw: JSON.stringify(data) })).catch(() => {});
+        setBak({ count: data.txs.length, at });
+      }
       const n = applyRecs(normalize(d));
       setData(n);
       if (d.lang) i18n.changeLanguage(d.lang);
