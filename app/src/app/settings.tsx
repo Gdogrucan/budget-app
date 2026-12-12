@@ -3,11 +3,11 @@ import { useFocusEffect } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, monthItems, today } from '../store';
+import { useStore, monthItems, today, showDate } from '../store';
 import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
 import type { PlanCfg } from '../Suggest';
 import { catLabel, PLAN_CATS } from '../categories';
-import { exportBackup, pickBackup } from '../backup';
+import { exportBackup, pickBackup, shareFile } from '../backup';
 import { exportExcel } from '../excel';
 import { statsAvailable } from '../analytics';
 import { setFlags, useFlags } from '../flags';
@@ -22,7 +22,7 @@ const CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn, replaceAll } = useStore();
+  const { data, unread, bak, restoreBak, clearUnread, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn, replaceAll } = useStore();
   const [bmsg, setBmsg] = useState('');
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
@@ -111,6 +111,55 @@ export default function Settings() {
           <Text style={s.chipText}>📊 {L('Excel çıktısı al', 'Export to Excel')}</Text>
         </TouchableOpacity>
         {bmsg ? <Text style={s.saved}>{bmsg}</Text> : null}
+
+        {/* Veri güvencesi: okunamayan veri ve önceki açılıştaki veri */}
+        {unread ? (
+          <View style={s.warnBox}>
+            <Text style={s.warnTitle}>{L('Kayıtlı verin açılışta okunamadı', 'Your saved data could not be read')}</Text>
+            <Text style={s.hint2}>{L('Silinmedi, ayrı saklandı. Dosyaya alıp sakla ve düzeltilmesi için geliştiriciye gönder.', 'Nothing was deleted. Export it and send it to us to the developer to repair it.')}</Text>
+            <View style={[s.row, { marginTop: 8 }]}>
+              <TouchableOpacity style={[s.chip, { flex: 1, alignItems: 'center' }]} onPress={() => shareFile(`okunamayan-veri-${today()}.json`, unread, 'application/json', 'Veri').catch(() => {})}>
+                <Text style={s.chipText}>⬆ {L('Dosyaya al', 'Export')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.chip, { flex: 1, alignItems: 'center' }]}
+                onPress={() =>
+                  confirmAction({
+                    title: L('Okunamayan veri silinsin mi?', 'Delete the unreadable data?'),
+                    message: L('Önce dosyaya aldığından emin ol.', 'Make sure you exported it first.'),
+                    yes: L('Sil', 'Delete'),
+                    no: L('Vazgeç', 'Cancel'),
+                    onYes: clearUnread,
+                  })
+                }
+              >
+                <Text style={s.chipText}>{L('Sil', 'Delete')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+        {bak && bak.count > data.txs.length ? (
+          <View style={s.warnBox}>
+            <Text style={s.warnTitle}>
+              {L(`Önceki veri: ${bak.count} kayıt (${showDate(new Date(bak.at).toISOString().slice(0, 10))})`, `Earlier data: ${bak.count} entries`)}
+            </Text>
+            <Text style={s.hint2}>{L(`Şu an ${data.txs.length} kayıt var. Yanlışlıkla sildiysen ya da yanlış yedek yüklediysen önceki veriyi geri getirebilirsin.`, `You have ${data.txs.length} now. Restore if something was deleted by mistake.`)}</Text>
+            <TouchableOpacity
+              style={[s.chip, { alignItems: 'center', marginTop: 8 }]}
+              onPress={() =>
+                confirmAction({
+                  title: L('Önceki veri geri gelsin mi?', 'Restore the earlier data?'),
+                  message: L('Şu anki kayıtların yerine önceki veri gelir.', 'It replaces your current entries.'),
+                  yes: L('Geri getir', 'Restore'),
+                  no: L('Vazgeç', 'Cancel'),
+                  onYes: () => void restoreBak().then((ok) => setBmsg(ok ? L('Önceki veri geri geldi ✓', 'Restored ✓') : L('Geri getirilemedi', 'Restore failed'))),
+                })
+              }
+            >
+              <Text style={s.chipText}>↺ {L('Önceki veriyi geri getir', 'Restore earlier data')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <Text style={s.hint2}>
           {L('Yedek al, telefonun paylaş menüsünü açar: kendine Mail, WhatsApp ya da iCloud Drive / Google Drive ile gönderebilirsin. Excel çıktısı da aynı yoldan gelir. Fiş ve belge fotoğrafları yedeğe girmez.', 'Back up opens the share menu: send it to yourself by mail, WhatsApp or cloud drive. Excel export works the same way. Receipt photos are not included.')}
         </Text>
@@ -268,6 +317,8 @@ const s = StyleSheet.create({
   miniText: { color: '#0B1F4B', fontWeight: '600', fontSize: 13 },
   sep: { height: 1, backgroundColor: '#eef0f6', marginVertical: 10 },
   hint2: { fontSize: 12, color: '#7a859f', marginTop: 6 },
+  warnBox: { backgroundColor: '#fff4e5', borderColor: '#f0c27b', borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 12 },
+  warnTitle: { fontWeight: '700', color: '#8a4b00', marginBottom: 4 },
   toast: { position: 'absolute', bottom: 24, alignSelf: 'center', backgroundColor: '#0B1F4B', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 16 },
   toastText: { color: 'white', fontWeight: '700' },
   saved: { color: '#2e9e5b', fontWeight: '700', marginTop: 10, textAlign: 'center' },
