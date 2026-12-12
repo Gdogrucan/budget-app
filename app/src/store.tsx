@@ -271,7 +271,9 @@ function newId() {
 
 // Verilen ayın kalemleri: gerçek kayıtlar + henüz oluşmamış tekrar kalemleri (🔁)
 export function monthItems(d: Data, ym: string): Item[] {
-  const real: Item[] = d.txs.filter((x) => x.date.startsWith(ym) && !x.planHidden);
+  // 'Ödendi mi? Hayır' denen geçmiş ay gideri kendi ayında görünmez/sayılmaz: para çıkmadı, bu ayda gecikmiş olarak durur
+  const curYm = today().slice(0, 7);
+  const real: Item[] = d.txs.filter((x) => x.date.startsWith(ym) && !x.planHidden && !(x.paid === false && ym < curYm));
   const virt: Item[] = d.recs
     .filter((r) => r.from <= ym && ym > r.last)
     .map((r) => ({

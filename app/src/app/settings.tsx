@@ -28,11 +28,12 @@ export default function Settings() {
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
   const base = computeSuggestion(monthItems(data, today().slice(0, 7)), data.plan, amtOf(data)).base;
   const [saved, setSaved] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false); // dağılım formu: Kaydet'e basınca kapanır, ekran Ayarlar'da kalır
+  const [planOpen, setPlanOpen] = useState(true); // dağılım formu açık gelir (Kaydet/Vazgeç görünsün); Kaydet'e basınca kapanır, ekran Ayarlar'da kalır
   const pending = useRef<PlanCfg | null>(null);
   // Dağılımda kaydedilmemiş değişiklik varken başka sekmeye geçilirse sorulur
   useFocusEffect(
     useCallback(() => {
+      setPlanOpen(true);
       return () => {
         const c = pending.current;
         if (!c) return;

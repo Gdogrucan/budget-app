@@ -155,7 +155,7 @@ export default function Invest() {
     setNext(a?.next ?? '');
     setToBudget(false);
     setPayFrom(data.cards.find((c) => c.kind === 'debit')?.id ?? '');
-    setBuyTotal(false);
+    setBuyTotal(!a); // yeni kayıtta varsayılan: toplam ödenen (Gider formundaki gibi)
     setCoinQ('');
     setCoinRes([]);
     setErr('');
@@ -696,8 +696,12 @@ export default function Invest() {
                 </>
               )}
 
-              <Text style={s.fieldLabel}>{moneyKind ? L('Tutar', 'Amount') : L('Miktar', 'Quantity')}</Text>
-              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" selectTextOnFocus />
+              {moneyKind ? (
+                <>
+                  <Text style={s.fieldLabel}>{L('Tutar', 'Amount')}</Text>
+                  <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" selectTextOnFocus />
+                </>
+              ) : null}
 
               <Text style={s.fieldLabel}>{moneyKind ? L('Para birimi', 'Currency') : L('Hangi parayla aldın', 'Paid in')}</Text>
               <View style={[s.chips, { marginBottom: 4 }]}>
@@ -711,16 +715,23 @@ export default function Invest() {
               {!moneyKind ? (
                 <>
                   <View style={[s.chips, { marginTop: 14 }]}>
-                    {[false, true].map((t) => (
+                    {[true, false].map((t) => (
                       <TouchableOpacity key={String(t)} style={[s.chip, buyTotal === t && s.chipOn]} onPress={() => setBuyTotal(t)}>
                         <Text style={[s.chipText, buyTotal === t && s.chipTextOn]}>{t ? L('Toplam ne ödedim', 'Total paid') : L('1 adedin fiyatı', 'Price per unit')}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
-                  <Text style={s.fieldLabel}>
-                    {buyTotal ? L(`Toplam ödediğin (${formCur}) · bilmiyorsan boş bırak`, `Total paid (${formCur}) · leave blank if unknown`) : L(`1 adedin alış fiyatı (${formCur}) · bilmiyorsan boş bırak`, `Buy price per unit (${formCur}) · blank if unknown`)}
-                  </Text>
-                  <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" selectTextOnFocus />
+                  {/* Ödenen tutar ve miktar yan yana (Gider > Yatırım formundaki gibi) */}
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+                    <View style={{ flex: 1.4 }}>
+                      <Text style={s.fieldLabel}>{buyTotal ? L(`Ödediğin (${formCur})`, `Paid (${formCur})`) : L(`1 adet (${formCur})`, `Per unit (${formCur})`)}</Text>
+                      <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('bilmiyorsan boş', 'blank if unknown')} placeholderTextColor="#aab3c5" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.fieldLabel}>{kind === 'gold' && (code === 'gram' || code === 'gram22') ? L('Kaç gram', 'Grams') : kind === 'gold' ? L('Kaç adet', 'How many') : L('Miktar', 'Quantity')}</Text>
+                      <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" selectTextOnFocus />
+                    </View>
+                  </View>
                   {qtyN > 0 && buyN > 0 && buyGiven ? (
                     <Text style={s.note}>
                       {buyTotal ? L('1 adet: ', 'Per unit: ') + money(buyN, formCur) : L('Toplam maliyet: ', 'Total cost: ') + money(qtyN * buyN, formCur)}
