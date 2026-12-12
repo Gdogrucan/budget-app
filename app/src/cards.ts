@@ -13,6 +13,7 @@ export type CardStat = {
   lastCut: string;
   nextCut: string;
   due: string;
+  nextDue: string; // gösterilecek son ödeme: son ekstrenin son ödemesi henüz geçmediyse o, geçtiyse bir sonraki
   daysToDue: number;
   balance: number; // banka kartı
   carryLeft: number; // ödenmemiş ekstreden kalan
@@ -32,11 +33,11 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     // Taksit ve her ay tekrarlanan kayıtlar hesaptan 'Öde' / 'Geldi' denince çıkar/girer; ödenmemişler bakiyeyi değiştirmez
     // (ana ekranda artık ödenecekte görünmeyen, geçen aydan eski kayıtlar eskisi gibi giriş anında sayılır)
     const oldYm = monthAdd(now.slice(0, 7), -1);
-    const when = (x: (typeof txs)[number]) => (x.inst || x.rid ? (x.paid ? x.paidTs ?? x.ts ?? 0 : x.date.slice(0, 7) < oldYm ? x.ts ?? 0 : -1) : x.ts ?? 0);
+    const when = (x: (typeof txs)[number]) => (x.inst || x.rid ? (x.paid ? x.paidTs ?? x.ts ?? 0 : x.date.slice(0, 7) < oldYm ? x.ts ?? 0 : -1) : x.paid === false ? -1 : x.paidTs ?? x.ts ?? 0);
     const after = txs.filter((x) => when(x) > at);
     const out = d.cardPays.filter((x) => x.from === c.id && x.ts > at);
     const balance = (c.balance ?? 0) + sum(after.filter((x) => x.type === 'income')) - sum(after.filter((x) => x.type === 'expense')) - sum(out);
-    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', daysToDue: 0, balance, carryLeft: 0, carryLate: false, base: 0 };
+    return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', nextDue: '', daysToDue: 0, balance, carryLeft: 0, carryLate: false, base: 0 };
   }
 
   const cut = c.cutDay ?? 1;
@@ -68,6 +69,7 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     lastCut,
     nextCut,
     due,
+    nextDue: now <= due ? due : dueDay > cut ? occurrence(nextCut.slice(0, 7), dueDay) : occurrence(monthAdd(nextCut.slice(0, 7), 1), dueDay),
     daysToDue: dayDiff(due, now),
     balance: 0,
     carryLeft,

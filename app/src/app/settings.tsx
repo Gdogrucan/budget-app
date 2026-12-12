@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, monthItems, today } from '../store';
 import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
+import type { PlanCfg } from '../Suggest';
+import { catLabel, PLAN_CATS } from '../categories';
 import { exportBackup, pickBackup } from '../backup';
 import { exportExcel } from '../excel';
 import { statsAvailable } from '../analytics';
@@ -25,6 +28,26 @@ export default function Settings() {
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
   const base = computeSuggestion(monthItems(data, today().slice(0, 7)), data.plan, amtOf(data)).base;
   const [saved, setSaved] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false); // dağılım formu: Kaydet'e basınca kapanır, ekran Ayarlar'da kalır
+  const pending = useRef<PlanCfg | null>(null);
+  // Dağılımda kaydedilmemiş değişiklik varken başka sekmeye geçilirse sorulur
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        const c = pending.current;
+        if (!c) return;
+        pending.current = null;
+        setPlanOpen(false);
+        confirmAction({
+          title: lang === 'tr' ? 'Dağılımdaki değişiklik kaydedilsin mi?' : 'Save your changes to the split?',
+          message: lang === 'tr' ? 'Ayarlar\'da harcama dağılımını değiştirdin ama kaydetmedin.' : 'You changed the spending split but did not save.',
+          yes: lang === 'tr' ? 'Kaydet' : 'Save',
+          no: lang === 'tr' ? 'Vazgeç' : 'Discard',
+          onYes: () => setPlanCfg(c),
+        });
+      };
+    }, [lang, setPlanCfg])
+  );
   const flags = useFlags();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
@@ -115,12 +138,8 @@ export default function Settings() {
             <TouchableOpacity
               key={l.code}
               style={[s.chip, data.lang === l.code && s.chipOn]}
-              onPress={() => {
-                setLang(l.code);
-                // Türkçeye geçince para birimi TL değilse sorulur (rehberde atlanmış olabilir)
-                if (l.code === 'tr' && data.lang !== 'tr' && data.currency !== 'TRY')
-                  confirmAction({ title: 'Para birimi TL olsun mu?', message: `Şu an ${data.currency}. Tutarlar çevrilmez, sadece birim değişir.`, yes: "TL'ye geç", no: `${data.currency} kalsın`, onYes: () => setCurrency('TRY') });
-              }}
+              // Dil ve para birimi bağımsız: dil değişince para birimine dokunulmaz (11 Ara kararı)
+              onPress={() => setLang(l.code)}
             >
               <Text style={[s.chipText, data.lang === l.code && { color: 'white' }]}>{l.name}</Text>
             </TouchableOpacity>
@@ -175,18 +194,37 @@ export default function Settings() {
                 })}
               </View>
               <View style={s.sep} />
-              <PlanForm
-                key={JSON.stringify([data.plan, data.planMode, data.planAmt])}
-                cfg={data}
-                base={base}
-                currency={data.currency}
-                lang={lang}
-                onSave={(c) => {
-                  setPlanCfg(c);
-                  setSaved(true);
-                  setTimeout(() => setSaved(false), 2500);
-                }}
-              />
+              {planOpen ? (
+                <PlanForm
+                  key={JSON.stringify([data.plan, data.planMode, data.planAmt])}
+                  cfg={data}
+                  base={base}
+                  currency={data.currency}
+                  lang={lang}
+                  onDirty={(c) => (pending.current = c)}
+                  onCancel={() => {
+                    pending.current = null;
+                    setPlanOpen(false);
+                  }}
+                  onSave={(c) => {
+                    pending.current = null;
+                    setPlanCfg(c);
+                    setPlanOpen(false);
+                    setSaved(true);
+                    setTimeout(() => setSaved(false), 2500);
+                  }}
+                />
+              ) : (
+                <TouchableOpacity style={s.line} onPress={() => { setSaved(false); setPlanOpen(true); }} activeOpacity={0.7}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.lineLabel}>{L('Harcama dağılımı', 'Spending split')}</Text>
+                    <Text style={s.hint2} numberOfLines={2}>
+                      {PLAN_CATS.map((k) => `${catLabel(k, lang)} ${data.planMode === 'amt' ? Math.round(data.planAmt[k] ?? 0) : (lang === 'tr' ? '%' + (data.plan[k] ?? 0) : (data.plan[k] ?? 0) + '%')}`).join(' · ')}
+                    </Text>
+                  </View>
+                  <Text style={[s.miniText, { color: '#6c4fd8' }]}>{L('Düzenle ›', 'Edit ›')}</Text>
+                </TouchableOpacity>
+              )}
               {saved ? <Text style={s.saved}>{L('Kaydedildi ✓', 'Saved ✓')}</Text> : null}
             </>
           ) : (

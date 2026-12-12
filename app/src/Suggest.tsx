@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { pct as fmtPct } from './pct';
 import { webNarrow } from './web';
-import { money } from './store';
+import { money, numLocale } from './store';
 import type { Item, Plan, PlanMode } from './store';
 
 export type PlanCfg = { plan: Plan; planMode: PlanMode; planAmt: Plan };
@@ -94,10 +94,10 @@ export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, on
       ) : null}
 
       {income <= 0 ? (
-        <Text style={s.msg}>{L('Öneri için önce bu aya gelir ekle.', 'Add income for this month to get a suggestion.')}</Text>
+        <Text style={s.msg}>{L('Bu ay dağıtılacak para yok: önce bu aya gelir ekle.', 'Nothing to split this month: add income first.')}</Text>
       ) : base <= 0 ? (
         <Text style={s.msg}>
-          {L('Sabit giderler geliri aşıyor, dağıtılacak para kalmadı.', 'Fixed expenses exceed income, nothing left to split.')}
+          {L('Bu ay dağıtılacak para yok: sabit giderler geliri aşıyor.', 'Nothing to split this month: fixed expenses exceed income.')}
         </Text>
       ) : (
         <>
@@ -174,7 +174,7 @@ function PlanEditor({
 
 const num = (v: string) => Number((v ?? '').replace(/\./g, '').replace(',', '.'));
 const pctNum = (v: string) => Number((v ?? '').replace(',', '.'));
-const short = (n: number) => Math.round(n).toLocaleString('tr-TR');
+const short = (n: number) => new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(Math.round(n));
 
 // Dağılım formu: ana ekrandaki pencerede ve Ayarlar'da aynısı. Yüzde ya da tutar; her kalem tek satır,
 // yanında diğer birimdeki karşılığı (bu ayın dağıtılacak parasına göre). Çağıran taraf değişince key verir.
@@ -185,6 +185,7 @@ export function PlanForm({
   lang,
   onSave,
   onCancel,
+  onDirty,
 }: {
   cfg: PlanCfg;
   base: number; // bu ay sabitlerden sonra dağıtılacak para (karşılıkları göstermek için)
@@ -192,6 +193,7 @@ export function PlanForm({
   lang: 'tr' | 'en';
   onSave: (c: PlanCfg) => void;
   onCancel?: () => void;
+  onDirty?: (c: PlanCfg | null) => void; // kaydedilmemiş değişiklik varsa o hali, yoksa null
 }) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [mode, setMode] = useState(cfg.planMode);
@@ -200,6 +202,7 @@ export function PlanForm({
     Object.fromEntries(PLAN_CATS.map((k) => [k, cfg.planAmt[k] !== undefined ? String(Math.round(cfg.planAmt[k])) : base > 0 ? String(Math.round((base * (cfg.plan[k] ?? 0)) / 100)) : '']))
   );
 
+  const [touched, setTouched] = useState<string[]>([]); // elle değiştirilen kutular (orantılı dağıtta korunur)
   const p = Object.fromEntries(PLAN_KEYS.map((k) => [k, pctNum(pct[k])]));
   const a = Object.fromEntries(PLAN_CATS.map((k) => [k, amt[k].trim() === '' ? 0 : num(amt[k])]));
   const pctOk = PLAN_KEYS.every((k) => pct[k] !== '' && isFinite(p[k]) && p[k] >= 0 && p[k] <= 100);
@@ -208,6 +211,38 @@ export function PlanForm({
   const totalAmt = PLAN_CATS.reduce((s, k) => s + (isFinite(a[k]) ? a[k] : 0), 0);
   const tooMuch = mode === 'pct' && totalPct > 100;
   const canSave = pctOk && (mode === 'pct' ? !tooMuch : amtOk);
+  const changed =
+    mode !== cfg.planMode ||
+    PLAN_KEYS.some((k) => p[k] !== (cfg.plan[k] ?? DEFAULT_PLAN[k])) ||
+    (mode === 'amt' && PLAN_CATS.some((k) => a[k] !== Math.round(cfg.planAmt[k] ?? -1)));
+  const pending = canSave && changed ? JSON.stringify({ plan: p, planMode: mode, planAmt: mode === 'amt' ? a : cfg.planAmt }) : '';
+  useEffect(() => {
+    onDirty?.(pending ? JSON.parse(pending) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
+
+  // Orantılı dağıt: elle değiştirilmeyen kutular kalan farkı mevcut oranlarına göre paylaşır
+  const target = mode === 'pct' ? 100 : base;
+  const curTotal = mode === 'pct' ? totalPct : totalAmt;
+  const canSpread = target > 0 && Math.abs(curTotal - target) >= 1 && (mode === 'pct' ? pctOk : amtOk);
+  function spread() {
+    const vals: Record<string, number> = Object.fromEntries(PLAN_CATS.map((k) => [k, mode === 'pct' ? p[k] : a[k]]));
+    let free = PLAN_CATS.filter((k) => !touched.includes(k));
+    if (!free.length) free = [...PLAN_CATS];
+    const fixedSum = PLAN_CATS.filter((k) => !free.includes(k)).reduce((n, k) => n + vals[k], 0);
+    const rest = Math.max(0, target - fixedSum);
+    const freeSum = free.reduce((n, k) => n + vals[k], 0);
+    const out = { ...vals };
+    free.forEach((k) => (out[k] = Math.round(freeSum > 0 ? (rest * vals[k]) / freeSum : rest / free.length)));
+    // Yuvarlama farkı en büyük kutuya
+    const diff = Math.round(target - PLAN_CATS.reduce((n, k) => n + out[k], 0));
+    if (diff && fixedSum <= target) {
+      const big = free.reduce((m, k) => (out[k] > out[m] ? k : m), free[0]);
+      out[big] += diff;
+    }
+    if (mode === 'pct') setPct({ ...pct, ...Object.fromEntries(PLAN_CATS.map((k) => [k, String(out[k])])) });
+    else setAmt(Object.fromEntries(PLAN_CATS.map((k) => [k, String(out[k])])));
+  }
 
   // Mod değişince diğer birimdeki karşılıklarla doldur ki baştan yazmak gerekmesin
   function switchMode(m: PlanMode) {
@@ -238,7 +273,12 @@ export function PlanForm({
             <TextInput
               style={s.pctInput}
               value={mode === 'pct' ? pct[k] : amt[k]}
-              onChangeText={(v) => (mode === 'pct' ? setPct({ ...pct, [k]: v }) : setAmt({ ...amt, [k]: v }))}
+              onChangeText={(v) => {
+                if (!touched.includes(k)) setTouched([...touched, k]);
+                if (mode === 'pct') setPct({ ...pct, [k]: v });
+                else setAmt({ ...amt, [k]: v });
+              }}
+              selectTextOnFocus
               keyboardType="decimal-pad"
               maxLength={mode === 'pct' ? 5 : 12}
              
@@ -255,13 +295,22 @@ export function PlanForm({
           : L(`Toplam ${short(totalAmt)}`, `Total ${short(totalAmt)}`) +
             (base > 0 ? (totalAmt > base ? L(` · bu ay ${short(totalAmt - base)} fazla`, ` · ${short(totalAmt - base)} over this month`) : totalAmt < base ? L(` · ${short(base - totalAmt)} dağıtılmamış`, ` · ${short(base - totalAmt)} unassigned`) : ' ✓') : '')}
       </Text>
-      {base > 0 ? <Text style={s.hint}>{L(`Bu ay dağıtılacak: ${money(base, currency)}`, `To split this month: ${money(base, currency)}`)}</Text> : null}
+      {canSpread ? (
+        <TouchableOpacity onPress={spread} style={s.spreadBtn}>
+          <Text style={s.spreadText}>{L('Orantılı dağıt', 'Spread proportionally')}</Text>
+        </TouchableOpacity>
+      ) : null}
+      {base > 0 ? (
+        <Text style={s.hint}>{L(`Bu ay dağıtılacak: ${money(base, currency)}`, `To split this month: ${money(base, currency)}`)}</Text>
+      ) : (
+        <Text style={s.warn}>{L('Bu ay dağıtılacak para yok: gelir girilmemiş ya da sabit giderler geliri aşıyor. Kaydettiğin oranlar gelir girilince uygulanır.', 'Nothing to split this month: no income yet, or fixed costs exceed income.')}</Text>
+      )}
 
       <View style={[s.editRow, { marginTop: 14 }]}>
         <Text style={s.editLabel}>{L('Ekstra gelir', 'Extra income')}</Text>
         <View style={s.inWrap}>
           <Text style={s.pctSign}>%</Text>
-          <TextInput style={s.pctInput} value={pct[EXTRA_KEY]} onChangeText={(v) => setPct({ ...pct, [EXTRA_KEY]: v })} keyboardType="decimal-pad" maxLength={5} />
+          <TextInput style={s.pctInput} value={pct[EXTRA_KEY]} onChangeText={(v) => setPct({ ...pct, [EXTRA_KEY]: v })} keyboardType="decimal-pad" selectTextOnFocus maxLength={5} />
         </View>
         <Text style={s.other} numberOfLines={1}>
           {isFinite(p[EXTRA_KEY]) ? L(`%${Math.max(0, 100 - p[EXTRA_KEY])} yatırım`, `${Math.max(0, 100 - p[EXTRA_KEY])}% invest`) : ''}
@@ -346,6 +395,9 @@ const s = StyleSheet.create({
   pctWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, paddingHorizontal: 8, width: 76 },
   pctSign: { color: '#7a859f', fontSize: 15 },
   pctInput: { flex: 1, paddingVertical: 8, fontSize: 16, textAlign: 'right', minWidth: 0 },
+  spreadBtn: { alignSelf: 'flex-start', marginTop: 6, marginBottom: 4, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1.5, borderColor: SUG },
+  spreadText: { color: SUG, fontWeight: '700', fontSize: 13 },
+  warn: { fontSize: 13, color: '#a04000', backgroundColor: '#fff4e5', borderRadius: 8, padding: 8, marginTop: 4, marginBottom: 8 },
   total: { fontSize: 14, fontWeight: '700', color: '#0B1F4B', marginTop: 12, marginBottom: 2 },
   row: { flexDirection: 'row', gap: 8 },
   btn: { flex: 1, padding: 14, borderRadius: 12, alignItems: 'center' },

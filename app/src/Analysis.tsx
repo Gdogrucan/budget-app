@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-nati
 import { webNarrow } from './web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, monthItems, monthAdd, today, carryFor, showDate } from './store';
+import { useStore, money, monthItems, monthAdd, today, carryFor, showDate, numLocale } from './store';
 import type { Item } from './store';
 import { catLabel, catColor, subColor, groupOf } from './categories';
 import { KINDS } from './assets';
@@ -22,7 +22,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   const cur = data.currency;
   const fmt = (n: number) => {
     try {
-      return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+      return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
     } catch {
       return `${Math.round(n)} ${cur}`;
     }
@@ -31,7 +31,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   // Dar yerler için (özet kutuları, pasta ortası): para birimi kodu olmadan
   const n0 = (n: number) => {
     try {
-      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(n);
+      return new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(n);
     } catch {
       return String(Math.round(n));
     }
@@ -176,7 +176,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
         {now.expense > 0 ? (
           <View style={s.box}>
-            <Text style={s.h2}>{L('Para nereye gitti?', 'Where did the money go?')}</Text>
+            <Text style={s.h2}>{L('Gider', 'Expenses')}</Text>
             <Pie
               slices={Object.entries(now.expByGroup).map(([k, v]) => ({ key: k, label: catLabel(k, lang), value: v, color: catColor(k) }))}
               center={n0(now.expense)}
@@ -209,7 +209,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
         {now.income > 0 ? (
           <View style={s.box}>
-            <Text style={s.h2}>{L('Para nereden geldi?', 'Where did the money come from?')}</Text>
+            <Text style={s.h2}>{L('Gelir', 'Income')}</Text>
             <Pie
               slices={Object.entries(now.incByCat).map(([k, v]) => ({ key: k, label: catLabel(k, lang), value: v, color: catColor(k) }))}
               center={n0(now.income)}
@@ -222,7 +222,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
         {budgets.length ? (
           <View style={s.box}>
-            <Text style={s.h2}>{L('Bütçe tuttu mu?', 'Did the budget hold?')}</Text>
+            <Text style={s.h2}>{L('Bütçe', 'Budget')}</Text>
             {budgets.map((b) => {
               const r = b.budget > 0 ? b.spent / b.budget : 0;
               const over = b.spent > b.budget;
@@ -277,7 +277,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
         {payRows.length > 1 || (payRows.length === 1 && payRows[0].id) ? (
           <View style={s.box}>
-            <Text style={s.h2}>{L('Nasıl ödendi?', 'How was it paid?')}</Text>
+            <Text style={s.h2}>{L('Ödeme şekli', 'Payment method')}</Text>
             {payRows.map((x) => (
               <View key={x.id || 'cash'} style={s.line}>
                 <Text style={s.lineName}>{x.id ? '💳 ' : '💵 '}{x.label}</Text>
