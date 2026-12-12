@@ -4,7 +4,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal,
 import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, parseNum, today, showDate } from '../store';
+import { useStore, money, parseNum, today, showDate, numLocale } from '../store';
 import type { Card, CardKind } from '../store';
 import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES } from '../cards';
 import type { CardInterest } from '../cards';
@@ -28,7 +28,7 @@ export default function Cards() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanMeta, addDebt, updateDebt, removeDebt } = useStore();
+  const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanMeta, addDebt, updateDebt, removeDebt, unCardLoan } = useStore();
   const [loanId, setLoanId] = useState<string | null>(null); // açık kredi (taksit grubu)
   const [loanAmt, setLoanAmt] = useState('');
   const [loanDay, setLoanDay] = useState('');
@@ -36,11 +36,12 @@ export default function Cards() {
   const [loanTot, setLoanTot] = useState(''); // toplam geri ödeme (banka)
   const [loanFeeS, setLoanFeeS] = useState(''); // masraf
   const [loanErr, setLoanErr] = useState('');
+  const [loanEdit, setLoanEdit] = useState(false); // kredi penceresi: false bilgi, true düzenleme
   const cur = data.currency;
   // Kartın içindeki küçük kutular için kuruşsuz
   const fmt0 = (n: number) => {
     try {
-      return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+      return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
     } catch {
       return `${Math.round(n)} ${cur}`;
     }
@@ -58,6 +59,7 @@ export default function Cards() {
   // Alacak / verecek
   const [debtForm, setDebtForm] = useState<null | { id?: string; person: string; dir: Debt['dir']; unit: string; qty: string; note: string }>(null);
   const [debtErr, setDebtErr] = useState('');
+  const [settle, setSettle] = useState<null | { amt: string; pay: string; none: boolean }>(null); // alacak/verecek kapatma: nasıl ödendi
   const [prices, setPrices] = useState<Prices>({});
   const needGold = data.debts.some((x) => isGoldUnit(x.unit));
   useEffect(() => {
@@ -297,7 +299,7 @@ export default function Cards() {
               </Text>
             ) : (
               <Text style={s.due}>
-                {L('Bu dönem', 'This period')} {money(st.openPeriod, cur)} · {L('kesim', 'statement')} {showDate(st.nextCut)}
+                {L('Bu dönem', 'This period')} {money(st.openPeriod, cur)} · {L('kesim', 'statement')} {showDate(st.nextCut).slice(0, 5)} · {L('son ödeme', 'due')} {showDate(st.nextDue).slice(0, 5)}
               </Text>
             )}
           </>
@@ -427,6 +429,7 @@ export default function Cards() {
                   }
                   setLoanDay(x.next ? String(Number(x.next.slice(8, 10))) : '');
                   setLoanErr('');
+                  setLoanEdit(false);
                   setClosing(null);
                 }}
               >
@@ -528,6 +531,7 @@ export default function Cards() {
                   activeOpacity={0.7}
                   onPress={() => {
                     setDebtErr('');
+                    setSettle(null);
                     setDebtForm({ id: x.id, person: x.person, dir: x.dir, unit: x.unit, qty: String(x.qty), note: x.note });
                   }}
                 >
@@ -560,7 +564,7 @@ export default function Cards() {
               { k: 'debt', t: L('Kredi', 'Loan'), d: L('İhtiyaç, taşıt, konut kredisi', 'Personal, car or home loan') },
               { k: 'advance', t: L('Nakit avans', 'Cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
               { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
-              { k: 'gun', t: L('Gün (altın günü)', 'Paluwagan'), d: L('Her ay para ya da altın koyup sırayla alınan gün', 'Rotating savings group') },
+              { k: 'gun', t: L('Gün', 'Paluwagan'), d: L('Her ay para ya da altın koyup sırayla alınan gün', 'Rotating savings group') },
               { k: 'debt_p', t: L('Alacak / Verecek', 'Owed / Owing'), d: L('Kişilere borcun ya da kişilerden alacağın (TL ya da altın)', 'Money or gold between people') },
             ].map((o) => (
               <TouchableOpacity
@@ -571,6 +575,7 @@ export default function Cards() {
                   if (o.k === 'credit' || o.k === 'debit') startAdd(o.k);
                   else if (o.k === 'debt_p') {
                     setDebtErr('');
+                    setSettle(null);
                     setDebtForm({ person: '', dir: 'owe', unit: cur, qty: '', note: '' });
                   } else router.navigate({ pathname: '/', params: { add: o.k } });
                 }}
@@ -583,7 +588,7 @@ export default function Cards() {
         </TouchableOpacity>
       </Modal>
 
-      {/* Kredi yönetimi: taksit tutarı, ödeme günü, erken kapatma, silme */}
+      {/* Kredi: önce bilgi ekranı (Düzenle, Erken kapattım, Sil burada); Düzenle'ye basınca form. Telefonda kayar, düğmeler altta sabit */}
       <Modal visible={loanId !== null} transparent animationType="fade" onRequestClose={() => setLoanId(null)}>
         <KeyboardAvoidingView style={s.backdropCenter} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={[s.pop, { padding: 18 }]}>
@@ -603,15 +608,66 @@ export default function Cards() {
                 if (fe !== undefined && !(fe >= 0)) return setLoanErr(L('Masrafı doğru yaz', 'Enter the fees'));
                 updateLoan(x.g, { amount: amt, day });
                 setLoanMeta(x.g, { principal: pr, totalRepay: tr, fee: fe });
-                setLoanId(null);
+                setLoanEdit(false);
               };
+              const del = () =>
+                confirmAction({
+                  title: L('Kredi tamamen silinsin mi?', 'Delete the whole loan?'),
+                  message: L('Geçmiş ve gelecek bütün taksitleri silinir. Yanlış girdiysen bunu kullan.', 'All past and future installments are deleted. Use this if it was entered by mistake.'),
+                  yes: L('Sil', 'Delete'),
+                  no: L('Vazgeç', 'Cancel'),
+                  onYes: () => {
+                    removeTxGroup(x.g);
+                    setLoanId(null);
+                  },
+                });
+              // Eski kayıtlarda kredi taksitleri kredi kartıyla ödenmiş girilmiş olabilir (11 Ara'dan beri seçilemiyor)
+              const cardPaid = x.cat !== 'advance' && data.txs.some((t) => t.inst?.g === x.g && t.pay && data.cards.some((c) => c.id === t.pay && c.kind === 'credit'));
+              const kindName = x.cat === 'debt' ? L('Kredi', 'Loan') : x.cat === 'finance' ? L('Tasarruf finansmanı', 'Savings finance') : x.cat === 'gun' ? L('Gün', 'Paluwagan') : '';
+              const costInfo = (() => {
+                const pr = parseNum(loanPrin, lang);
+                const tr = loanTot.trim() ? parseNum(loanTot, lang) : undefined;
+                const fe = loanFeeS.trim() ? parseNum(loanFeeS, lang) : undefined;
+                const c = pr > 0 ? loanCost(x.g, pr, tr, fe) : undefined;
+                if (!c) return null;
+                const pc = (v: number) => (lang === 'tr' ? `%${Math.round((v / pr) * 100)}` : `${Math.round((v / pr) * 100)}%`);
+                return (
+                  <View style={s.costBox}>
+                    <Text style={s.small2}>
+                      {L('Çekilen', 'Borrowed')} {money(pr, cur)} · {L('Toplam geri ödeme', 'Total repayment')} {money(c.instTotal, cur)}
+                      {tr ? '' : L(' (taksitlerden hesaplandı)', ' (from installments)')}
+                    </Text>
+                    <Text style={s.costV}>
+                      {L('Faiz', 'Interest')} {money(c.interest, cur)} ({pc(c.interest)})
+                      {c.fee ? ` + ${L('masraf', 'fees')} ${money(c.fee, cur)} = ${money(c.totalCost, cur)}` : ''}
+                      {c.yearly !== undefined ? L(` · yıllık ~%${Math.round(c.yearly * 1000) / 10}`, ` · ~${Math.round(c.yearly * 1000) / 10}%/yr`) : ''}
+                    </Text>
+                    <Text style={s.small2}>
+                      {L('Ödenen', 'Paid')} {money(c.paid, cur)} · {L(`Kalan ${c.left} taksit`, `${c.left} left`)} {money(c.rest, cur)}
+                    </Text>
+                  </View>
+                );
+              })();
+              const row = (k: string, v: string, red = false) => (
+                <View style={s.infoRow}>
+                  <Text style={s.infoK}>{k}</Text>
+                  <Text style={[s.infoV, red && { color: '#c0392b' }]}>{v}</Text>
+                </View>
+              );
               return (
                 <>
-                  <Text style={s.sheetTitle}>{x.bank}</Text>
+                  <View style={[s.loanTop, { alignItems: 'center' }]}>
+                    <Text style={[s.sheetTitle, { flex: 1, marginBottom: 2 }]} numberOfLines={2}>{x.bank}</Text>
+                    <TouchableOpacity onPress={() => setLoanId(null)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel={L('Kapat', 'Close')}>
+                      <Text style={s.formX}>×</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {kindName ? <Text style={[s.small2, { marginBottom: 6 }]}>{loanEdit ? L(`${kindName} · Düzenle`, `${kindName} · Edit`) : kindName}</Text> : null}
+                  <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
                   {closing ? (
                     <View style={s.closeBox}>
                       <Text style={s.label}>{L('Krediyi kaça kapattın?', 'Payoff amount?')}</Text>
-                      <TextInput style={s.input} value={closing.amt} onChangeText={(v) => setClosing({ ...closing, amt: v })} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={closing.amt} onChangeText={(v) => setClosing({ ...closing, amt: v })} keyboardType="decimal-pad" selectTextOnFocus />
                       <Text style={s.small2}>
                         {L(`Kalan taksitler toplamı ${money(x.rest, cur)}. Kapama tutarı o günün gideri olarak yazılır, kalan taksitler silinir, kredi Kapanan krediler arşivine gider.`, `Remaining ${money(x.rest, cur)}. The payoff is recorded as that day's expense.`)}
                       </Text>
@@ -634,102 +690,111 @@ export default function Cards() {
                       </View>
                     </View>
                   ) : null}
-                  <Text style={s.small2}>
-                    {L(`${x.n - x.left}/${x.n} taksit ödendi · kalan borç ${money(x.rest, cur)} · bitiş ${showDate(x.last)}`, `${x.n - x.left}/${x.n} paid · ${money(x.rest, cur)} remaining · ends ${showDate(x.last)}`)}
-                  </Text>
-                  <Text style={s.label}>{L('Aylık taksit', 'Monthly installment')}</Text>
-                  <TextInput style={s.input} value={loanAmt} onChangeText={setLoanAmt} keyboardType="decimal-pad" />
-                  <Text style={s.label}>{L('Son ödeme günü (ayın kaçı)', 'Due day (day of month)')}</Text>
-                  <TextInput style={s.input} value={loanDay} onChangeText={setLoanDay} keyboardType="number-pad" maxLength={2} />
-                  <Text style={s.small2}>{L('Değişiklik sadece ödenmemiş taksitlere uygulanır.', 'Changes apply only to unpaid installments.')}</Text>
-                  <Text style={s.label}>{L('Gecikmedeki taksit', 'Overdue installments')}</Text>
-                  <View style={[s.chips, { alignItems: 'center' }]}>
-                    <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: Math.max(0, x.late - 1) })}>
-                      <Text style={s.stepT}>−</Text>
-                    </TouchableOpacity>
-                    <Text style={[s.lateN, x.late > 0 && { color: '#c0392b' }]}>{x.late}</Text>
-                    <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: x.late + 1 })}>
-                      <Text style={s.stepT}>+</Text>
-                    </TouchableOpacity>
-                    {x.late > 0 ? (
-                      <TouchableOpacity style={s.paidLate} onPress={() => setLoanMeta(x.g, { late: x.late - 1 })}>
-                        <Text style={s.paidLateT}>{L('Geciken taksiti ödedim', 'Paid an overdue one')}</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                  <Text style={s.small2}>{L('Ödemediğin taksit varsa sayısını gir; her ödemede en eski taksit düşer.', 'Set how many are unpaid; each payment clears the oldest.')}</Text>
-                  {x.cat === 'gun' ? null : (
-                  <>
-                  <Text style={s.label}>{x.advance ? L('Çekilen nakit', 'Cash received') : x.cat === 'finance' ? L('Finansman tutarı', 'Financing amount') : L('Çekilen tutar', 'Amount borrowed')}</Text>
-                  <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" />
-                  <View style={s.chips}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
-                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={loanTot} onChangeText={setLoanTot} keyboardType="decimal-pad" placeholder={L('ödeme planından', 'from the schedule')} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>{x.cat === 'finance' ? L('Organizasyon ücreti', 'Organisation fee') : L('Masraf (varsa)', 'Fees (if any)')}</Text>
-                      <TextInput style={s.input} value={loanFeeS} onChangeText={setLoanFeeS} keyboardType="decimal-pad" />
-                    </View>
-                  </View>
-                  {(() => {
-                    const pr = parseNum(loanPrin, lang);
-                    const tr = loanTot.trim() ? parseNum(loanTot, lang) : undefined;
-                    const fe = loanFeeS.trim() ? parseNum(loanFeeS, lang) : undefined;
-                    const c = pr > 0 ? loanCost(x.g, pr, tr, fe) : undefined;
-                    if (!c) return <Text style={s.small2}>{L('Çekilen tutarı yazarsan faizini, ödediğini ve kalanını görürsün.', 'Enter the amount borrowed to see interest, paid and remaining.')}</Text>;
-                    const pc = (v: number) => (lang === 'tr' ? `%${Math.round((v / pr) * 100)}` : `${Math.round((v / pr) * 100)}%`);
-                    return (
-                      <View style={s.costBox}>
-                        <Text style={s.small2}>
-                          {L('Çekilen', 'Borrowed')} {money(pr, cur)} · {L('Toplam geri ödeme', 'Total repayment')} {money(c.instTotal, cur)}
-                          {tr ? '' : L(' (taksitlerden hesaplandı)', ' (from installments)')}
-                        </Text>
-                        <Text style={s.costV}>
-                          {L('Faiz', 'Interest')} {money(c.interest, cur)} ({pc(c.interest)})
-                          {c.fee ? ` + ${L('masraf', 'fees')} ${money(c.fee, cur)} = ${money(c.totalCost, cur)}` : ''}
-                          {c.yearly !== undefined ? L(` · yıllık ~%${Math.round(c.yearly * 1000) / 10}`, ` · ~${Math.round(c.yearly * 1000) / 10}%/yr`) : ''}
-                        </Text>
-                        <Text style={s.small2}>
-                          {L('Ödenen', 'Paid')} {money(c.paid, cur)} · {L(`Kalan ${c.left} taksit`, `${c.left} left`)} {money(c.rest, cur)}
-                        </Text>
+                  {!loanEdit ? (
+                    <>
+                      {row(L('Taksit', 'Installments'), `${x.n - x.left}/${x.n} ${L('ödendi', 'paid')}`)}
+                      {row(L('Aylık taksit', 'Monthly'), money(x.monthly, cur))}
+                      {x.next ? row(L('Sıradaki taksit', 'Next'), showDate(x.next)) : null}
+                      {row(L('Kalan borç', 'Remaining'), money(x.rest + x.late * x.monthly, cur))}
+                      {row(L('Bitiş', 'Ends'), showDate(x.last))}
+                      {x.late > 0 ? row(L('Gecikmedeki taksit', 'Overdue'), String(x.late), true) : null}
+                      {x.cat === 'gun' ? null : costInfo ?? <Text style={[s.small2, { marginTop: 8 }]}>{L('Düzenle\'den çekilen tutarı yazarsan faizini ve toplam maliyetini görürsün.', 'Add the amount borrowed under Edit to see interest and total cost.')}</Text>}
+                      {cardPaid ? (
+                        <View style={s.fixBox}>
+                          <Text style={s.fixT}>{L('Bu kredinin taksitleri kredi kartıyla ödenmiş görünüyor; bu yüzden kart borcuna ekleniyor ve kendiliğinden ödendi sayılıyor.', 'This loan\'s installments are marked as paid by credit card.')}</Text>
+                          <TouchableOpacity
+                            style={{ backgroundColor: '#0B1F4B', marginTop: 8, padding: 10, borderRadius: 12, alignItems: 'center' }}
+                            onPress={() =>
+                              confirmAction({
+                                title: L('Kart ödemesi kaldırılsın mı?', 'Remove the card payment?'),
+                                message: L('Geçmiş taksitler ödendi sayılır (kart borcundan düşer); gelecek taksitler ödenecekte görünür, Öde\'ye basınca hesabı seçersin.', 'Past installments stay paid (removed from card debt); future ones show under To pay.'),
+                                yes: L('Düzelt', 'Fix'),
+                                no: L('Vazgeç', 'Cancel'),
+                                onYes: () => unCardLoan(x.g),
+                              })
+                            }
+                          >
+                            <Text style={[s.btnText, { color: 'white', fontSize: 14 }]}>{L('Kart ödemesini kaldır', 'Remove card payment')}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <Text style={s.label}>{L('Aylık taksit', 'Monthly installment')}</Text>
+                      <TextInput style={s.input} value={loanAmt} onChangeText={setLoanAmt} keyboardType="decimal-pad" selectTextOnFocus />
+                      <Text style={s.label}>{L('Son ödeme günü (ayın kaçı)', 'Due day (day of month)')}</Text>
+                      <TextInput style={s.input} value={loanDay} onChangeText={setLoanDay} keyboardType="number-pad" selectTextOnFocus maxLength={2} />
+                      <Text style={s.small2}>{L('Değişiklik sadece ödenmemiş taksitlere uygulanır.', 'Changes apply only to unpaid installments.')}</Text>
+                      <Text style={s.label}>{L('Gecikmedeki taksit', 'Overdue installments')}</Text>
+                      <View style={[s.chips, { alignItems: 'center' }]}>
+                        <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: Math.max(0, x.late - 1) })}>
+                          <Text style={s.stepT}>−</Text>
+                        </TouchableOpacity>
+                        <Text style={[s.lateN, x.late > 0 && { color: '#c0392b' }]}>{x.late}</Text>
+                        <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: x.late + 1 })}>
+                          <Text style={s.stepT}>+</Text>
+                        </TouchableOpacity>
+                        {x.late > 0 ? (
+                          <TouchableOpacity style={s.paidLate} onPress={() => setLoanMeta(x.g, { late: x.late - 1 })}>
+                            <Text style={s.paidLateT}>{L('Geciken taksiti ödedim', 'Paid an overdue one')}</Text>
+                          </TouchableOpacity>
+                        ) : null}
                       </View>
-                    );
-                  })()}
-                  </>
+                      <Text style={s.small2}>{L('Ödemediğin taksit varsa sayısını gir; her ödemede en eski taksit düşer.', 'Set how many are unpaid; each payment clears the oldest.')}</Text>
+                      {x.cat === 'gun' ? null : (
+                        <>
+                          <Text style={s.label}>{x.advance ? L('Çekilen nakit', 'Cash received') : x.cat === 'finance' ? L('Finansman tutarı', 'Financing amount') : L('Çekilen tutar', 'Amount borrowed')}</Text>
+                          <TextInput style={s.input} value={loanPrin} onChangeText={setLoanPrin} keyboardType="decimal-pad" selectTextOnFocus />
+                          <View style={s.chips}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={s.label}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
+                              <TextInput placeholderTextColor="#aab3c5" style={s.input} value={loanTot} onChangeText={setLoanTot} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('ödeme planından', 'from the schedule')} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={s.label}>{x.cat === 'finance' ? L('Organizasyon ücreti', 'Organisation fee') : L('Masraf (varsa)', 'Fees (if any)')}</Text>
+                              <TextInput style={s.input} value={loanFeeS} onChangeText={setLoanFeeS} keyboardType="decimal-pad" selectTextOnFocus />
+                            </View>
+                          </View>
+                          {costInfo ?? <Text style={s.small2}>{L('Çekilen tutarı yazarsan faizini, ödediğini ve kalanını görürsün.', 'Enter the amount borrowed to see interest, paid and remaining.')}</Text>}
+                        </>
+                      )}
+                    </>
                   )}
+                  </ScrollView>
                   {loanErr ? <Text style={s.err}>{loanErr}</Text> : null}
-                  <View style={[s.chips, { marginTop: 14 }]}>
-                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setLoanId(null)}>
-                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={save}>
-                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={[s.chips, { marginTop: 10 }]}>
-                    {x.cat === 'gun' ? null : (
-                      <TouchableOpacity style={[s.btn, { backgroundColor: '#eef7f1' }]} onPress={() => setClosing({ amt: '', date: today() })}>
-                        <Text style={[s.btnText, { color: '#1e8449', fontSize: 14 }]}>{L('Erken kapattım', 'Paid off early')}</Text>
-                      </TouchableOpacity>
+                  <View style={s.footer}>
+                    {loanEdit ? (
+                      <View style={s.chips}>
+                        <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => { setLoanEdit(false); setLoanErr(''); }}>
+                          <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={save}>
+                          <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <>
+                        <View style={s.chips}>
+                          <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={() => setLoanEdit(true)}>
+                            <Text style={[s.btnText, { color: '#0B1F4B' }]}>✎ {L('Düzenle', 'Edit')}</Text>
+                          </TouchableOpacity>
+                          {x.cat === 'gun' ? null : (
+                            <TouchableOpacity style={[s.btn, { backgroundColor: '#eef7f1' }]} onPress={() => setClosing({ amt: '', date: today() })}>
+                              <Text style={[s.btnText, { color: '#1e8449', fontSize: 14 }]}>{L('Erken kapattım', 'Paid off early')}</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <View style={[s.chips, { marginTop: 8 }]}>
+                          <TouchableOpacity style={[s.btn, { backgroundColor: '#fdecea' }]} onPress={del}>
+                            <Text style={[s.btnText, { color: '#c0392b', fontSize: 14 }]}>{L('Sil', 'Delete')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setLoanId(null)}>
+                            <Text style={[s.btnText, { color: '#0B1F4B', fontSize: 14 }]}>{L('Kapat', 'Close')}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </>
                     )}
-                    <TouchableOpacity
-                      style={[s.btn, { backgroundColor: '#fdecea' }]}
-                      onPress={() =>
-                        confirmAction({
-                          title: L('Kredi tamamen silinsin mi?', 'Delete the whole loan?'),
-                          message: L('Geçmiş ve gelecek bütün taksitleri silinir. Yanlış girdiysen bunu kullan.', 'All past and future installments are deleted. Use this if it was entered by mistake.'),
-                          yes: L('Sil', 'Delete'),
-                          no: L('Vazgeç', 'Cancel'),
-                          onYes: () => {
-                            removeTxGroup(x.g);
-                            setLoanId(null);
-                          },
-                        })
-                      }
-                    >
-                      <Text style={[s.btnText, { color: '#c0392b', fontSize: 14 }]}>{L('Krediyi sil', 'Delete loan')}</Text>
-                    </TouchableOpacity>
                   </View>
                 </>
               );
@@ -742,8 +807,23 @@ export default function Cards() {
       <Modal visible={debtForm !== null} transparent animationType="slide" onRequestClose={() => setDebtForm(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              {debtForm ? (
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
+              {debtForm && settle ? (
+                // Kapatırken para el değiştirdiyse gelir (alacak) ya da gider (verecek) yazılır, seçilen hesabın bakiyesi güncellenir
+                <>
+                  <Text style={s.sheetTitle}>{L('Nasıl ödendi?', 'How was it settled?')}</Text>
+                  <Text style={s.small2}>
+                    {debtForm.dir === 'owed' ? L(`${debtForm.person} sana ödedi: gelir olarak yazılır.`, `${debtForm.person} paid you: recorded as income.`) : L(`${debtForm.person} kişisine ödedin: gider olarak yazılır.`, `You paid ${debtForm.person}: recorded as an expense.`)}
+                  </Text>
+                  <Text style={s.label}>{L('Tutar', 'Amount')}</Text>
+                  <TextInput style={s.input} value={settle.amt} onChangeText={(v) => setSettle({ ...settle, amt: v })} keyboardType="decimal-pad" selectTextOnFocus />
+                  <Text style={s.label}>{debtForm.dir === 'owed' ? L('Hangi hesaba geldi?', 'Into which account?') : L('Nereden ödedin?', 'Paid from?')}</Text>
+                  <PayChips cards={debtForm.dir === 'owed' ? debits : data.cards} all={data.cards} value={settle.pay} lang={lang} onPick={(id) => setSettle({ ...settle, pay: id, none: false })} />
+                  <TouchableOpacity style={[s.chip, { alignSelf: 'flex-start', marginTop: 10 }, settle.none && s.chipOn]} onPress={() => setSettle({ ...settle, none: !settle.none })}>
+                    <Text style={[s.chipText, settle.none && { color: 'white' }]}>{L('Para el değiştirmedi (ör. borç silindi)', 'No money changed hands')}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : debtForm ? (
                 <>
                   <Text style={s.sheetTitle}>{L('Alacak / Verecek', 'Owed / Owing')}</Text>
                   <View style={s.chips}>
@@ -754,7 +834,7 @@ export default function Cards() {
                     ))}
                   </View>
                   <Text style={s.label}>{L('Kim', 'Who')}</Text>
-                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.person} onChangeText={(v) => setDebtForm({ ...debtForm, person: v })} placeholder={L('ör. Kardeşim, Gökay', 'e.g. brother')} maxLength={30} />
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.person} onChangeText={(v) => setDebtForm({ ...debtForm, person: v })} placeholder={L('ör. Alperen', 'e.g. Alperen')} maxLength={30} />
                   <Text style={s.label}>{L('Ne olarak', 'In')}</Text>
                   <View style={s.chips}>
                     {/* Kullanıcının para birimi başta; listede yoksa (ör. GBP) eklenir */}
@@ -765,49 +845,23 @@ export default function Cards() {
                     ))}
                   </View>
                   <Text style={s.label}>{isGoldUnit(debtForm.unit) ? L('Kaç adet / gram', 'How many') : L('Tutar', 'Amount')}</Text>
-                  <TextInput style={s.input} value={debtForm.qty} onChangeText={(v) => setDebtForm({ ...debtForm, qty: v })} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={debtForm.qty} onChangeText={(v) => setDebtForm({ ...debtForm, qty: v })} keyboardType="decimal-pad" selectTextOnFocus />
                   {(() => {
                     const q = parseNum(debtForm.qty, lang);
                     const v = q > 0 ? debtValue({ unit: debtForm.unit, qty: q }, cur, prices) : undefined;
                     return isGoldUnit(debtForm.unit) && v !== undefined ? <Text style={s.small2}>{L(`Bugünkü değeri ~${money(v, cur)}`, `Worth ~${money(v, cur)} today`)}</Text> : null;
                   })()}
                   <Text style={s.label}>{L('Not (isteğe bağlı)', 'Note (optional)')}</Text>
-                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. annemin kirası payı', 'e.g. rent share')} maxLength={40} />
-                  {debtErr ? <Text style={s.err}>{debtErr}</Text> : null}
-                  <View style={[s.chips, { marginTop: 16 }]}>
-                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setDebtForm(null)}>
-                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[s.btn, { backgroundColor: '#FFD60A' }]}
-                      onPress={() => {
-                        const q = parseNum(debtForm.qty, lang);
-                        if (!debtForm.person.trim()) return setDebtErr(L('Kişinin adını yaz', 'Enter a name'));
-                        if (!(q > 0)) return setDebtErr(L('Miktarı yaz', 'Enter the amount'));
-                        const x = { person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), date: today() };
-                        if (debtForm.id) updateDebt(debtForm.id, x);
-                        else addDebt(x);
-                        setDebtForm(null);
-                      }}
-                    >
-                      <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
-                    </TouchableOpacity>
-                  </View>
+                  <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. el borcu', 'e.g. personal loan')} maxLength={40} />
                   {debtForm.id ? (
                     <TouchableOpacity
-                      style={[s.btn, { backgroundColor: '#eef7f1', marginTop: 10 }]}
-                      onPress={() =>
-                        confirmAction({
-                          title: L('Kapandı mı?', 'Settled?'),
-                          message: L('Ödendiyse listeden kaldırılır. Para el değiştirdiyse gelir ya da gider olarak ayrıca girebilirsin.', 'Removes it from the list.'),
-                          yes: L('Kapandı', 'Settled'),
-                          no: L('Vazgeç', 'Cancel'),
-                          onYes: () => {
-                            removeDebt(debtForm.id!);
-                            setDebtForm(null);
-                          },
-                        })
-                      }
+                      style={[s.btn, { backgroundColor: '#eef7f1', marginTop: 14 }]}
+                      onPress={() => {
+                        const x = data.debts.find((d) => d.id === debtForm.id);
+                        const v = x ? debtValue(x, cur, prices) : undefined;
+                        setDebtErr('');
+                        setSettle({ amt: v !== undefined ? numTxt(Math.round(v * 100) / 100) : '', pay: '', none: false });
+                      }}
                     >
                       <Text style={[s.btnText, { color: '#1e8449', fontSize: 14 }]}>{L('Ödendi / kapandı', 'Settled')}</Text>
                     </TouchableOpacity>
@@ -815,6 +869,50 @@ export default function Cards() {
                 </>
               ) : null}
             </ScrollView>
+            <View style={s.footer}>
+              {debtErr ? <Text style={[s.err, { marginTop: 0, marginBottom: 8 }]}>{debtErr}</Text> : null}
+              <View style={s.chips}>
+                <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => (settle ? setSettle(null) : setDebtForm(null))}>
+                  <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[s.btn, { backgroundColor: settle ? '#1e8449' : '#FFD60A' }]}
+                  onPress={() => {
+                    if (!debtForm) return;
+                    if (settle) {
+                      if (!settle.none) {
+                        const v = parseNum(settle.amt, lang);
+                        if (!(v > 0)) return setDebtErr(L('Ödenen tutarı yaz', 'Enter the amount'));
+                        const owed = debtForm.dir === 'owed';
+                        addTx({
+                          type: owed ? 'income' : 'expense',
+                          title: catLabel('other', lang),
+                          cat: 'other',
+                          tag: `${debtForm.person}${owed ? L(' · alacak', ' · owed') : L(' · borç', ' · debt')}`,
+                          amount: Math.round(v * 100) / 100,
+                          date: today(),
+                          pay: settle.pay || undefined,
+                          paid: true,
+                        });
+                      }
+                      removeDebt(debtForm.id!);
+                      setSettle(null);
+                      setDebtForm(null);
+                      return;
+                    }
+                    const q = parseNum(debtForm.qty, lang);
+                    if (!debtForm.person.trim()) return setDebtErr(L('Kişinin adını yaz', 'Enter a name'));
+                    if (!(q > 0)) return setDebtErr(L('Miktarı yaz', 'Enter the amount'));
+                    const x = { person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), date: today() };
+                    if (debtForm.id) updateDebt(debtForm.id, x);
+                    else addDebt(x);
+                    setDebtForm(null);
+                  }}
+                >
+                  <Text style={[s.btnText, { color: settle ? 'white' : '#0B1F4B' }]}>{settle ? L('Kapat', 'Settle') : L('Kaydet', 'Save')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -823,7 +921,7 @@ export default function Cards() {
       <Modal visible={form !== null} transparent animationType="slide" onRequestClose={() => setForm(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <Text style={s.sheetTitle}>{editId ? L('Kartı düzenle', 'Edit card') : L('Kart ekle', 'Add card')}</Text>
               {form ? (
                 <>
@@ -846,29 +944,29 @@ export default function Cards() {
                   {form.kind === 'credit' ? (
                     <>
                       <Text style={s.label}>{L('Kart limiti', 'Card limit')}</Text>
-                      <TextInput style={s.input} value={form.limit} onChangeText={(v) => setForm({ ...form, limit: v })} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={form.limit} onChangeText={(v) => setForm({ ...form, limit: v })} keyboardType="decimal-pad" selectTextOnFocus />
                       <View style={s.chips}>
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{L('Hesap kesim günü', 'Statement day')}</Text>
-                          <TextInput style={s.input} value={form.cutDay} onChangeText={(v) => setForm({ ...form, cutDay: v })} keyboardType="number-pad" maxLength={2} />
+                          <TextInput style={s.input} value={form.cutDay} onChangeText={(v) => setForm({ ...form, cutDay: v })} keyboardType="number-pad" selectTextOnFocus maxLength={2} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{L('Son ödeme günü', 'Due day')}</Text>
-                          <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" maxLength={2} />
+                          <TextInput style={s.input} value={form.dueDay} onChangeText={(v) => setForm({ ...form, dueDay: v })} keyboardType="number-pad" selectTextOnFocus maxLength={2} />
                         </View>
                       </View>
                       <Text style={s.label}>{L('Güncel borç (bankadaki, taksitler dahil)', 'Current balance at the bank (incl. installments)')}</Text>
-                      <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={form.used} onChangeText={(v) => setForm({ ...form, used: v })} keyboardType="decimal-pad" selectTextOnFocus />
                       <Text style={s.small2}>{L('Bankadaki toplam borç: bu ayın ekstresi, taksitler ve yeni dönem harcamaları birlikte. Sonra girdiğin harcamalar üstüne eklenir.', 'Total at the bank: statement, installments and new spending together. New spending you enter is added on top.')}</Text>
                       <Text style={s.label}>{L('Bu ay ödenecek ekstre (dönem borcu, isteğe bağlı)', 'Statement amount due (optional)')}</Text>
-                      <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={form.carry} onChangeText={(v) => setForm({ ...form, carry: v })} keyboardType="decimal-pad" selectTextOnFocus />
                       <Text style={s.small2}>{L('Ekstrenin henüz ödenmemiş kısmı. Taksitler ve gelecek dönem bu ikisinin farkından çıkar. Son ödeme günü geçtiyse "faiz işliyor" uyarısı çıkar, ödedikçe düşer.', 'The unpaid part of the latest statement. Installments and the next period are the difference. After the due date an interest warning shows until paid.')}</Text>
                       <Text style={s.label}>{L('Aylık faiz oranı % (isteğe bağlı)', 'Monthly interest rate % (optional)')}</Text>
                       <TextInput
                         style={s.input}
                         value={form.rate}
                         onChangeText={(v) => setForm({ ...form, rate: v })}
-                        keyboardType="decimal-pad"
+                        keyboardType="decimal-pad" selectTextOnFocus
                         placeholder={cur === 'TRY' ? L(`Boş: TCMB azamisi (%${numTxt(TR_CARD_RATES.tiers[0].rate)}–%${numTxt(TR_CARD_RATES.tiers[2].rate)})`, `Empty: CBRT maximum`) : L('ör. 3', 'e.g. 3')}
                         placeholderTextColor="#b3bccf"
                         maxLength={6}
@@ -882,13 +980,15 @@ export default function Cards() {
                   ) : (
                     <>
                       <Text style={s.label}>{L('Hesaptaki para (bakiye)', 'Money in the account (balance)')}</Text>
-                      <TextInput style={s.input} value={form.balance} onChangeText={(v) => setForm({ ...form, balance: v })} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={form.balance} onChangeText={(v) => setForm({ ...form, balance: v })} keyboardType="decimal-pad" selectTextOnFocus />
                     </>
                   )}
                 </>
               ) : null}
-              {err ? <Text style={s.err}>{err}</Text> : null}
-              <View style={[s.chips, { marginTop: 18 }]}>
+            </ScrollView>
+            <View style={s.footer}>
+              {err ? <Text style={[s.err, { marginTop: 0, marginBottom: 8 }]}>{err}</Text> : null}
+              <View style={s.chips}>
                 <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setForm(null)}>
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
                 </TouchableOpacity>
@@ -896,7 +996,7 @@ export default function Cards() {
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
                 </TouchableOpacity>
               </View>
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -937,7 +1037,7 @@ export default function Cards() {
                           <View style={s.faceCell}>
                             <Text style={s.faceK}>{L('Son ödeme', 'Due')}</Text>
                             <Text style={[s.faceV, st.toPay > 0 && st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
-                              {showDate(st.due).slice(0, 5)}
+                              {showDate(st.toPay > 0 ? st.due : st.nextDue).slice(0, 5)}
                               {st.toPay > 0 ? (st.daysToDue >= 0 ? L(` · ${st.daysToDue} gün`, ` · ${st.daysToDue}d`) : L(' · gecikti', ' · late')) : ''}
                             </Text>
                           </View>
@@ -971,7 +1071,7 @@ export default function Cards() {
                             ? L(`Bankadan gelen ekstre tutarı (uygulamada ${money(st.lastStatement, cur)})`, `Statement total from the bank (recorded: ${money(st.lastStatement, cur)})`)
                             : L('Hesaptaki güncel para', 'Current money in the account')}
                       </Text>
-                      <TextInput style={s.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" autoFocus />
+                      <TextInput style={s.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" selectTextOnFocus autoFocus />
                       {action === 'pay' && debits.length ? (
                         <>
                           <Text style={s.label}>{L('Hangi hesaptan?', 'Paid from')}</Text>
@@ -1096,6 +1196,13 @@ const s = StyleSheet.create({
   due: { color: '#FFD60A', fontSize: 13, fontWeight: '600', marginTop: 4 },
   backdropCenter: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 14 },
   pop: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden', maxHeight: '90%', ...webNarrow },
+  footer: { borderTopWidth: 1, borderTopColor: '#eef0f6', paddingTop: 12, marginTop: 8 },
+  formX: { fontSize: 28, lineHeight: 28, color: '#7a859f', fontWeight: '600', paddingLeft: 12 },
+  infoRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
+  infoK: { fontSize: 14, color: '#7a859f' },
+  infoV: { fontSize: 14, fontWeight: '700', color: '#0B1F4B' },
+  fixBox: { marginTop: 12, backgroundColor: '#fff6d6', borderWidth: 1, borderColor: '#f5d36b', borderRadius: 10, padding: 10 },
+  fixT: { fontSize: 13, color: '#5c3a00' },
   face: { padding: 18, borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
   faceX: { color: '#c9d3ee', fontSize: 22, fontWeight: '700', paddingLeft: 8 },
   faceRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
@@ -1106,7 +1213,7 @@ const s = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   diffBar: { borderWidth: 1.5, borderColor: '#FFD60A', backgroundColor: '#fffbe6', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 4 },
   diffText: { color: '#0B1F4B', fontWeight: '700', fontSize: 14 },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '92%', ...webNarrow },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 24, maxHeight: '92%', ...webNarrow },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 10 },
   label: { fontSize: 13, color: '#7a859f', marginTop: 12, marginBottom: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

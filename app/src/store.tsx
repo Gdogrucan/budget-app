@@ -40,7 +40,8 @@ export type Tx = {
   gunAt?: number; // gün: uygulamaya girildiği ay (kaçıncı ay); öncesi hesaplanır
   oldDebtOf?: string; // eski kart borcuna ödeme: hangi kart (uygulama öncesi harcama, ödendiği ay gider sayılır)
   payId?: string; // bağlı kart ödemesi
-  paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı
+  paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı; false: geçmiş tarihli ama henüz ödenmedi (gecikmiş görünür)
+  planHidden?: boolean; // öneri bütçesi bu ay için kaldırıldı (otomatik öneri geri eklemesin diye kayıt durur)
   deferred?: string; // ertelendiyse asıl tarihi
   paidTs?: number; // 'Öde' ile onaylandığı an (bakiye mutabakatı için)
   recon?: boolean; // mutabakatla girilen kayıt (sonraki farka katılmaz)
@@ -170,6 +171,8 @@ type Ctx = {
   removeSold: (id: string) => void;
   depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
   setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number; totalRepay?: number }) => void;
+  // Eski kayıt düzeltmesi: kredi kartıyla ödenmiş girilen kredi taksitleri. Geçmiştekiler ödendi kalır (kart borcundan çıkar), gelecektekiler ödenecek olur
+  unCardLoan: (g: string) => void;
   setCurrency: (c: string) => void;
   setLang: (l: string) => void;
   setMe: (name: string) => void;
@@ -238,9 +241,13 @@ export function parseNum(text: string, lang: string) {
 export function numText(n: number, lang: string) {
   return lang.startsWith('tr') ? String(n).replace('.', ',') : String(n);
 }
+// Tutar biçimi uygulama dilini izler, telefonun bölge ayarını değil (İngilizce telefonda Türkçe uygulama "TRY 1,234.56" gösteriyordu)
+export function numLocale() {
+  return (i18n.language ?? '').startsWith('tr') ? 'tr-TR' : 'en-US';
+}
 export function money(n: number, cur: string) {
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).format(n);
+    return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur }).format(n);
   } catch {
     return `${n.toFixed(2)} ${cur}`;
   }
@@ -264,7 +271,7 @@ function newId() {
 
 // Verilen ayın kalemleri: gerçek kayıtlar + henüz oluşmamış tekrar kalemleri (🔁)
 export function monthItems(d: Data, ym: string): Item[] {
-  const real: Item[] = d.txs.filter((x) => x.date.startsWith(ym));
+  const real: Item[] = d.txs.filter((x) => x.date.startsWith(ym) && !x.planHidden);
   const virt: Item[] = d.recs
     .filter((r) => r.from <= ym && ym > r.last)
     .map((r) => ({
@@ -581,6 +588,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         txs: mode === 'income' && income ? [{ ...income, id: newId() + 'f', by: d.me, ts: Date.now() }, ...d.txs] : d.txs,
       })),
     setLoanMeta: (g, p) => setData((d) => ({ ...d, txs: d.txs.map((x) => (x.inst?.g === g ? { ...x, ...p } : x)) })),
+    unCardLoan: (g) =>
+      setData((d) => {
+        const t = today();
+        const credit = new Set(d.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
+        return {
+          ...d,
+          txs: d.txs.map((x) =>
+            x.inst?.g === g && x.pay && credit.has(x.pay)
+              ? x.date <= t
+                ? { ...x, pay: undefined, paid: true, paidTs: x.paidTs ?? x.ts }
+                : { ...x, pay: undefined }
+              : x
+          ),
+        };
+      }),
     setCurrency: (c) => setData((d) => ({ ...d, currency: c })),
     setLang: (l) => {
       i18n.changeLanguage(l);

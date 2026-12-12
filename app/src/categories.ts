@@ -26,7 +26,7 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'debt', en: 'Loan', tr: 'Kredi' },
   { key: 'advance', en: 'Cash advance', tr: 'Nakit avans' },
   { key: 'finance', en: 'Savings finance', tr: 'Tasarruf finansmanı' },
-  { key: 'gun', en: 'Paluwagan', tr: 'Gün (altın günü)' },
+  { key: 'gun', en: 'Paluwagan', tr: 'Gün' },
   { key: 'card_old', en: 'Card payment', tr: 'Kart ödemesi' }, // uygulama öncesi kart borcuna ödeme (formda seçilmez)
   { key: 'adjust', en: 'Unexplained difference', tr: 'Açıklanamayan fark' }, // bakiye mutabakatı (formda seçilmez)
   { key: 'gun_in', en: 'Paluwagan payout', tr: 'Gün parası' }, // gelir tarafı: sıra gelince alınan toplu para (formda seçilmez)

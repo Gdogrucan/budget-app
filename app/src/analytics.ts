@@ -11,12 +11,19 @@ const HOST = process.env.EXPO_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com';
 
 export const statsAvailable = KEY !== '';
 
-async function deviceId() {
-  const f = await loadFlags();
-  if (f.deviceId) return f.deviceId;
-  const id = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-  await setFlags({ deviceId: id });
-  return id;
+// Kimlik tek söze bağlı: ilk açılışta aynı anda gelen olaylar (app_opened + screen_viewed) aynı kimliği bekler,
+// yoksa ikisi de kayıtlı kimlik bulamayıp ayrı d-... üretiyordu (bir cihaz iki kişi sayılıyordu)
+let idPromise: Promise<string> | null = null;
+function deviceId() {
+  if (!idPromise)
+    idPromise = (async () => {
+      const f = await loadFlags();
+      if (f.deviceId) return f.deviceId;
+      const id = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      await setFlags({ deviceId: id });
+      return id;
+    })();
+  return idPromise;
 }
 
 export async function track(event: 'app_opened' | 'entry_added' | 'screen_viewed', props: Record<string, string> = {}) {

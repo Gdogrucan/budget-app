@@ -93,6 +93,7 @@ export default function Invest() {
   const [prem, setPrem] = useState(''); // altın: kuyumcu farkı %
   const [rate, setRate] = useState(''); // mevduat: yıllık net faiz %
   const [term, setTerm] = useState(32);
+  const [termOther, setTermOther] = useState(''); // mevduat: listede olmayan vade (gün)
   const [next, setNext] = useState('');
   const [toBudget, setToBudget] = useState(false);
   const [payFrom, setPayFrom] = useState(''); // gider olarak yazılırsa hangi hesaptan / karttan ödendi ('' nakit)
@@ -150,6 +151,7 @@ export default function Invest() {
     setPrem(a?.prem !== undefined ? numText(Math.round(a.prem * 1000) / 10, lang) : '');
     setRate(a?.rate !== undefined ? numText(a.rate, lang) : '');
     setTerm(a?.term ?? 32);
+    setTermOther(a?.term && !TERMS.includes(a.term) ? String(a.term) : '');
     setNext(a?.next ?? '');
     setToBudget(false);
     setPayFrom(data.cards.find((c) => c.kind === 'debit')?.id ?? '');
@@ -448,7 +450,7 @@ export default function Invest() {
           <View key={'due' + a.id} style={s.due}>
             <Text style={s.dueTitle}>🏦 {L(`${assetName(a, lang)} faizi geldi mi?`, `Did the ${assetName(a, lang)} interest arrive?`)}</Text>
             <Text style={s.meta}>{L(`Tahmini tutar yazıldı; gelen net tutarla düzelt (${a.cur}):`, `Estimate filled in; correct it (${a.cur}):`)}</Text>
-            <TextInput style={s.input} value={depAmt[a.id] ?? numText(depositEstimate(a), lang)} onChangeText={(v) => setDepAmt({ ...depAmt, [a.id]: v })} keyboardType="decimal-pad" />
+            <TextInput style={s.input} value={depAmt[a.id] ?? numText(depositEstimate(a), lang)} onChangeText={(v) => setDepAmt({ ...depAmt, [a.id]: v })} keyboardType="decimal-pad" selectTextOnFocus />
             <View style={[s.chips, { marginTop: 10 }]}>
               <TouchableOpacity style={[s.dueBtn, { backgroundColor: GREEN }]} onPress={() => depositAnswer(a, 'income')}>
                 <Text style={s.dueBtnText}>{L('Hesabıma geçti → gelire yaz', 'Paid out → income')}</Text>
@@ -609,7 +611,7 @@ export default function Invest() {
       <Modal visible={open} animationType="slide" transparent onRequestClose={() => setOpen(false)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <Text style={s.sheetTitle}>{edit ? L('Varlığı düzenle', 'Edit asset') : L('Varlık ekle', 'Add asset')}</Text>
 
               <View style={s.chips}>
@@ -695,7 +697,7 @@ export default function Invest() {
               )}
 
               <Text style={s.fieldLabel}>{moneyKind ? L('Tutar', 'Amount') : L('Miktar', 'Quantity')}</Text>
-              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" />
+              <TextInput style={s.input} value={qty} onChangeText={setQty} keyboardType="decimal-pad" selectTextOnFocus />
 
               <Text style={s.fieldLabel}>{moneyKind ? L('Para birimi', 'Currency') : L('Hangi parayla aldın', 'Paid in')}</Text>
               <View style={[s.chips, { marginBottom: 4 }]}>
@@ -718,7 +720,7 @@ export default function Invest() {
                   <Text style={s.fieldLabel}>
                     {buyTotal ? L(`Toplam ödediğin (${formCur}) · bilmiyorsan boş bırak`, `Total paid (${formCur}) · leave blank if unknown`) : L(`1 adedin alış fiyatı (${formCur}) · bilmiyorsan boş bırak`, `Buy price per unit (${formCur}) · blank if unknown`)}
                   </Text>
-                  <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={buy} onChangeText={setBuy} keyboardType="decimal-pad" selectTextOnFocus />
                   {qtyN > 0 && buyN > 0 && buyGiven ? (
                     <Text style={s.note}>
                       {buyTotal ? L('1 adet: ', 'Per unit: ') + money(buyN, formCur) : L('Toplam maliyet: ', 'Total cost: ') + money(qtyN * buyN, formCur)}
@@ -743,21 +745,41 @@ export default function Invest() {
               {kind === 'deposit' ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Yıllık net faiz %', 'Yearly net rate %')}</Text>
-                  <TextInput style={s.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={rate} onChangeText={setRate} keyboardType="decimal-pad" selectTextOnFocus />
                   <Text style={s.fieldLabel}>{L('Vade', 'Term')}</Text>
                   <View style={s.chips}>
                     {TERMS.map((d) => (
                       <TouchableOpacity
                         key={d}
-                        style={[s.chip, term === d && s.chipOn]}
+                        style={[s.chip, term === d && !termOther && s.chipOn]}
                         onPress={() => {
                           setTerm(d);
+                          setTermOther('');
                           if (!edit) setNext('');
                         }}
                       >
-                        <Text style={[s.chipText, term === d && s.chipTextOn]}>{L(`${d} gün`, `${d} days`)}</Text>
+                        <Text style={[s.chipText, term === d && !termOther && s.chipTextOn]}>{L(`${d} gün`, `${d} days`)}</Text>
                       </TouchableOpacity>
                     ))}
+                    {/* Diğer: 1 (günlük), 30, 45 gün gibi vadeler */}
+                    <TextInput
+                      style={[s.input, { width: 110, marginTop: 0, paddingVertical: 8 }, termOther ? { borderColor: '#0B1F4B', borderWidth: 2 } : null]}
+                      value={termOther}
+                      onChangeText={(v) => {
+                        const d = v.replace(/[^0-9]/g, '');
+                        setTermOther(d);
+                        const k = Number(d);
+                        if (Number.isInteger(k) && k >= 1 && k <= 1830) {
+                          setTerm(k);
+                          if (!edit) setNext('');
+                        } else if (!d) setTerm(32);
+                      }}
+                      keyboardType="number-pad"
+                      selectTextOnFocus
+                      maxLength={4}
+                      placeholder={L('Diğer (gün)', 'Other (days)')}
+                      placeholderTextColor="#aab3c5"
+                    />
                   </View>
                   <Text style={s.fieldLabel}>{L('Sıradaki faiz günü', 'Next interest day')}</Text>
                   <DateField value={next || addDays(date, term)} onChange={setNext} lang={lang} />
@@ -779,14 +801,14 @@ export default function Invest() {
                       ? L(`1 adedin güncel fiyatı (${formCur}) · boşsa otomatik`, `Current price per unit (${formCur}) · automatic if empty`)
                       : L(`1 adedin güncel fiyatı (${formCur})`, `Current price per unit (${formCur})`)}
                   </Text>
-                  <TextInput style={s.input} value={manual} onChangeText={setManual} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={manual} onChangeText={setManual} keyboardType="decimal-pad" selectTextOnFocus />
                 </>
               ) : null}
 
               {kind === 'gold' && (edit || prem.trim() || !recent) ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Kuyumcu farkı % (isteğe bağlı)', 'Dealer premium % (optional)')}</Text>
-                  <TextInput style={s.input} value={prem} onChangeText={setPrem} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={prem} onChangeText={setPrem} keyboardType="decimal-pad" selectTextOnFocus />
                 </>
               ) : null}
 
@@ -816,8 +838,11 @@ export default function Invest() {
                   </TouchableOpacity>
                 </View>
               ) : null}
-              {err ? <Text style={s.err}>{err}</Text> : null}
-              <View style={s.btnRow}>
+            </ScrollView>
+            {/* Kaydet / Vazgeç altta sabit */}
+            <View style={s.footer}>
+              {err ? <Text style={[s.err, { marginTop: 0, marginBottom: 8 }]}>{err}</Text> : null}
+              <View style={[s.btnRow, { marginTop: 0 }]}>
                 <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setOpen(false)}>
                   <Text style={s.btnText}>{L('Vazgeç', 'Cancel')}</Text>
                 </TouchableOpacity>
@@ -825,7 +850,7 @@ export default function Invest() {
                   <Text style={s.btnText}>{L('Kaydet', 'Save')}</Text>
                 </TouchableOpacity>
               </View>
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -834,7 +859,7 @@ export default function Invest() {
       <Modal visible={selling !== null} animationType="slide" transparent onRequestClose={() => setSelling(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               {selling ? (
                 <>
                   <Text style={s.sheetTitle}>
@@ -844,7 +869,7 @@ export default function Invest() {
                     {sm ? L(`Elindeki: ${money(selling.qty, selling.cur)}`, `Held: ${money(selling.qty, selling.cur)}`) : L(`Elindeki: ${numText(selling.qty, lang)} adet`, `Held: ${selling.qty}`)}
                   </Text>
                   <Text style={s.fieldLabel}>{sm ? L('Çekilen tutar', 'Amount withdrawn') : L('Kaç adet sattın', 'How many sold')}</Text>
-                  <TextInput style={s.input} value={sQty} onChangeText={setSQty} keyboardType="decimal-pad" />
+                  <TextInput style={s.input} value={sQty} onChangeText={setSQty} keyboardType="decimal-pad" selectTextOnFocus />
                   {!sm ? (
                     <>
                       <Text style={s.fieldLabel}>{L('Hangi paraya sattın', 'Sold for')}</Text>
@@ -858,7 +883,7 @@ export default function Invest() {
                           ))}
                       </View>
                       <Text style={s.fieldLabel}>{L(`1 adedin satış fiyatı (${sCur}) · komisyon düşülmüş`, `Sell price per unit (${sCur}) · net of fees`)}</Text>
-                      <TextInput style={s.input} value={sPrice} onChangeText={setSPrice} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} value={sPrice} onChangeText={setSPrice} keyboardType="decimal-pad" selectTextOnFocus />
                     </>
                   ) : null}
                   <Text style={s.fieldLabel}>{L('Tarih', 'Date')}</Text>
@@ -887,18 +912,22 @@ export default function Invest() {
                     <Text style={s.toggleText}>{L('Bu tutarı o ayın gelirine yaz (Yatırım satışı)', 'Add it to that month’s income (Investment sale)')}</Text>
                   </TouchableOpacity>
                   <Text style={[s.meta, { marginTop: 8 }]}>{L('Satılan kısım Satılanlar arşivine gider, kalanı listede kalır.', 'The sold part goes to the Sold archive; the rest stays.')}</Text>
-                  {sErr ? <Text style={s.err}>{sErr}</Text> : null}
-                  <View style={s.btnRow}>
-                    <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setSelling(null)}>
-                      <Text style={s.btnText}>{L('Vazgeç', 'Cancel')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={doSell}>
-                      <Text style={s.btnText}>{L('Kaydet', 'Save')}</Text>
-                    </TouchableOpacity>
-                  </View>
                 </>
               ) : null}
             </ScrollView>
+            {selling ? (
+              <View style={s.footer}>
+                {sErr ? <Text style={[s.err, { marginTop: 0, marginBottom: 8 }]}>{sErr}</Text> : null}
+                <View style={[s.btnRow, { marginTop: 0 }]}>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setSelling(null)}>
+                    <Text style={s.btnText}>{L('Vazgeç', 'Cancel')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#FFD60A' }]} onPress={doSell}>
+                    <Text style={s.btnText}>{L('Kaydet', 'Save')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -942,7 +971,8 @@ const s = StyleSheet.create({
   link: { fontSize: 12, color: '#2980b9', paddingVertical: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   quickX: { color: '#9aa5c0', fontSize: 20, fontWeight: '700', paddingLeft: 10, lineHeight: 22 },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '90%', ...webNarrow },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 24, maxHeight: '90%', ...webNarrow },
+  footer: { borderTopWidth: 1, borderTopColor: '#eef0f6', paddingTop: 12, marginTop: 8 },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   input: { borderWidth: 1, borderColor: '#d5dbea', borderRadius: 10, padding: 12, marginTop: 8, fontSize: 16, backgroundColor: 'white' },
   fieldLabel: { fontSize: 13, color: '#7a859f', marginTop: 16 },

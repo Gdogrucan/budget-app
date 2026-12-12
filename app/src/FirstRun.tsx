@@ -120,7 +120,11 @@ export function Onboarding() {
                 <Text style={s.title}>{L('Hoş geldin! Dil ve para birimi', 'Welcome! Language and currency')}</Text>
                 <View style={s.chips}>
                   {LANGS.map((l) => (
-                    <TouchableOpacity key={l.code} style={[s.chip, data.lang === l.code && s.chipOn]} onPress={() => setLang(l.code)}>
+                    <TouchableOpacity key={l.code} style={[s.chip, data.lang === l.code && s.chipOn]} onPress={() => {
+                      setLang(l.code);
+                      // Kurulumda (hiç kayıt yokken) dil para birimini önerir; kullanıcı hemen altta değiştirebilir
+                      if (!data.txs.length) { if (l.code === 'tr') setCurrency('TRY'); else if (data.currency === 'TRY') setCurrency('USD'); }
+                    }}>
                       <Text style={[s.chipText, data.lang === l.code && s.chipTextOn]}>{l.name}</Text>
                     </TouchableOpacity>
                   ))}
@@ -139,14 +143,14 @@ export function Onboarding() {
                 <Text style={s.title}>{L('Maaşının yattığı banka hesabı', 'The bank account your salary goes into')}</Text>
                 <Text style={s.note}>{L('Bakiyeni takip ederim; gelir ve ödemeleri hangi hesaba işlediğini sorarım. Başka hesapları sonra Cüzdan\'dan eklersin.', 'I track its balance and ask which account each payment uses. Add more in Wallet later.')}</Text>
                 <TextInput style={s.input} value={accBank} onChangeText={setAccBank} placeholder={L('Banka (ör. Ziraat)', 'Bank (e.g. BDO)')} placeholderTextColor="#b3bccf" maxLength={30} />
-                <TextInput style={s.input} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder={L('Şu anki bakiye', 'Current balance')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('Şu anki bakiye', 'Current balance')} placeholderTextColor="#b3bccf" />
               </>
             ) : step === 2 ? (
               <>
                 <Text style={s.title}>{L('Aylık maaşın ne kadar?', 'What is your monthly salary?')}</Text>
                 <Text style={s.note}>{L('Her ay kendiliğinden gelir olarak yazılır. Eşinin maaşını sonra ayrı gelir olarak eklersin.', 'It is added as income every month. Add other incomes later.')}</Text>
-                <TextInput style={s.input} value={salary} onChangeText={setSalary} keyboardType="decimal-pad" placeholder={L('Tutar', 'Amount')} placeholderTextColor="#b3bccf" />
-                <TextInput style={s.input} value={payDay} onChangeText={setPayDay} keyboardType="number-pad" maxLength={2} placeholder={L('Ayın kaçında yatıyor (ör. 15)', 'Pay day of month (e.g. 15)')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={salary} onChangeText={setSalary} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('Tutar', 'Amount')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={payDay} onChangeText={setPayDay} keyboardType="number-pad" selectTextOnFocus maxLength={2} placeholder={L('Ayın kaçında yatıyor (ör. 15)', 'Pay day of month (e.g. 15)')} placeholderTextColor="#b3bccf" />
                 {accounts.length ? (
                   <>
                     <Text style={[s.note, { fontWeight: '700', color: '#0B1F4B' }]}>{L('Hangi hesaba yatıyor?', 'Into which account?')}</Text>
@@ -165,13 +169,13 @@ export function Onboarding() {
                 <Text style={s.title}>{L('Kredi kartın var mı?', 'Do you have a credit card?')}</Text>
                 <Text style={s.note}>{L('İstersen. Son ödeme gününü, limiti ve borcunu takip edersin. Başka kartları sonra Cüzdan\'dan eklersin.', 'Optional. Track its due date, limit and balance. Add more in Wallet later.')}</Text>
                 <TextInput style={s.input} value={cardBank} onChangeText={setCardBank} placeholder={L('Banka (ör. Garanti)', 'Bank (e.g. BDO)')} placeholderTextColor="#b3bccf" maxLength={30} />
-                <TextInput style={s.input} value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder={L('Limit', 'Limit')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={limit} onChangeText={setLimit} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('Limit', 'Limit')} placeholderTextColor="#b3bccf" />
                 <View style={s.chips}>
-                  <TextInput style={[s.input, { flex: 1 }]} value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" maxLength={2} placeholder={L('Kesim günü', 'Statement day')} placeholderTextColor="#b3bccf" />
-                  <TextInput style={[s.input, { flex: 1 }]} value={dueDay} onChangeText={setDueDay} keyboardType="number-pad" maxLength={2} placeholder={L('Son ödeme günü', 'Due day')} placeholderTextColor="#b3bccf" />
+                  <TextInput style={[s.input, { flex: 1 }]} value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" selectTextOnFocus maxLength={2} placeholder={L('Kesim günü', 'Statement day')} placeholderTextColor="#b3bccf" />
+                  <TextInput style={[s.input, { flex: 1 }]} value={dueDay} onChangeText={setDueDay} keyboardType="number-pad" selectTextOnFocus maxLength={2} placeholder={L('Son ödeme günü', 'Due day')} placeholderTextColor="#b3bccf" />
                 </View>
-                <TextInput style={s.input} value={used} onChangeText={setUsed} keyboardType="decimal-pad" placeholder={L('Güncel borç (bankadaki, taksitler dahil)', 'Current balance at the bank (incl. installments)')} placeholderTextColor="#b3bccf" />
-                <TextInput style={s.input} value={stmt} onChangeText={setStmt} keyboardType="decimal-pad" placeholder={L('Bu ay ödenecek ekstre (dönem borcu)', 'Statement amount due this month')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={used} onChangeText={setUsed} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('Güncel borç (bankadaki, taksitler dahil)', 'Current balance at the bank (incl. installments)')} placeholderTextColor="#b3bccf" />
+                <TextInput style={s.input} value={stmt} onChangeText={setStmt} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('Bu ay ödenecek ekstre (dönem borcu)', 'Statement amount due this month')} placeholderTextColor="#b3bccf" />
                 <Text style={s.note}>{L('💡 Kartta taksitlerin varsa sonra Gider > kart > Taksit ile ekleyebilirsin; her ay kendiliğinden gelir.', '💡 Have installments on the card? Add them later via Expense > card > Installments.')}</Text>
               </>
             )}

@@ -5,7 +5,7 @@ import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf } from '../store';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction, notify } from '../confirm';
@@ -30,7 +30,7 @@ import type { AssetKind, Asset, Tx } from '../store';
 
 function moneyShort(n: number, cur: string) {
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+    return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
   } catch {
     return `${Math.round(n)} ${cur}`;
   }
@@ -77,6 +77,10 @@ export default function Home() {
   const [gunRounds, setGunRounds] = useState(''); // gün: kaç tur döner
   const [cashNow, setCashNow] = useState(''); // devreden para: bugün hesaplardaki toplam
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
+  const [paidNow, setPaidNow] = useState(true); // geçmiş tarihli gider: ödendi mi? (hayırsa gecikmiş ödenecek olur)
+  const [repayTouched, setRepayTouched] = useState(false); // kredi: toplam geri ödeme elle değiştirildi mi
+  const [toast, setToast] = useState(''); // kayıttan sonra kısa bildirim
+  const [flash, setFlash] = useState<{ id: string; cat: string; type: string } | null>(null); // yeni kaydın grubu açık gelsin
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
   function takenSubs(ym: string) {
@@ -156,9 +160,10 @@ export default function Home() {
   const prevYm = monthAdd(cur, -1);
   const isPending = (x: Item) =>
     !!x.cardDue ||
-    (!x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
+    (!x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || x.paid === false || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
   // Bu ay görünümünde geçen aydan kalmış onaylanmamış taksitler de en üstte (gecikmiş)
-  const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.date.startsWith(prevYm) && x.inst && isPending(x)) : [];
+  // 'Ödendi mi? Hayır' denen geçmiş tarihli giderler de (hangi aydan olursa olsun) bu ayda gecikmiş görünür
+  const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && ((x.date.startsWith(prevYm) && x.inst) || (x.paid === false && x.date < `${cur}-01`)) && isPending(x)) : [];
   const pendExp = [...overdue, ...expItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
   // Geçen aydan kalıp bu ay ödenen taksitler: Ödendi'de görünür (tutarı geçen ayın giderinde sayılı)
   const latePaid: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.paid && x.paidOn?.startsWith(cur) && x.date < `${cur}-01`) : [];
@@ -216,9 +221,20 @@ export default function Home() {
     const m = Number(ym.slice(5, 7)) - 1;
     return MONTHS[lang][m];
   }
+  // Kullanım bu ay başladıysa ve geçen aya hiç kayıt yoksa 'geçen ay' sekmesi gösterilmez
+  const usedFrom = (() => {
+    const tss = data.txs.map((x) => x.ts).filter((t): t is number => typeof t === 'number' && t > 0);
+    if (!tss.length) return cur;
+    const d0 = new Date(Math.min(...tss));
+    return `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}`;
+  })();
+  const hidePrev = usedFrom >= cur && !data.txs.some((x) => x.date.startsWith(monthAdd(cur, -1)) && !x.fromPlan);
+  useEffect(() => {
+    if (hidePrev && off === -1) setOff(0);
+  }, [hidePrev, off]);
   const tabs = [
     // Ay adları (Kasım / Aralık / Ocak). İngilizcede kısaltma: uzun adlar dar ekranda Analiz düğmesini taşırıyordu
-    { off: -1, label: lang === 'tr' ? monthName(monthAdd(cur, -1)) : monthName(monthAdd(cur, -1)).slice(0, 3) },
+    ...(hidePrev ? [] : [{ off: -1, label: lang === 'tr' ? monthName(monthAdd(cur, -1)) : monthName(monthAdd(cur, -1)).slice(0, 3) }]),
     { off: 0, label: lang === 'tr' ? monthName(cur) : monthName(cur).slice(0, 3) },
     { off: 1, label: lang === 'tr' ? monthName(monthAdd(cur, 1)) : monthName(monthAdd(cur, 1)).slice(0, 3) },
   ];
@@ -276,13 +292,31 @@ export default function Home() {
   }, [loaded, params.add]);
 
   const creditCards = data.cards.filter((c) => c.kind === 'credit');
+  // Kredi formu: toplam geri ödeme = aylık taksit × taksit sayısı, elle değiştirilene kadar kendiliğinden dolar
+  useEffect(() => {
+    if (!loanMode || cat !== 'debt' || repayTouched) return;
+    const n0 = parseNum(amount, lang);
+    const t0 = Number(loanN);
+    setTotalRepay(n0 > 0 && Number.isInteger(t0) && t0 >= 2 ? numText(Math.round(n0 * t0 * 100) / 100, lang) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [amount, loanN, loanMode, cat]);
   // 'Her ay tekrarla' sadece gelirde ve sabit olabilecek giderlerde (kira, fatura, abonelik, eğitim); kredi kendi taksitleriyle gelir
   const canRepeat = !loanMode && (modal === 'income' || FIXED_CATS.includes(cat) || !!editRec);
+  // Geçmiş tarihli yeni gider: 'Ödendi mi?' sorulur (kredi kartıyla, taksitli ya da tekrarlıysa sorulmaz)
+  const askPaid = modal === 'expense' && !edit && !loanMode && !invMode && !repeat && inst <= 1 && date < today() && !(payCard?.kind === 'credit');
+  // İleri tarihli gider ödenecekte bekler; ödeme şekli Öde'ye basınca sorulur. Kartla tekrarlanan (abonelik) kayıtta kart seçimi kalır
+  const futureNoPay = modal === 'expense' && !loanMode && !invMode && !repeat && !editRec && !edit?.virtual && date > today();
+  const hidePay = futureNoPay || (askPaid && !paidNow);
 
   function openEdit(item: Item) {
     // Ödenmiş kredi taksiti değiştirilemez (ödeme yöntemi vb. sonradan değişirse bakiye şaşar)
     if (item.inst && item.paid && LOAN_CATS.includes(item.cat ?? '')) {
-      notify(L('Bu taksit ödendi', 'This installment is paid'), L('Ödenmiş taksit değiştirilemez. Krediyi Cüzdan > Krediler\'den düzenleyebilirsin.', 'A paid installment cannot be changed. Edit the loan in Wallet > Loans.'));
+      const nm = item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag || catLabel(item.cat ?? '', lang);
+      const kind = item.cat === 'debt' && !(item.tag ?? '').includes('·') ? L(' · Kredi', ' · Loan') : '';
+      notify(
+        `${nm}${kind}, ${item.inst.i}/${item.inst.n}`,
+        L(`Taksit ${money(item.amount, data.currency)} · vade ${showDate(item.date)}${item.paidOn ? ` · ${showDate(item.paidOn)}'de ödendi` : ' · ödendi'}.\n\nÖdenmiş taksit değiştirilemez. Krediyi Cüzdan > Krediler'den düzenleyebilirsin.`, `Installment ${money(item.amount, data.currency)} · due ${showDate(item.date)} · paid.\n\nA paid installment cannot be changed. Edit the loan in Wallet > Loans.`)
+      );
       return;
     }
     const rec = item.virtual ? data.recs.find((r) => r.id === item.rid) : undefined;
@@ -347,6 +381,8 @@ export default function Home() {
     setGunTimes(1);
     setCashNow('');
     setInstText('');
+    setPaidNow(true);
+    setRepayTouched(false);
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -441,7 +477,7 @@ export default function Home() {
       const c = cat || 'other';
       const dayNum = Number(date.slice(8, 10));
       if (edit?.nid) await Notifications.cancelScheduledNotificationAsync(edit.nid).catch(() => {});
-      const p = pay && data.cards.some((x) => x.id === pay) ? pay : undefined;
+      const p = pay && data.cards.some((x) => x.id === pay) && !hidePay ? pay : undefined;
       if (loanMode) {
         const total = Number(loanN);
         const at = Number(loanK || '1');
@@ -451,7 +487,7 @@ export default function Home() {
           return;
         }
         if (!isAdvance && !tg) {
-          setErr(isGun ? L('Güne bir ad ver (ör. Kuzenler altın günü)', 'Name the group') : isFinance ? L('Firmayı seç ya da yaz', 'Pick or type the company') : L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
+          setErr(isGun ? L('Güne bir ad ver (ör. İş yeri günü)', 'Name the group') : isFinance ? L('Firmayı seç ya da yaz', 'Pick or type the company') : L('Krediyi aldığın bankayı yaz', 'Enter the lending bank'));
           return;
         }
         const dlv = deliver.trim() ? Number(deliver) : undefined;
@@ -543,13 +579,23 @@ export default function Home() {
           if (!a) return;
           addAssetWithTx(a, { type: 'expense', title: catLabel(c, lang), cat: c, tag: tg || assetLabel(a), amount: n, date, nid, photo: photo || undefined, pay: p });
         } else {
-          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(reconMark ? { recon: true } : {}) });
+          addTx({ type: modal, title: catLabel(c, lang), cat: c, tag: tg, amount: n, date, nid, photo: photo || undefined, pay: p, ...(reconMark ? { recon: true } : {}), ...(askPaid && !paidNow ? { paid: false } : {}) });
           setReconMark(false);
         }
       }
       if (!edit) track('entry_added', { type: modal });
-      const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
-      if (k !== undefined) setOff(k);
+      const ym = date.slice(0, 7);
+      const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === ym);
+      if (k !== undefined && !(k === -1 && hidePrev && !data.txs.some((x) => x.date.startsWith(ym)))) setOff(k);
+      // Kısa bildirim: hangi kaleme ve (başka aysa) hangi aya yazıldı; kalemin grup kutusu açık gelir
+      if (!edit) {
+        const where = c === 'other' && modal === 'expense' ? L("Diğer'e yazıldı", 'Saved under Other') : L(`${catLabel(c, lang)} kaydedildi`, `${catLabel(c, lang)} saved`);
+        const away = ym !== target && k === undefined ? L(` · ${monthName(ym)} ${ym.slice(0, 4)} ayında`, ` · in ${monthName(ym)} ${ym.slice(0, 4)}`) : '';
+        setToast(`✓ ${where}${away}`);
+        setFlash({ id: `grp-${modal}-${c}`, cat: c, type: modal });
+        setTimeout(() => setToast(''), 3500);
+        setTimeout(() => setFlash(null), 6000);
+      }
       close();
     } catch (e) {
       setErr(String(e));
@@ -613,6 +659,40 @@ export default function Home() {
       if (item.rid) stopRepeat(item.rid);
       return;
     }
+    // Öneri bütçesi: silinirse otomatik öneri hemen geri ekliyordu; kayıt kalır, bu ay için gizlenir
+    if (item.fromPlan) {
+      confirmAction({
+        title: L(`${catLabel(item.cat, lang)} bütçesi bu ay kaldırılsın mı?`, `Remove the ${catLabel(item.cat, lang)} budget this month?`),
+        message: L('Harcamaların silinmez. Geri getirmek için bütçeyi ↻ ile yeniden uygula.', 'Your spending stays. Use ↻ to apply the budget again.'),
+        yes: L('Kaldır', 'Remove'),
+        no: L('Vazgeç', 'Cancel'),
+        onYes: () => updateTx(item.id, { planHidden: true }),
+      });
+      return;
+    }
+    // Tekrarlanan kaydın bu ayki kaydı: sadece bu ay mı, gelecek aylar da mı?
+    const liveRec = item.rid ? data.recs.find((r) => r.id === item.rid) : undefined;
+    if (liveRec && !item.inst) {
+      confirmAction({
+        title: L('Her ay tekrarlanan kayıt', 'Repeating entry'),
+        message: `${item.tag || catLabel(item.cat ?? '', lang)} · ${money(item.amount, data.currency)}`,
+        yes: L('Gelecek ayları da durdur', 'Stop future months too'),
+        no: L('Vazgeç', 'Cancel'),
+        onNo: {
+          text: L('Sadece bu ayı sil', 'Delete this month only'),
+          run: () => {
+            deleteReceipt(item.photo);
+            removeTx(item.id);
+          },
+        },
+        onYes: () => {
+          deleteReceipt(item.photo);
+          removeTx(item.id);
+          removeRec(liveRec.id);
+        },
+      });
+      return;
+    }
     if (item.nid) {
       try {
         await Notifications.cancelScheduledNotificationAsync(item.nid);
@@ -660,7 +740,7 @@ export default function Home() {
 
   // Onay sorarak silme (taksit ve yatırım giderinde remove kendi sorusunu sorar)
   function askRemove(item: Item) {
-    if (item.inst || item.assetId || item.virtual) return void remove(item);
+    if (item.inst || item.assetId || item.virtual || item.fromPlan || (item.rid && data.recs.some((r) => r.id === item.rid))) return void remove(item);
     confirmAction({
       title: L('Kayıt silinsin mi?', 'Delete this entry?'),
       message: `${item.tag || catLabel(item.cat ?? '', lang)} · ${money(item.amount, data.currency)}`,
@@ -672,7 +752,7 @@ export default function Home() {
 
   function num(n: number) {
     try {
-      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(n);
+      return new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(n);
     } catch {
       return String(Math.round(n));
     }
@@ -807,6 +887,8 @@ export default function Home() {
   const [startOpen, setStartOpen] = useState(false);
   const [balIn, setBalIn] = useState<Record<string, string>>({});
   const [diffInfo, setDiffInfo] = useState<null | { diff: number }>(null);
+  // 'X fark' dökümü: hesaplardaki para ile Harcanabilir neden tutmuyor
+  const [gapInfo, setGapInfo] = useState<null | { accounts: number; pend: number; exp: number; after: number; left: number; diff: number }>(null);
   const [reconMark, setReconMark] = useState(false); // fark penceresinden açılan kayıt sonraki mutabakata katılmasın
   // Referans andan beri hesaba giren/çıkan para (kredi kartıyla yapılan harcama hesabı etkilemez)
   function flowSince(ts0: number) {
@@ -815,7 +897,7 @@ export default function Home() {
     for (const x of data.txs) {
       if (x.recon || x.fromPlan || x.cat === OPENING_CAT || x.oldDebtOf || (x.date > t && !x.paid)) continue;
       if (x.pay && creditIds.has(x.pay)) continue;
-      const sched = !!(x.inst || x.rid);
+      const sched = !!(x.inst || x.rid) || x.paid === false || x.paidTs !== undefined;
       const counted = sched ? !!x.paid && ((x.paidTs ?? x.ts ?? 0) > ts0) : (x.ts ?? 0) > ts0;
       if (counted) net += x.type === 'income' ? x.amount : -x.amount;
     }
@@ -874,23 +956,29 @@ export default function Home() {
     const isInc = head.type === 'income';
     const list = (isInc ? incItems : expItems).filter((x) => x.cat === head.cat && !x.fromPlan && !isPending(x)).sort((a, b) => (a.date < b.date ? 1 : -1));
     const total = list.reduce((n, x) => n + x.amount, 0);
-    const open = !!openGroups[head.id];
+    // Yeni eklenen kayıt bu gruptaysa kutu birkaç saniye açık gelir
+    const flashOn = flash?.id === head.id;
+    const open = openGroups[head.id] ?? flashOn;
+    const newest = flashOn ? list.reduce<Item | undefined>((m, x) => (!m || (x.ts ?? 0) > (m.ts ?? 0) ? x : m), undefined) : undefined;
+    // Gelirin %30'undan büyük gider grup içinde de görünsün
+    const isBig = (x: Item) => !isInc && income > 0 && x.amount > income * 0.3;
+    const anyBig = list.some(isBig);
     return (
-      <TouchableOpacity key={head.id} activeOpacity={0.7} onPress={() => setOpenGroups({ ...openGroups, [head.id]: !open })} style={[s.cItem, { borderLeftColor: catColor(head.cat) }]}>
+      <TouchableOpacity key={head.id} activeOpacity={0.7} onPress={() => setOpenGroups({ ...openGroups, [head.id]: !open })} style={[s.cItem, { borderLeftColor: anyBig ? '#d35400' : catColor(head.cat) }, anyBig && s.cBig]}>
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
             {head.cat ? catLabel(head.cat, lang) : head.title} <Text style={s.subsCount}>({list.length})</Text>
           </Text>
           <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : PAID_GREY }]}>{isInc ? '' : '✓ '}{moneyShort(total, data.currency)}</Text>
         </View>
-        <Text style={s.cMeta}>{open ? L('▾ kapat', '▾ hide') : L('▸ dokun, aç', '▸ tap to open')}</Text>
+        <Text style={s.grpMeta}>{open ? L('▾ kapat', '▾ hide') : L(`▸ ${list.length} kayıt · dokun, aç`, `▸ ${list.length} entries · tap to open`)}</Text>
         {open
           ? list.map((x) => (
-              <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
-                <Text style={s.subsName} numberOfLines={1}>
+              <TouchableOpacity key={x.id} style={[s.subsRow, newest?.id === x.id && s.flashRow]} onPress={() => openEdit(x)} activeOpacity={0.6}>
+                <Text style={[s.subsName, isBig(x) && { color: '#d35400', fontWeight: '700' }]} numberOfLines={1}>
                   {x.tag || catLabel(x.cat ?? '', lang)} · {x.date.slice(8)}.{x.date.slice(5, 7)}
                 </Text>
-                <Text style={s.subsAmt}>{num(x.amount)}</Text>
+                <Text style={[s.subsAmt, isBig(x) && { color: '#d35400' }]}>{num(x.amount)}</Text>
                 <Text style={s.editMark}>✎</Text>
                 <TouchableOpacity onPress={() => askRemove(x)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                   <Text style={[s.cX, { paddingLeft: 10 }]}>×</Text>
@@ -924,7 +1012,7 @@ export default function Home() {
           </Text>
           <Text style={[s.cAmt, { color: PAID_GREY }]}>✓ {moneyShort(total, data.currency)}</Text>
         </View>
-        <Text style={s.cMeta}>{payCardsOpen ? L('▾ kapat', '▾ hide') : L('▸ dokun, aç', '▸ tap to open')}</Text>
+        <Text style={s.grpMeta}>{payCardsOpen ? L('▾ kapat', '▾ hide') : L(`▸ ${byCard.length} kart · dokun, aç`, `▸ ${byCard.length} cards · tap to open`)}</Text>
         {payCardsOpen ? (
         <View style={{ marginTop: 3 }}>
           {byCard.map((g) => {
@@ -981,11 +1069,14 @@ export default function Home() {
           {list.slice(0, 5).map((x) => (
             <TouchableOpacity key={x.id} style={s.subsRow} onPress={() => openEdit(x)} activeOpacity={0.6}>
               <Text style={s.subsName} numberOfLines={1}>
-                {x.pay ? '💳 ' : ''}
+                {x.pay ? payIcon(x.pay) + ' ' : ''}
                 {x.tag || catLabel('subs', lang)}
               </Text>
               <Text style={s.subsAmt}>{num(x.amount)}</Text>
               <Text style={s.editMark}>✎</Text>
+              <TouchableOpacity onPress={() => remove(x)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel={L('Sil', 'Delete')}>
+                <Text style={[s.cX, { paddingLeft: 8 }]}>×</Text>
+              </TouchableOpacity>
             </TouchableOpacity>
           ))}
           {list.length > 5 ? (
@@ -997,6 +1088,13 @@ export default function Home() {
       </View>
     );
   }
+
+  // Ödeme simgesi: banka hesabında 🏦, kredi kartında 💳
+  function payIcon(id?: string) {
+    const c = id ? data.cards.find((x) => x.id === id) : undefined;
+    return c ? (c.kind === 'credit' ? '💳' : '🏦') : '';
+  }
+  const isRepeating = (x: Item) => !!x.virtual || (!!x.rid && data.recs.some((r) => r.id === x.rid));
 
   function card(item: Item) {
     if (item.id === 'group-subs') return subsCard();
@@ -1010,7 +1108,6 @@ export default function Home() {
     const total = isInc ? income : expense;
     const sharePct = total > 0 ? (item.amount / total) * 100 : 0;
     const share = sharePct > 0 && sharePct < 1 ? '<1' : String(Math.round(sharePct));
-    const icon = item.virtual ? '🔁 ' : '';
     const pend = isPending(item);
     const late = pend ? Math.round((Date.parse(tdy + 'T12:00:00') - Date.parse(item.date + 'T12:00:00')) / 86400000) : 0;
     // Kart ekstresinde faiz işliyorsa bugüne kadarki tahmini faiz
@@ -1030,6 +1127,19 @@ export default function Home() {
             : `${item.date.slice(8)}.${item.date.slice(5, 7)}`
         : `${item.date.slice(8)}.${item.date.slice(5, 7)}`;
     const isLate = pend && (late > 0 || !!(item.cardDue && item.late));
+    const payButtons =
+      pend && canPayNow(item) ? (
+        <>
+          <TouchableOpacity style={s.payBtn} onPress={() => (isInc ? markPaid(item) : openPay(item))} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+            <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
+          </TouchableOpacity>
+          {!isInc && !item.virtual ? (
+            <TouchableOpacity style={s.deferBtn} onPress={() => defer(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+              <Text style={s.deferBtnT}>{L('Ertele', 'Defer')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </>
+      ) : null;
     // Tek kutu, iki ince satır: üstte ad ve tutar; altta tarih, işaretler ve (ödenecekse) Öde / Ertele
     return (
       <TouchableOpacity
@@ -1039,9 +1149,9 @@ export default function Home() {
         style={[s.cItem, { borderLeftColor: big ? '#d35400' : color }, big && s.cBig, pend && s.cPend, isLate && s.cLate]}
       >
         <View style={s.cHead}>
-          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>
+          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={2}>
             {/* Kart ödemesi, kredi ve finansmanda banka / firma adı yeter (dar sütunda kategori adı yer kaplıyor) */}
-            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
+            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.cat === 'gun' ? `${catLabel('gun', lang)} · ${item.tag}` : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
             {item.tag && item.cat !== 'card_old' && !LOAN_CATS.includes(item.cat ?? '') ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
           {/* Renk: gelir yeşil; giderde ödenen soluk gri ✓, ödenecek lacivert, sadece gecikmiş kırmızı */}
@@ -1051,34 +1161,28 @@ export default function Home() {
           </Text>
         </View>
         {isLate ? (
-          <Text style={s.lateTag} numberOfLines={1}>
-            ⚠ {item.cardDue ? L('Gecikti', 'Late') : dateLabel}
-          </Text>
+          // Gecikmiş kart ekstresinde Öde / Ertele etiketin yanında; alttaki satırda faiz tutarı tam görünür
+          <View style={[s.cLine, { marginTop: 3 }]}>
+            <Text style={s.lateTag} numberOfLines={1}>
+              ⚠ {item.cardDue ? L('Gecikti', 'Late') : dateLabel}
+            </Text>
+            <View style={{ flex: 1 }} />
+            {item.cardDue ? payButtons : null}
+          </View>
         ) : null}
         <View style={s.cLine}>
-          <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={1}>
+          <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={2}>
             {isLate && !item.cardDue ? '' : dateLabel}
             {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
             {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
             {!pend ? ` · ${fmtPct(share)}` : ''}
-            {icon ? ' ' + icon.trim() : ''}
-            {item.pay ? ' 💳' : ''}
+            {item.pay ? ' ' + payIcon(item.pay) : ''}
             {item.inst ? `${isLate && !item.cardDue ? '' : ' · '}${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
           </Text>
+          {isRepeating(item) ? <Text style={s.recTag}>{L('🔁 her ay', '🔁 monthly')}</Text> : null}
           {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
-          {pend && canPayNow(item) ? (
-            <>
-              <TouchableOpacity style={s.payBtn} onPress={() => (isInc ? markPaid(item) : openPay(item))} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
-                <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
-              </TouchableOpacity>
-              {!isInc && !item.virtual ? (
-                <TouchableOpacity style={s.deferBtn} onPress={() => defer(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
-                  <Text style={s.deferBtnT}>{L('Ertele', 'Defer')}</Text>
-                </TouchableOpacity>
-              ) : null}
-            </>
-          ) : null}
+          {!isLate || !item.cardDue ? payButtons : null}
           {item.cardDue ? null : (
             <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Text style={s.cX}>×</Text>
@@ -1088,7 +1192,6 @@ export default function Home() {
       </TouchableOpacity>
     );
   }
-
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
@@ -1181,6 +1284,25 @@ export default function Home() {
                   ) : null}
                 </TouchableOpacity>
               ) : null}
+              {debits.length && off === 0
+                ? (() => {
+                    // Hesaplardaki para, her şey ödenip beklenen gelirler gelince Harcanabilir'e eşit olmalı; değilse eksik kayıt var
+                    const after = cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) + pendIncSum;
+                    const diff = Math.round(after - left);
+                    const ok = Math.abs(diff) < 100;
+                    const pendSum = pendExp.reduce((n, x) => n + x.amount, 0);
+                    return (
+                      <TouchableOpacity style={s.cashBox} onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left, diff }))} activeOpacity={0.7}>
+                        <Text style={s.cashBoxT} numberOfLines={1}>
+                          🏦 {L('Hesaplarda', 'Accounts')} <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
+                        </Text>
+                        <Text style={[s.cashBoxS, !ok && { color: '#FFD60A' }]} numberOfLines={1}>
+                          {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('Harcanabilir ile tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })()
+                : null}
             </View>
             <View style={s.half}>
               <Text style={s.label}>{t('home.expenses')}</Text>
@@ -1189,24 +1311,6 @@ export default function Home() {
               <Text style={s.smallAmt} numberOfLines={1}>
                 {num(expense - pendExpThis)} · <Text style={pendExpThis > 0 ? { color: '#FFD60A' } : undefined}>{num(pendExpThis)}</Text>
               </Text>
-              {debits.length && off === 0
-                ? (() => {
-                    // Hesaplardaki para, her şey ödenip beklenen gelirler gelince Harcanabilir'e eşit olmalı; değilse eksik kayıt var
-                    const after = cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) + pendIncSum;
-                    const diff = Math.round(after - left);
-                    const ok = Math.abs(diff) < 100;
-                    return (
-                      <TouchableOpacity style={s.cashBox} onPress={openBalances} activeOpacity={0.7}>
-                        <Text style={s.cashBoxT} numberOfLines={1}>
-                          🏦 {L('Hesaplarda', 'Accounts')} <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
-                        </Text>
-                        <Text style={[s.cashBoxS, !ok && { color: '#FFD60A' }]} numberOfLines={1}>
-                          {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('Harcanabilir ile tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark · kontrol et`, `${num(Math.abs(diff))} off · check`)}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })()
-                : null}
 
             </View>
           </View>
@@ -1221,7 +1325,7 @@ export default function Home() {
           const dues = cs.filter((x) => x.st.toPay > 0 || x.st.carryLeft > 0 || x.st.openPeriod > 0).map((x) => (x.st.toPay > 0 ? x.st.due : x.st.nextCut)).sort();
           return (
             <TouchableOpacity style={s.cardLine} onPress={() => router.navigate('/cards')}>
-              <Text style={s.cardLineText} numberOfLines={1}>
+              <Text style={s.cardLineText} numberOfLines={2}>
                 💳 {L('Kart borcu', 'Card debt')} <Text style={{ fontWeight: '800' }}>{moneyShort(used, data.currency)}</Text>
                 {carry > 0 ? <Text style={{ color: '#c0392b', fontWeight: '700' }}>{L(` · faiz işleyen ${moneyShort(carry, data.currency)}`, ` · ${moneyShort(carry, data.currency)} accruing`)}</Text> : null}
                 {dues[0] ? L(` · ${showDate(dues[0]).slice(0, 5)}`, ` · ${showDate(dues[0]).slice(0, 5)}`) : ''}
@@ -1312,7 +1416,7 @@ export default function Home() {
             {debits.map((c) => (
               <View key={c.id} style={[s.row, { alignItems: 'center', marginTop: 10 }]}>
                 <Text style={[s.fieldLabel, { flex: 1, marginTop: 0 }]}>{cardLabel(c, data.cards, lang)}</Text>
-                <TextInput style={[s.input, { flex: 1, marginTop: 0 }]} value={balIn[c.id] ?? ''} onChangeText={(v) => setBalIn({ ...balIn, [c.id]: v })} keyboardType="decimal-pad" />
+                <TextInput style={[s.input, { flex: 1, marginTop: 0 }]} value={balIn[c.id] ?? ''} onChangeText={(v) => setBalIn({ ...balIn, [c.id]: v })} keyboardType="decimal-pad" selectTextOnFocus />
               </View>
             ))}
             <View style={[s.row, { marginTop: 16 }]}>
@@ -1372,6 +1476,39 @@ export default function Home() {
         </View>
       </Modal>
 
+      {/* Hesaplar ile Harcanabilir farkının dökümü */}
+      <Modal visible={gapInfo !== null} transparent animationType="fade" onRequestClose={() => setGapInfo(null)}>
+        <View style={s.payBackdrop}>
+          <View style={s.payPop}>
+            {gapInfo ? (
+              <>
+                <Text style={s.sheetTitle}>{L(`${num(Math.abs(gapInfo.diff))} fark neden var?`, `Why ${num(Math.abs(gapInfo.diff))} off?`)}</Text>
+                <Text style={s.note}>
+                  {L(
+                    `Hesaplar ${num(gapInfo.accounts)} − ödenecek ${num(gapInfo.pend)} + beklenen ${num(gapInfo.exp)} = ${num(gapInfo.after)}\nHarcanabilir ${num(gapInfo.left)}\nFark ${num(Math.abs(gapInfo.diff))}`,
+                    `Accounts ${num(gapInfo.accounts)} − to pay ${num(gapInfo.pend)} + expected ${num(gapInfo.exp)} = ${num(gapInfo.after)}\nSpendable ${num(gapInfo.left)}\nDifference ${num(Math.abs(gapInfo.diff))}`
+                  )}
+                </Text>
+                <Text style={s.note}>
+                  {L(
+                    'Genelde nakit gelir/giderden ya da hesabı seçilmemiş kayıtlardan olur: o kayıtlar Harcanabilir\'i değiştirir ama banka bakiyesini değiştirmez. Kayıtlarda hesap seçimini kontrol et ya da bakiyeleri bankadakiyle güncelle.',
+                    'Usually from cash entries or entries without an account: they change Spendable but not the bank balance. Check the accounts on your entries or update balances.'
+                  )}
+                </Text>
+                <View style={[s.row, { marginTop: 16 }]}>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6' }]} onPress={() => setGapInfo(null)}>
+                    <Text style={[s.btnText, { color: '#5b6785' }]}>{L('Kapat', 'Close')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={() => { setGapInfo(null); openBalances(); }}>
+                    <Text style={[s.btnText, { color: 'white' }]}>{L('Bakiyeleri güncelle', 'Update balances')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
       {/* Ödeme penceresi */}
       <Modal visible={payItem !== null} transparent animationType="fade" onRequestClose={() => setPayItem(null)}>
         <KeyboardAvoidingView style={s.payBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -1388,7 +1525,7 @@ export default function Home() {
                 {payItem.cardDue ? (
                   <>
                     <Text style={s.fieldLabel}>{L('Ödediğin tutar (kısmi olabilir)', 'Amount paid (can be partial)')}</Text>
-                    <TextInput style={s.input} value={payAmt} onChangeText={setPayAmt} keyboardType="decimal-pad" />
+                    <TextInput style={s.input} value={payAmt} onChangeText={setPayAmt} keyboardType="decimal-pad" selectTextOnFocus />
                     <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
                   </>
                 ) : null}
@@ -1426,7 +1563,7 @@ export default function Home() {
       <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={discard}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
                 <Text style={[s.sheetTitle, { flex: 1 }]}>
                   {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
@@ -1441,7 +1578,11 @@ export default function Home() {
               {dedicated ? null : modal === 'income' ? (
                 <View style={s.chips}>
                   {INCOME_CATS.filter((c) => c.key !== OPENING_CAT || cat === OPENING_CAT).map((c) => (
-                    <TouchableOpacity key={c.key} style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]} onPress={() => setCat(c.key)}>
+                    <TouchableOpacity key={c.key} style={[s.chip, cat === c.key && { backgroundColor: catColor(c.key) }]} onPress={() => {
+                      setCat(c.key);
+                      // Maaş ve kira geliri neredeyse hep her ay tekrarlanır
+                      if (!edit && cat !== c.key && (c.key === 'salary' || c.key === 'rent_in')) setRepeat(true);
+                    }}>
                       <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
                     </TouchableOpacity>
                   ))}
@@ -1480,8 +1621,8 @@ export default function Home() {
                               onPress={() => {
                                 // Seçili türe tekrar basınca ana kaleme döner
                                 setCat(on ? mainGroup.key : k);
-                                // Abonelik ve BES katkısı neredeyse hep her ay tekrarlanır
-                                if (!edit && !on && (k === 'subs' || k === 'bes')) {
+                                // Abonelik, BES katkısı ve kira neredeyse hep her ay tekrarlanır
+                                if (!edit && !on && (k === 'subs' || k === 'bes' || k === 'housing')) {
                                   setRepeat(true);
                                   setInst(1);
                                 }
@@ -1497,23 +1638,8 @@ export default function Home() {
                 </>
               )}
 
-              <Text style={s.fieldLabel}>
-                {dedicated ? (isGun ? (gunTimes > 1 && !gunUnit ? L('Bir ödemede senin payın', 'Your share per payment') : L('Bir kişinin aylık payı', 'Monthly share per person')) : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
-              </Text>
-              <View style={s.amountBox}>
-                <Text style={s.amountSym}>{money(0, data.currency).replace(/[0-9.,\s\u00a0-]/g, '')}</Text>
-                <TextInput
-                  style={s.amountInput}
-                  placeholder="0"
-                  placeholderTextColor="#b3bccf"
-                  keyboardType="decimal-pad"
-                  value={amount}
-                  onChangeText={setAmount}
-                  autoFocus={!edit && dedicated}
-                />
-              </View>
-
               {invMode ? (
+                // Yatırım: önce ne alındığı (varlık), altında tutar ve miktar yan yana
                 <View style={s.loanBox}>
                   <Text style={s.loanHint}>{L('Ne aldın? Yatırım ekranına da eklenir; orada değeri ve kâr/zararı izlenir.', 'What did you buy? It is also added to the Investments tab.')}</Text>
                   <View style={s.chips}>
@@ -1534,76 +1660,18 @@ export default function Home() {
                         );
                       })}
                     </View>
-                  ) : (
-                    <>
-                      <Text style={s.fieldLabel}>{isMoney(invKind) ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Ne aldın', 'What')}</Text>
-                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={invName} onChangeText={setInvName} placeholder={isMoney(invKind) ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu', 'e.g. ticker, fund')} maxLength={30} />
-                    </>
-                  )}
-                  {isMoney(invKind) ? (
-                    invKind === 'deposit' ? (
-                      <>
-                        <Text style={s.fieldLabel}>{L('Yıllık net faiz % (isteğe bağlı)', 'Yearly net rate % (optional)')}</Text>
-                        <TextInput style={s.input} value={invRate} onChangeText={setInvRate} keyboardType="decimal-pad" maxLength={6} />
-                      </>
-                    ) : null
-                  ) : (
-                    <>
-                      <Text style={s.fieldLabel}>{invKind === 'gold' ? L('Kaç adet / gram', 'How many') : L('Miktar', 'Quantity')}</Text>
-                      <TextInput style={s.input} value={invQty} onChangeText={setInvQty} keyboardType="decimal-pad" />
-                      {(() => {
-                        const n = parseNum(amount, lang);
-                        const q = parseNum(invQty, lang);
-                        return n > 0 && q > 0 ? <Text style={s.note}>{L(`1 adet: ${money(n / q, data.currency)}`, `Per unit: ${money(n / q, data.currency)}`)}</Text> : null;
-                      })()}
-                    </>
-                  )}
+                  ) : null}
                 </View>
               ) : null}
-
-
-
-              {loanMode ? (
-                <View style={s.loanBox}>
-                  <Text style={s.loanHint}>
-                    {isGun
-                      ? L('Yukarıya bir ödemedeki payını yaz; ayda birden fazla ödeniyorsa aşağıdan seç. Sıran olmayan aylarda bu tutar sabit gider olur; sıran gelince diğerlerinin payı ((kişi − 1) × tutar) gelir olarak yazılır. Tur bitince yeniden başlıyorsa tur sayısını yaz.', 'Enter your share per payment. Paid twice a month? Pick it below; it is tracked as one monthly total. On your turn the others\' shares are added as income.')
-                      : isFinance
-                      ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
-                      : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir.', 'Enter the monthly installment above. Remaining installments are added every month automatically.')}
-                  </Text>
-                  {isAdvance ? (
-                    <>
-                      <Text style={s.fieldLabel}>{L('Hangi kredi kartından?', 'From which credit card?')}</Text>
-                      {creditCards.length ? (
-                        <View style={s.chips}>
-                          {creditCards.map((c) => (
-                            <TouchableOpacity key={c.id} style={[s.chip, pay === c.id && s.chipOn]} onPress={() => setPay(c.id)}>
-                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{cardLabel(c, data.cards, lang)}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                      ) : (
-                        <Text style={s.note}>{L('Önce Kartlar sekmesinden kredi kartını ekle.', 'Add the credit card in the Cards tab first.')}</Text>
-                      )}
-                      <Text style={s.fieldLabel}>{L('Çekilen nakit (yeni çektiysen)', 'Cash received (if just taken)')}</Text>
-                      <TextInput style={s.input} value={advCash} onChangeText={setAdvCash} keyboardType="decimal-pad" />
-                      <Text style={s.note}>
-                        {L('Çekilen para gelir olarak yazılır. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as income. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
-                      </Text>
-                    </>
-                  ) : (
-                    isGun ? (
-                      <>
-                        <Text style={s.fieldLabel}>{L('Günün adı', 'Group name')}</Text>
-                        <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. Kuzenler altın günü', 'e.g. Office paluwagan')} maxLength={30} />
-                        <Text style={s.fieldLabel}>{L('Ne ile dönüyor', 'Paid in')}</Text>
+              {loanMode && isGun ? <View>{(
+                <>
+                        <Text style={s.fieldLabel}>{L('Gün neyle yapılıyor?', 'Paid in')}</Text>
                         <View style={s.chips}>
                           {[
                             { k: '', t: L('Para', 'Cash') },
-                            { k: 'quarter', t: L('Çeyrek altın', 'Quarter gold') },
-                            { k: 'half', t: L('Yarım altın', 'Half gold') },
-                            { k: 'gram', t: L('Gram altın', 'Gram gold') },
+                            { k: 'quarter', t: L('Çeyrek', 'Quarter gold') },
+                            { k: 'half', t: L('Yarım', 'Half gold') },
+                            { k: 'gram', t: L('Gram', 'Gram gold') },
                           ].map((o) => (
                             <TouchableOpacity
                               key={o.k}
@@ -1624,7 +1692,7 @@ export default function Home() {
                         </View>
                         {gunUnit ? (
                           <>
-                            <Text style={s.fieldLabel}>{L('Ayda kaç adet', 'How many per month')}</Text>
+                            <Text style={s.fieldLabel}>{gunUnit === 'gram' ? L('Ayda kaç gram', 'Grams per month') : L('Ayda kaç adet', 'How many per month')}</Text>
                             <TextInput
                               style={s.input}
                               value={gunQty}
@@ -1635,9 +1703,9 @@ export default function Home() {
                                 const q = parseNum(v, lang);
                                 if (unit && q > 0) setAmount(numText(Math.round(unit * q), lang));
                               }}
-                              keyboardType="decimal-pad"
+                              keyboardType="decimal-pad" selectTextOnFocus
                             />
-                            <Text style={s.note}>{L('Tutar güncel altın fiyatından hesaplandı; her ay aynı tutar yazılır, gerekirse o ayın kaydından düzeltirsin.', 'Amount uses today’s gold price; edit a month’s entry if needed.')}</Text>
+                            <Text style={s.note}>{L('Tutar bugünkü altın fiyatından hesaplanıp aşağıya yazıldı; istersen değiştir. Her ay aynı tutar yazılır, gerekirse o ayın kaydından düzeltirsin.', 'Amount below uses today’s gold price; you can change it.')}</Text>
                           </>
                         ) : (
                           <>
@@ -1660,14 +1728,103 @@ export default function Home() {
                             ) : null}
                           </>
                         )}
+                </>
+              )}</View> : null}
+              <Text style={s.fieldLabel}>
+                {dedicated ? (isGun ? (gunUnit ? L('Aylık tutar (bugünkü fiyatla)', 'Monthly amount (today’s price)') : gunTimes > 1 ? L('Bir ödemede senin payın', 'Your share per payment') : L('Bir kişinin aylık payı', 'Monthly share per person')) : L('Aylık taksit tutarı', 'Monthly installment')) : t('form.amount')}
+              </Text>
+              <View style={invMode && !isMoney(invKind) ? { flexDirection: 'row', gap: 8, alignItems: 'flex-end' } : undefined}>
+              <View style={[s.amountBox, invMode && !isMoney(invKind) && { flex: 1.4 }]}>
+                <Text style={s.amountSym}>{money(0, data.currency).replace(/[0-9.,\s\u00a0-]/g, '')}</Text>
+                <TextInput
+                  style={s.amountInput}
+                  placeholder="0"
+                  placeholderTextColor="#b3bccf"
+                  keyboardType="decimal-pad" selectTextOnFocus
+                  value={amount}
+                  onChangeText={setAmount}
+                  autoFocus={!edit && dedicated}
+                />
+              </View>
+              {invMode && !isMoney(invKind) ? (
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.fieldLabel, { marginTop: 0 }]}>{invKind === 'gold' ? (invCode === 'gram' || invCode === 'gram22' || !invCode ? L('Kaç gram', 'Grams') : L('Kaç adet', 'How many')) : L('Miktar', 'Quantity')}</Text>
+                  <TextInput style={[s.input, { marginTop: 6, paddingVertical: 14 }]} value={invQty} onChangeText={setInvQty} keyboardType="decimal-pad" selectTextOnFocus />
+                </View>
+              ) : null}
+              </View>
+
+              {invMode ? (
+                <View>
+                  {isLive(invKind) ? null : (
+                    <>
+                      <Text style={s.fieldLabel}>{isMoney(invKind) ? L('Nerede (isteğe bağlı)', 'Where (optional)') : L('Ne aldın', 'What')}</Text>
+                      <TextInput placeholderTextColor="#aab3c5" style={s.input} value={invName} onChangeText={setInvName} placeholder={isMoney(invKind) ? L('ör. Garanti, kumbara', 'e.g. bank name') : L('ör. THYAO, fon kodu', 'e.g. ticker, fund')} maxLength={30} />
+                    </>
+                  )}
+                  {isMoney(invKind) ? (
+                    invKind === 'deposit' ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Yıllık net faiz % (isteğe bağlı)', 'Yearly net rate % (optional)')}</Text>
+                        <TextInput style={s.input} value={invRate} onChangeText={setInvRate} keyboardType="decimal-pad" selectTextOnFocus maxLength={6} />
+                      </>
+                    ) : null
+                  ) : (
+                    <>
+                      {(() => {
+                        const n = parseNum(amount, lang);
+                        const q = parseNum(invQty, lang);
+                        return n > 0 && q > 0 ? <Text style={s.note}>{L(`1 adet: ${money(n / q, data.currency)}`, `Per unit: ${money(n / q, data.currency)}`)}</Text> : null;
+                      })()}
+                    </>
+                  )}
+                </View>
+              ) : null}
+
+
+
+              {loanMode ? (
+                <View style={s.loanBox}>
+                  <Text style={s.loanHint}>
+                    {isGun
+                      ? L('Sıran olmayan aylarda bu tutar sabit gider olur; sıran gelince diğerlerinin payı ((kişi − 1) × tutar) gelir olarak yazılır. Tur bitince yeniden başlıyorsa tur sayısını yaz.', 'Enter your share per payment. Paid twice a month? Pick it below; it is tracked as one monthly total. On your turn the others\' shares are added as income.')
+                      : isFinance
+                      ? L('Yukarıya aylık taksiti yaz. Taksitler teslimden önce de sonra da her ay sabit gider sayılır, çünkü para her ay cebinden çıkıyor. Organizasyon ücreti bir kez masraf olarak yazılır.', 'Enter the monthly installment above. Installments count as a fixed expense every month, before and after delivery. The organisation fee is recorded once.')
+                      : L('Yukarıya aylık taksit tutarını yaz. Kalan taksitler her ay otomatik gider olarak gelir.', 'Enter the monthly installment above. Remaining installments are added every month automatically.')}
+                  </Text>
+                  {isAdvance ? (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Hangi kredi kartından?', 'From which credit card?')}</Text>
+                      {creditCards.length ? (
+                        <View style={s.chips}>
+                          {creditCards.map((c) => (
+                            <TouchableOpacity key={c.id} style={[s.chip, pay === c.id && s.chipOn]} onPress={() => setPay(c.id)}>
+                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{cardLabel(c, data.cards, lang)}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      ) : (
+                        <Text style={s.note}>{L('Önce Kartlar sekmesinden kredi kartını ekle.', 'Add the credit card in the Cards tab first.')}</Text>
+                      )}
+                      <Text style={s.fieldLabel}>{L('Çekilen nakit (yeni çektiysen)', 'Cash received (if just taken)')}</Text>
+                      <TextInput style={s.input} value={advCash} onChangeText={setAdvCash} keyboardType="decimal-pad" selectTextOnFocus />
+                      <Text style={s.note}>
+                        {L('Çekilen para gelir olarak yazılır. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as income. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
+                      </Text>
+                    </>
+                  ) : (
+                    isGun ? (
+                      <>
+                        <Text style={s.fieldLabel}>{L('Günün adı', 'Group name')}</Text>
+                        <TextInput placeholderTextColor="#aab3c5" style={s.input} value={tag} onChangeText={setTag} placeholder={L('ör. İş yeri günü', 'e.g. Office paluwagan')} maxLength={30} />
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Senin sıran (kaçıncı)', 'Your turn (#)')}</Text>
-                            <TextInput style={s.input} value={gunTurn} onChangeText={setGunTurn} keyboardType="number-pad" maxLength={3} />
+                            <TextInput style={s.input} value={gunTurn} onChangeText={setGunTurn} keyboardType="number-pad" selectTextOnFocus maxLength={3} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Kaç tur dönecek', 'Rounds')}</Text>
-                            <TextInput style={s.input} value={gunRounds} onChangeText={setGunRounds} keyboardType="number-pad" maxLength={2} />
+                            <TextInput style={s.input} value={gunRounds} onChangeText={setGunRounds} keyboardType="number-pad" selectTextOnFocus maxLength={2} />
                           </View>
                         </View>
                       </>
@@ -1685,15 +1842,15 @@ export default function Home() {
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Kaçıncı taksitte teslim', 'Delivery at installment')}</Text>
-                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={deliver} onChangeText={setDeliver} keyboardType="number-pad" placeholder={L('bilmiyorsan boş', 'blank if unknown')} maxLength={3} />
+                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={deliver} onChangeText={setDeliver} keyboardType="number-pad" selectTextOnFocus placeholder={L('bilmiyorsan boş', 'blank if unknown')} maxLength={3} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Organizasyon ücreti', 'Organisation fee')}</Text>
-                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" placeholder={L('yeni katıldıysan', 'if just joined')} />
+                            <TextInput placeholderTextColor="#aab3c5" style={s.input} value={orgFee} onChangeText={setOrgFee} keyboardType="decimal-pad" selectTextOnFocus placeholder={L('yeni katıldıysan', 'if just joined')} />
                           </View>
                         </View>
                         <Text style={s.fieldLabel}>{L('Finansman tutarı (isteğe bağlı)', 'Financing amount (optional)')}</Text>
-                        <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" />
+                        <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" selectTextOnFocus />
                         <Text style={s.note}>{L('Yazarsan toplam maliyetini görürsün (taksitler + organizasyon ücreti − finansman tutarı).', 'Shows the total cost (installments + fee − amount).')}</Text>
                       </>
                     ) : (
@@ -1715,16 +1872,16 @@ export default function Home() {
                         <View style={s.chips}>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Çekilen tutar', 'Borrowed')}</Text>
-                            <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" />
+                            <TextInput style={s.input} value={principal} onChangeText={setPrincipal} keyboardType="decimal-pad" selectTextOnFocus />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={s.fieldLabel}>{L('Toplam geri ödeme', 'Total repayment')}</Text>
-                            <TextInput style={s.input} value={totalRepay} onChangeText={setTotalRepay} keyboardType="decimal-pad" />
+                            <TextInput style={s.input} value={totalRepay} onChangeText={(v) => { setTotalRepay(v); setRepayTouched(true); }} keyboardType="decimal-pad" selectTextOnFocus />
                           </View>
                         </View>
                         <Text style={s.fieldLabel}>{L('Kredi masrafı (dosya, sigorta; varsa)', 'Fees (if any)')}</Text>
-                        <TextInput style={s.input} value={loanFee} onChangeText={setLoanFee} keyboardType="decimal-pad" />
-                        <Text style={s.note}>{L('İsteğe bağlı; yazarsan faizi ve toplam maliyeti görürsün. Toplam geri ödemeyi bankanın ödeme planından yaz.', 'Optional; shows interest and total cost.')}</Text>
+                        <TextInput style={s.input} value={loanFee} onChangeText={setLoanFee} keyboardType="decimal-pad" selectTextOnFocus />
+                        <Text style={s.note}>{L('Toplam geri ödeme taksit × sayı olarak doldu; bankanın ödeme planında farklıysa düzelt. Çekilen tutarı yazarsan faizi ve toplam maliyeti görürsün.', 'Total repayment is filled as installment × count; correct it if your bank says otherwise.')}</Text>
                       </>
                     )
                   )}
@@ -1739,11 +1896,11 @@ export default function Home() {
                   <View style={s.chips}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.fieldLabel}>{L('Ya da sayıyı yaz', 'Or type the number')}</Text>
-                      <TextInput style={s.input} value={loanN} onChangeText={setLoanN} keyboardType="number-pad" maxLength={3} />
+                      <TextInput style={s.input} value={loanN} onChangeText={setLoanN} keyboardType="number-pad" selectTextOnFocus maxLength={3} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={s.fieldLabel}>{isGun ? L('Bu ay kaçıncı sıra', 'This month is #') : L('Şu an kaçıncı taksit (boşsa ilk)', 'Current installment (blank = 1st)')}</Text>
-                      <TextInput style={s.input} value={loanK} onChangeText={setLoanK} keyboardType="number-pad" maxLength={3} />
+                      <TextInput style={s.input} value={loanK} onChangeText={setLoanK} keyboardType="number-pad" selectTextOnFocus maxLength={3} />
                     </View>
                   </View>
                   {(() => {
@@ -1826,10 +1983,10 @@ export default function Home() {
               {edit?.virtual ? (
                 <>
                   <Text style={s.fieldLabel}>{L('Ayın kaçında', 'Day of month')}</Text>
-                  <TextInput style={s.input} value={day} onChangeText={setDay} keyboardType="number-pad" maxLength={2} />
-                  <Text style={s.note}>
-                    {L('🔁 Değişiklik henüz gelmemiş tüm ayları etkiler', '🔁 Changes apply to all upcoming months')}
-                  </Text>
+                  <TextInput style={s.input} value={day} onChangeText={setDay} keyboardType="number-pad" selectTextOnFocus maxLength={2} />
+                  <View style={s.recBox}>
+                    <Text style={s.recBoxT}>{L('🔁 Her ay tekrarlanan kayıt: değişiklik henüz gelmemiş tüm ayları etkiler', '🔁 Repeating entry: changes apply to all upcoming months')}</Text>
+                  </View>
                 </>
               ) : (
                 <>
@@ -1841,16 +1998,38 @@ export default function Home() {
                     extra={
                       loanMode ? null : (
                         <>
-                          <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
-                            <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
-                          </TouchableOpacity>
                           <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
                             <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yest.')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={[s.chip, date === today() && s.chipOn]} onPress={() => setDate(today())}>
+                            <Text style={[s.chipText, date === today() && s.chipTextOn]}>{L('Bugün', 'Today')}</Text>
                           </TouchableOpacity>
                         </>
                       )
                     }
                   />
+                  {!loanMode && date.slice(0, 7) !== target ? (
+                    <View style={s.monthNote}>
+                      <Text style={s.monthNoteT}>{L(`${monthName(date.slice(0, 7))} ${date.slice(0, 4)} ayına yazılacak`, `Goes into ${monthName(date.slice(0, 7))} ${date.slice(0, 4)}`)}</Text>
+                      <TouchableOpacity onPress={() => setDate(off === 0 ? today() : occurrenceOf(target, Number(today().slice(8, 10))))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <Text style={s.monthNoteL}>{off === 0 ? L('Bugüne al', 'Use today') : L(`${monthName(target)}'a al`, `Move to ${monthName(target)}`)}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                  {askPaid ? (
+                    <>
+                      <Text style={s.fieldLabel}>{L('Ödendi mi?', 'Already paid?')}</Text>
+                      <View style={s.chips}>
+                        {([true, false] as const).map((v) => (
+                          <TouchableOpacity key={String(v)} style={[s.chip, paidNow === v && s.chipOn]} onPress={() => setPaidNow(v)}>
+                            <Text style={[s.chipText, paidNow === v && s.chipTextOn]}>{v ? L('Evet, ödendi', 'Yes, paid') : L('Hayır, ödenecek', 'No, still due')}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      {!paidNow ? <Text style={s.note}>{L('Ödenecekte gecikmiş olarak durur; ödeyince Öde\'ye basıp hesabı seçersin.', 'It stays as overdue; tap Pay when you pay it.')}</Text> : null}
+                    </>
+                  ) : null}
+                  {futureNoPay ? <Text style={s.note}>{L('İleri tarihli: ödenecekte bekler. Ödeyince Öde\'ye basarsın, hangi hesaptan ödendiğini o zaman sorarım.', 'Future date: it waits under To pay; I ask how it was paid when you tap Pay.')}</Text> : null}
                   {loanMode && REMINDERS ? (
                     <Text style={s.note}>{L('🔔 Her ay bu günün sabahı 09:00\'da taksit hatırlatması gelir', '🔔 You\'ll get a reminder at 09:00 on this day every month')}</Text>
                   ) : null}
@@ -1868,7 +2047,7 @@ export default function Home() {
                   {modal === 'income' && !payCards.length && !dedicated && cat !== 'salary' ? (
                     <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen gelirin hangi hesaba geldiğini sorar, bakiyeyi buna göre artırırım.', 'Add your bank account in Wallet and I will ask which account the income went into.')}</Text>
                   ) : null}
-                  {payCards.length && !dedicated && !(loanMode && isAdvance) ? (
+                  {payCards.length && !dedicated && !(loanMode && isAdvance) && !hidePay ? (
                     <>
                       <Text style={s.fieldLabel}>{modal === 'income' ? L('Hangi hesaba?', 'Into which account?') : L('Ödeme', 'Paid with')}</Text>
                       <PayChips
@@ -1910,7 +2089,7 @@ export default function Home() {
                                 const k = Number(d);
                                 setInst(Number.isInteger(k) && k >= 1 && k <= 60 ? k : 1);
                               }}
-                              keyboardType="number-pad"
+                              keyboardType="number-pad" selectTextOnFocus
                               placeholder={L('Diğer', 'Other')}
                               maxLength={2}
                             />
@@ -1933,15 +2112,20 @@ export default function Home() {
                   ) : null}
 
                   {inst > 1 || !canRepeat ? null : (
-                  <TouchableOpacity style={s.repeatRow} onPress={() => { setRepeat(!repeat); setInst(1); }}>
+                  <TouchableOpacity style={[s.repeatRow, repeat && s.repeatRowOn]} onPress={() => { setRepeat(!repeat); setInst(1); }}>
                     <Text style={s.repeatText}>
-                      {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
+                      🔁 {editRec ? L('Sonraki aylara da uygula', 'Apply to upcoming months too') : L('Her ay tekrarla', 'Repeat every month')}
                     </Text>
                     <View style={[s.box, repeat && s.boxOn]}>
                       {repeat ? <Text style={s.boxTick}>✓</Text> : null}
                     </View>
                   </TouchableOpacity>
                   )}
+                  {editRec && !edit?.virtual ? (
+                    <View style={s.recBox}>
+                      <Text style={s.recBoxT}>{L('🔁 Bu kayıt her ay tekrarlanıyor. "Sonraki aylara da uygula" işaretlersen değişiklik gelecek ayları da etkiler.', '🔁 This entry repeats monthly. Tick "Apply to upcoming months" to change future months too.')}</Text>
+                    </View>
+                  ) : null}
                   {REMINDERS && repeat && !editRec ? (
                     <Text style={s.note}>
                       {L('🔔 Her ay o gün saat 09:00\'da hatırlatılır', '🔔 You will be reminded at 09:00 on that day every month')}
@@ -2001,8 +2185,11 @@ export default function Home() {
                   <Text style={s.stopText}>{L('Sil', 'Delete')}</Text>
                 </TouchableOpacity>
               ) : null}
-              {err ? <Text style={s.err}>{err}</Text> : null}
-              <View style={[s.row, { marginTop: 18 }]}>
+            </ScrollView>
+            {/* Kaydet / Vazgeç altta sabit: uzun formda kaydırmadan ulaşılır */}
+            <View style={s.footer}>
+              {err ? <Text style={[s.err, { marginTop: 0, marginBottom: 8 }]}>{err}</Text> : null}
+              <View style={s.row}>
                 <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={discard}>
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{t('form.cancel')}</Text>
                 </TouchableOpacity>
@@ -2010,7 +2197,7 @@ export default function Home() {
                   <Text style={[s.btnText, { color: '#0B1F4B' }]}>{t('form.save')}</Text>
                 </TouchableOpacity>
               </View>
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -2063,6 +2250,11 @@ export default function Home() {
           <Text style={s.viewerClose}>{L('Kapatmak için dokun', 'Tap to close')}</Text>
         </TouchableOpacity>
       </Modal>
+      {toast ? (
+        <View style={s.toast} pointerEvents="none">
+          <Text style={s.toastT}>{toast}</Text>
+        </View>
+      ) : null}
       <Onboarding />
       <MonthSummaryModal ym={sumYm ?? autoSum} onClose={() => (sumYm ? setSumYm(null) : closeAutoSum())} />
     </SafeAreaView>
@@ -2171,9 +2363,11 @@ const s = StyleSheet.create({
   subTag: { fontSize: 10, color: '#5b6785' },
   subTotal: { fontSize: 10, color: '#7a859f', marginTop: 2 },
   cMeta: { fontSize: 11, color: '#7a859f', flex: 1 },
+  grpMeta: { fontSize: 12, color: '#6c4fd8', fontWeight: '700', marginTop: 2 },
   cWarn: { fontSize: 12, fontWeight: '700', color: '#d35400', marginTop: 4 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 36, maxHeight: '88%', ...webNarrow },
+  sheet: { backgroundColor: 'white', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 24, maxHeight: '88%', ...webNarrow },
+  footer: { borderTopWidth: 1, borderTopColor: '#eef0f6', paddingTop: 12, marginTop: 8 },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   amountBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 2, borderColor: '#0b1f4d', borderRadius: 12, paddingHorizontal: 14, marginTop: 6, backgroundColor: '#fff' },
   amountSym: { fontSize: 24, fontWeight: '700', color: '#0b1f4d', marginRight: 6 },
@@ -2187,6 +2381,16 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: '#0B1F4B' },
   chipText: { color: '#0B1F4B', fontSize: 14, fontWeight: '600' },
   chipTextOn: { color: 'white' },
+  repeatRowOn: { backgroundColor: '#eef2ff', borderRadius: 10, padding: 8, marginHorizontal: -8 },
+  recBox: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#6c4fd8', borderRadius: 10, padding: 10, marginTop: 10 },
+  recBoxT: { color: '#3b2a8f', fontSize: 13, fontWeight: '700' },
+  recTag: { fontSize: 10, fontWeight: '800', color: '#6c4fd8', backgroundColor: '#efeaff', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden' },
+  monthNote: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, backgroundColor: '#fff8db', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
+  monthNoteT: { flex: 1, fontSize: 13, color: '#7a5b00', fontWeight: '600' },
+  monthNoteL: { fontSize: 13, color: '#0B1F4B', fontWeight: '800', textDecorationLine: 'underline' },
+  toast: { position: 'absolute', left: 16, right: 16, bottom: 16, backgroundColor: '#0B1F4B', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, elevation: 4 },
+  toastT: { color: 'white', fontWeight: '700', fontSize: 14 },
+  flashRow: { backgroundColor: '#fff3b0', borderRadius: 4 },
   repeatRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 18 },
   repeatText: { fontSize: 16, color: '#0B1F4B', fontWeight: '600' },
   box: { width: 30, height: 30, borderRadius: 8, borderWidth: 2, borderColor: '#0B1F4B', alignItems: 'center', justifyContent: 'center' },

@@ -6,11 +6,8 @@ import type { Prices } from './prices';
 // Alacak / verecek birimleri: para ya da altın (altında değer güncel ons fiyatından)
 export const DEBT_UNITS = [
   { code: 'TRY', tr: 'TL', en: 'TRY' },
-  { code: 'gram', tr: 'Gram (24 ayar)', en: 'Gram 24k' },
-  { code: 'gram22', tr: 'Gram (22 ayar, kesme)', en: 'Gram 22k' },
-  { code: 'quarter', tr: 'Çeyrek', en: 'Quarter' },
-  { code: 'half', tr: 'Yarım', en: 'Half' },
-  { code: 'full', tr: 'Tam', en: 'Full' },
+  // Altın türleri Yatırım ekranıyla aynı liste ve aynı adlar (assets.ts GOLD)
+  ...GOLD.filter((g) => ['gram', 'gram22', 'quarter', 'half', 'full'].includes(g.code)).map((g) => ({ code: g.code, tr: g.tr, en: g.en })),
   { code: 'USD', tr: 'Dolar', en: 'USD' },
   { code: 'EUR', tr: 'Euro', en: 'EUR' },
   { code: 'PHP', tr: 'Peso', en: 'PHP' },
