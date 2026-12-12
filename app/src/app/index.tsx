@@ -994,7 +994,6 @@ export default function Home() {
     );
   }
 
-  const [openPayCard, setOpenPayCard] = useState<Record<string, boolean>>({});
   const [payCardsOpen, setPayCardsOpen] = useState(false);
   // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
@@ -1020,12 +1019,10 @@ export default function Home() {
         {payCardsOpen ? (
         <View style={{ marginTop: 3 }}>
           {byCard.map((g) => {
-            const open = !!openPayCard[g.tag];
             return (
               <View key={g.tag}>
-                <TouchableOpacity style={s.subsRow} onPress={() => setOpenPayCard({ ...openPayCard, [g.tag]: !open })} activeOpacity={0.6}>
+                <TouchableOpacity style={s.subsRow} onPress={() => (g.items.length === 1 ? openEdit(g.items[0]) : undefined)} activeOpacity={g.items.length === 1 ? 0.6 : 1}>
                   <Text style={s.subsName} numberOfLines={1}>
-                    {g.items.length > 1 ? (open ? '▾ ' : '▸ ') : ''}
                     {g.tag}
                   </Text>
                   <Text style={s.subsAmt}>{num(g.sum)}</Text>
@@ -1040,7 +1037,8 @@ export default function Home() {
                     </>
                   ) : null}
                 </TouchableOpacity>
-                {open && g.items.length > 1
+                {/* Birden çok ödemesi olan kartta her ödeme ayrı satırda, açmaya gerek kalmadan ✎ ve × ile */}
+                {g.items.length > 1
                   ? g.items.map((x) => (
                       <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
                         <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>
