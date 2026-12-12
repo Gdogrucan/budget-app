@@ -40,7 +40,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -735,7 +735,9 @@ export default function Home() {
       return;
     }
     deleteReceipt(item.photo);
-    removeTx(item.id);
+    // Kart ödemesi: ödeme kaydıyla birlikte silinir, kart borcu geri gelir
+    if (item.payId) removeCardPay(item.payId);
+    else removeTx(item.id);
   }
 
   // Onay sorarak silme (taksit ve yatırım giderinde remove kendi sorusunu sorar)
@@ -842,6 +844,8 @@ export default function Home() {
     }
     const payP = from === undefined ? {} : { pay: from || undefined };
     if (item.virtual && item.rid) payRec(item.rid, item.date, from);
+    // 'Ödenmedi' denip sonra ödenen geçmiş ay gideri ödendiği güne taşınır (iki ayda birden görünmesin)
+    else if (item.paid === false && item.date < `${cur}-01`) updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, date: today() });
     else updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
@@ -1025,13 +1029,26 @@ export default function Home() {
                     {g.tag}
                   </Text>
                   <Text style={s.subsAmt}>{num(g.sum)}</Text>
+                  {g.items.length === 1 ? (
+                    <>
+                      <TouchableOpacity onPress={() => openEdit(g.items[0])} hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }} accessibilityLabel={L('Düzenle', 'Edit')}>
+                        <Text style={s.editMark}>✎</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => askRemove(g.items[0])} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel={L('Sil', 'Delete')}>
+                        <Text style={[s.cX, { paddingLeft: 8 }]}>×</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : null}
                 </TouchableOpacity>
-                {open
+                {open && g.items.length > 1
                   ? g.items.map((x) => (
                       <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
                         <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>
                         <Text style={[s.subsAmt, { fontSize: 11, fontWeight: '600' }]}>{num(x.amount)}</Text>
                         <Text style={s.editMark}>✎</Text>
+                        <TouchableOpacity onPress={() => askRemove(x)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel={L('Sil', 'Delete')}>
+                          <Text style={[s.cX, { paddingLeft: 8 }]}>×</Text>
+                        </TouchableOpacity>
                       </TouchableOpacity>
                     ))
                   : null}
