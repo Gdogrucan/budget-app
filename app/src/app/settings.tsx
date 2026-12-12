@@ -50,6 +50,13 @@ export default function Settings() {
     }, [lang, setPlanCfg])
   );
   const flags = useFlags();
+  const [okShown, setOkShown] = useState(false);
+  const okTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ok = () => {
+    setOkShown(true);
+    if (okTimer.current) clearTimeout(okTimer.current);
+    okTimer.current = setTimeout(() => setOkShown(false), 1500);
+  };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
@@ -114,7 +121,7 @@ export default function Settings() {
             {([true, false] as const).map((on) => {
               const sel = !flags.statsOff === on;
               return (
-                <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => setFlags({ statsOff: !on })}>
+                <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => { setFlags({ statsOff: !on }); ok(); }}>
                   <Text style={[s.miniText, sel && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
                 </TouchableOpacity>
               );
@@ -131,6 +138,7 @@ export default function Settings() {
           placeholder={t('settings.namePlaceholder')}
           value={data.me}
           onChangeText={setMe}
+          onBlur={ok}
         />
 
         <Text style={s.h2}>{t('settings.language')}</Text>
@@ -140,7 +148,7 @@ export default function Settings() {
               key={l.code}
               style={[s.chip, data.lang === l.code && s.chipOn]}
               // Dil ve para birimi bağımsız: dil değişince para birimine dokunulmaz (11 Ara kararı)
-              onPress={() => setLang(l.code)}
+              onPress={() => { setLang(l.code); ok(); }}
             >
               <Text style={[s.chipText, data.lang === l.code && { color: 'white' }]}>{l.name}</Text>
             </TouchableOpacity>
@@ -153,7 +161,7 @@ export default function Settings() {
             <TouchableOpacity
               key={c}
               style={[s.chip, data.currency === c && s.chipOn]}
-              onPress={() => setCurrency(c)}
+              onPress={() => { setCurrency(c); ok(); }}
             >
               <Text style={[s.chipText, data.currency === c && { color: 'white' }]}>{c}</Text>
             </TouchableOpacity>
@@ -163,7 +171,7 @@ export default function Settings() {
         <Text style={s.h2}>{lang === 'tr' ? 'Gelirin dağılımı grafiği' : 'Income breakdown chart'}</Text>
         <View style={s.row}>
           {(['pie', 'bar'] as const).map((c) => (
-            <TouchableOpacity key={c} style={[s.chip, data.chart === c && s.chipOn]} onPress={() => setChart(c)}>
+            <TouchableOpacity key={c} style={[s.chip, data.chart === c && s.chipOn]} onPress={() => { setChart(c); ok(); }}>
               <Text style={[s.chipText, data.chart === c && { color: 'white' }]}>
                 {c === 'pie' ? (lang === 'tr' ? 'Pasta' : 'Pie') : lang === 'tr' ? 'Yatay çubuk' : 'Horizontal bars'}
               </Text>
@@ -176,7 +184,7 @@ export default function Settings() {
           <View style={s.line}>
             <Text style={s.lineLabel}>{L('Harcama önerisi', 'Spending suggestion')}</Text>
             {([true, false] as const).map((on) => (
-              <TouchableOpacity key={String(on)} style={[s.mini, data.suggestOn === on && s.chipOn]} onPress={() => setSuggestOn(on)}>
+              <TouchableOpacity key={String(on)} style={[s.mini, data.suggestOn === on && s.chipOn]} onPress={() => { setSuggestOn(on); ok(); }}>
                 <Text style={[s.miniText, data.suggestOn === on && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
               </TouchableOpacity>
             ))}
@@ -188,7 +196,7 @@ export default function Settings() {
                 {([true, false] as const).map((on) => {
                   const sel = (data.autoPlan === true) === on;
                   return (
-                    <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => setAutoPlan(on)}>
+                    <TouchableOpacity key={String(on)} style={[s.mini, sel && s.chipOn]} onPress={() => { setAutoPlan(on); ok(); }}>
                       <Text style={[s.miniText, sel && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
                     </TouchableOpacity>
                   );
@@ -233,6 +241,12 @@ export default function Settings() {
           )}
         </View>
       </ScrollView>
+      {/* Seçimler anında kaydedilir; Kaydet düğmesi sadece çok alanlı dağılım formunda var. Kaydedildiği kısa bir bildirimle gösterilir */}
+      {okShown ? (
+        <View pointerEvents="none" style={s.toast}>
+          <Text style={s.toastText}>{L('✓ Kaydedildi', '✓ Saved')}</Text>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -254,5 +268,7 @@ const s = StyleSheet.create({
   miniText: { color: '#0B1F4B', fontWeight: '600', fontSize: 13 },
   sep: { height: 1, backgroundColor: '#eef0f6', marginVertical: 10 },
   hint2: { fontSize: 12, color: '#7a859f', marginTop: 6 },
+  toast: { position: 'absolute', bottom: 24, alignSelf: 'center', backgroundColor: '#0B1F4B', borderRadius: 20, paddingVertical: 8, paddingHorizontal: 16 },
+  toastText: { color: 'white', fontWeight: '700' },
   saved: { color: '#2e9e5b', fontWeight: '700', marginTop: 10, textAlign: 'center' },
 });
