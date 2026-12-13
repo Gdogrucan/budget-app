@@ -40,7 +40,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -168,7 +168,9 @@ export default function Home() {
   // Geçen aydan kalıp bu ay ödenen taksitler: Ödendi'de görünür (tutarı geçen ayın giderinde sayılı)
   const latePaid: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.paid && x.paidOn?.startsWith(cur) && x.date < `${cur}-01`) : [];
   const pendExpThis = expItems.filter((x) => isPending(x) && !x.cardStmt).reduce((n, x) => n + x.amount, 0);
-  const pendInc = incItems.filter(isPending).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Vadesi geçmiş ayda kalmış tahsil edilmemiş alacak da bu ayda beklenende
+  const overdueInc: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'income' && x.paid === false && x.date < `${cur}-01` && isPending(x)) : [];
+  const pendInc = [...overdueInc, ...incItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
   // Ödenmişlerde kart ödemeleri tek grup kartında
   const pendIncSum = pendInc.reduce((n, x) => n + x.amount, 0);
   const cardPayItems = expItems.filter((x) => x.cat === 'card_old' && !isPending(x));
@@ -847,6 +849,8 @@ export default function Home() {
     // 'Ödenmedi' denip sonra ödenen geçmiş ay gideri ödendiği güne taşınır (iki ayda birden görünmesin)
     else if (item.paid === false && item.date < `${cur}-01`) updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, date: today() });
     else updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
+    // Alacak / verecek vadesi ödendi: borç kapanır (ödenen kayıt gelir/gider olarak kalır)
+    if (item.debtId) removeDebt(item.debtId);
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
