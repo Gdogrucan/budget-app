@@ -14,7 +14,6 @@ import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESE
 import { SuggestPanel, computeSuggestion, planLines, amtOf } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
-import { IncomeDonut, IncomeLegend } from '../IncomeChart';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
@@ -188,8 +187,6 @@ export default function Home() {
   const carry = mb.carry;
   const left = mb.remaining;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
-  const fixedInc = incItems.filter((x) => x.rid && !EXTRA_INCOME_CATS.includes(x.cat ?? '')).reduce((s, x) => s + x.amount, 0);
-  const fixedExp = computeSuggestion(items, data.plan).fixed;
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysLeft = lastDay - now.getDate() + 1;
   const perDay = left > 0 ? left / daysLeft : 0;
