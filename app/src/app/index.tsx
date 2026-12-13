@@ -254,6 +254,15 @@ export default function Home() {
     if (prev || first) setPay((prev || first)!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal, cat]);
+  // Gider: hesap seçilmemişse maaşın yattığı hesap öneri olarak seçili gelir (son maaş gelirinin hesabı); kullanıcı değiştirebilir
+  useEffect(() => {
+    if (modal !== 'expense' || edit || pay || loanMode) return;
+    const debit = (id?: string) => !!id && data.cards.some((c) => c.id === id && c.kind === 'debit');
+    const lastSalary = data.txs.filter((x) => x.type === 'income' && x.cat === 'salary' && debit(x.pay)).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.pay;
+    const recSalary = data.recs.find((r) => r.type === 'income' && r.cat === 'salary' && debit(r.pay))?.pay;
+    if (lastSalary || recSalary) setPay((lastSalary || recSalary)!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal]);
   const recentTags: string[] = [];
   if (modal && cat) {
     for (const x of data.txs) {
@@ -999,6 +1008,7 @@ export default function Home() {
   }
 
   const [payCardsOpen, setPayCardsOpen] = useState(false);
+  const [payCardOpen, setPayCardOpen] = useState<string[]>([]); // çok ödemeli kartlardan açık olanlar (etikete göre)
   // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
     const list = [...cardPayItems].sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -1025,10 +1035,16 @@ export default function Home() {
           {byCard.map((g) => {
             return (
               <View key={g.tag}>
-                <TouchableOpacity style={s.subsRow} onPress={() => (g.items.length === 1 ? openEdit(g.items[0]) : undefined)} activeOpacity={g.items.length === 1 ? 0.6 : 1}>
+                <TouchableOpacity
+                  style={s.subsRow}
+                  onPress={() => (g.items.length === 1 ? openEdit(g.items[0]) : setPayCardOpen(payCardOpen.includes(g.tag) ? payCardOpen.filter((t) => t !== g.tag) : [...payCardOpen, g.tag]))}
+                  activeOpacity={0.6}
+                >
                   <Text style={s.subsName} numberOfLines={1}>
                     {g.tag}
                   </Text>
+                  {/* Çok ödemeli kart kapalı: toplam ve 'N ödeme ▾'; dokununca ödemeler ✎ × ile açılır */}
+                  {g.items.length > 1 ? <Text style={[s.grpMeta, { marginTop: 0, marginRight: 6 }]}>{L(`${g.items.length} ödeme`, `${g.items.length} payments`)} {payCardOpen.includes(g.tag) ? '▴' : '▾'}</Text> : null}
                   <Text style={s.subsAmt}>{num(g.sum)}</Text>
                   {g.items.length === 1 ? (
                     <>
@@ -1041,8 +1057,8 @@ export default function Home() {
                     </>
                   ) : null}
                 </TouchableOpacity>
-                {/* Birden çok ödemesi olan kartta her ödeme ayrı satırda, açmaya gerek kalmadan ✎ ve × ile */}
-                {g.items.length > 1
+                {/* Birden çok ödemesi olan kart açılınca her ödeme ayrı satırda ✎ ve × ile */}
+                {g.items.length > 1 && payCardOpen.includes(g.tag)
                   ? g.items.map((x) => (
                       <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
                         <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>
