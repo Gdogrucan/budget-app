@@ -3,6 +3,8 @@
 import type { Card, Data, Item } from './store';
 import { carryFor, cardCut, monthItems, today } from './store';
 import { cardStat, cardDueNow, minPayment, approxInterest } from './cards';
+import { computeSuggestion } from './Suggest';
+import type { Plan } from './store';
 import type { CardStat } from './cards';
 import { FIXED_CATS, OPENING_CAT, groupOf } from './categories';
 import { cardLabel } from './names';
@@ -104,4 +106,16 @@ export function monthBudget(d: Data, ym: string, lang: 'tr' | 'en'): MonthBudget
     unpaid: exps.filter(unpaid).reduce((n, x) => n + x.amount, 0),
   };
   return { items, dues, income, opening, carry, expense, fixed, card, other, left, adjust: Math.round(adjust * 100) / 100, remaining: Math.round((left + adjust) * 100) / 100, bySource, rows };
+}
+
+// Harcama önerisinin üst sınırı: sabit gelir − sabit gider (+ ek gelir payı) − bu ay ödenen eski kart borçları
+// − kart ödemeleri (seçime göre, faiz dahil); ve hiçbir zaman Kalan bütçeden fazla değil. ≤ 0 ise öneri yok.
+export function spendBase(mb: MonthBudget, plan: Plan, amt?: Plan) {
+  const sug = computeSuggestion(mb.items, plan, amt);
+  const cardOldPaid = mb.items.filter((x) => x.type === 'expense' && x.cat === 'card_old' && !x.fromPlan).reduce((n, x) => n + x.amount, 0);
+  const own = (id: string) => (mb.dues.find((x) => x.cardDue === id) as (Item & { budgetAmt?: number }) | undefined)?.budgetAmt ?? 0;
+  const part = (r: CardRow, pay: number, interest: number) => (r.due > 0 ? own(r.c.id) * (pay / r.due) : 0) + interest;
+  const cardNeed = mb.rows.reduce((n, r) => n + part(r, r.pay, r.interest), 0);
+  const raw = sug.base - cardOldPaid - cardNeed;
+  return { sug, cardOldPaid, cardNeed, raw, base: Math.min(raw, mb.remaining), part };
 }
