@@ -1254,6 +1254,7 @@ export default function Home() {
             {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
             {!pend ? ` · ${fmtPct(share)}` : ''}
             {item.pay ? ' ' + payIcon(item.pay) : ''}
+            {item.cutOn && item.cutOn > tdy ? L(` ekstreye gidecek (${item.cutOn.slice(8)}.${item.cutOn.slice(5, 7)})`, ` to statement (${item.cutOn.slice(8)}.${item.cutOn.slice(5, 7)})`) : ''}
             {item.inst ? `${isLate && !item.cardDue ? '' : ' · '}${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
           </Text>
@@ -1373,17 +1374,16 @@ export default function Home() {
         </View>
 
         {(() => {
-          // Kart borçları tek satır: toplam kullanılan, faiz işleyen ekstre, en yakın son ödeme
-          const cs = data.cards.filter((c) => c.kind === 'credit').map((c) => ({ c, st: cardStat(data, c) }));
-          const used = cs.reduce((n, x) => n + x.st.used, 0);
-          if (!cs.length || used <= 0) return null;
-          const carry = cs.reduce((n, x) => n + (x.st.carryLate ? x.st.carryLeft : 0), 0);
-          const dues = cs.filter((x) => x.st.toPay > 0 || x.st.carryLeft > 0 || x.st.openPeriod > 0).map((x) => (x.st.toPay > 0 ? x.st.due : x.st.nextCut)).sort();
+          // Bu dönem kartla harcanan: ekstresi henüz kesilmemiş harcamalar (kartın limitinden düştü, kesimde ekstreye ve bütçeye girer).
+          // Toplam kart borcu ve ödenmemiş ekstreler zaten Cüzdan'da ve Ödenecek'te; burada tekrar yazılmaz.
+          if (off !== 0 || !cardPend.length) return null;
+          const sum = cardPend.reduce((n, x) => n + x.amount, 0);
+          const next = cardPend.map((x) => x.cutOn ?? '').filter(Boolean).sort()[0];
           return (
             <TouchableOpacity style={s.cardLine} onPress={() => router.navigate('/cards')}>
               <Text style={s.cardLineText} numberOfLines={2}>
-                💳 {L('Kart borcu', 'Card debt')} <Text style={{ fontWeight: '800' }}>{moneyShort(used, data.currency)}</Text>
-                {dues[0] ? L(` · ${showDate(dues[0]).slice(0, 5)}`, ` · ${showDate(dues[0]).slice(0, 5)}`) : ''}
+                💳 {L('Bu dönem kartla harcanan', 'On cards this period')} <Text style={{ fontWeight: '800' }}>{moneyShort(sum, data.currency)}</Text>
+                {next ? L(` · ekstre ${showDate(next).slice(0, 5)}`, ` · statement ${showDate(next).slice(0, 5)}`) : ''}
               </Text>
             </TouchableOpacity>
           );
@@ -1460,7 +1460,9 @@ export default function Home() {
             {paidExpCards.filter((x) => x.fromPlan || x.id === 'group-cardpay').map(card)}
             {GROUPS.map((g) => {
               const list = paidExpCards.filter((x) => !x.fromPlan && x.id !== 'group-cardpay' && groupOf(x.cat) === g.key);
-              if (!list.length) return null;
+              // Kartla harcanıp ekstresi kesilmemişler de kendi kaleminde görünür (toplama ekstre kesilince girer)
+              const onCard = off === 0 ? cardPend.filter((x) => groupOf(x.cat) === g.key) : [];
+              if (!list.length && !onCard.length) return null;
               const total = list.reduce((n, x) => n + (x.id === 'group-subs' ? subsItems.filter((y) => !isPending(y)).reduce((m, y) => m + y.amount, 0) : x.amount), 0);
               const open = paidOpen.includes(g.key);
               return (
@@ -1468,28 +1470,17 @@ export default function Home() {
                   <TouchableOpacity activeOpacity={0.7} onPress={() => setPaidOpen(open ? paidOpen.filter((k) => k !== g.key) : [...paidOpen, g.key])} style={[s.cItem, { borderLeftColor: g.color }]}>
                     <View style={s.cLine}>
                       <Text style={s.cTitle} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
-                      <Text style={[s.cAmt, { color: PAID_GREY }]} numberOfLines={1}>✓ {moneyShort(total, data.currency)}</Text>
+                      <Text style={[s.cAmt, { color: PAID_GREY }]} numberOfLines={1}>{list.length ? `✓ ${moneyShort(total, data.currency)}` : `💳 ${moneyShort(onCard.reduce((n, x) => n + x.amount, 0), data.currency)}`}</Text>
                     </View>
-                    <Text style={s.cMeta}>{L(`${list.length} kayıt`, `${list.length} entries`)} {open ? '▴' : '▾'}</Text>
+                    <Text style={s.cMeta}>
+                      {L(`${list.length + onCard.length} kayıt`, `${list.length + onCard.length} entries`)}
+                      {onCard.length ? L(` · 💳 ${num(onCard.reduce((n, x) => n + x.amount, 0))} ekstreye gidecek`, ` · 💳 ${num(onCard.reduce((n, x) => n + x.amount, 0))} to statement`) : ''} {open ? '▴' : '▾'}
+                    </Text>
                   </TouchableOpacity>
-                  {open ? grouped(list).map(card) : null}
+                  {open ? [...grouped(list).map(card), ...onCard.map(card)] : null}
                 </View>
               );
             })}
-            {off === 0 && cardPend.length ? (
-              <>
-                <TouchableOpacity activeOpacity={0.7} onPress={() => setPaidOpen(paidOpen.includes('cardpend') ? paidOpen.filter((k) => k !== 'cardpend') : [...paidOpen, 'cardpend'])} style={[s.cItem, { borderLeftColor: catColor('card_old'), marginTop: 8 }]}>
-                  <View style={s.cLine}>
-                    <Text style={s.cTitle} numberOfLines={1}>💳 {L('Kartla harcananlar', 'On credit cards')}</Text>
-                    <Text style={[s.cAmt, { color: '#5b6785' }]} numberOfLines={1}>{moneyShort(cardPend.reduce((n, x) => n + x.amount, 0), data.currency)}</Text>
-                  </View>
-                  <Text style={s.cMeta}>
-                    {L('ekstreye gidecek, kesimde bütçeden düşer', 'goes to the statement; counted when cut')} {paidOpen.includes('cardpend') ? '▴' : '▾'}
-                  </Text>
-                </TouchableOpacity>
-                {paidOpen.includes('cardpend') ? cardPend.map(card) : null}
-              </>
-            ) : null}
           </View>
         </View>
       </ScrollView>
