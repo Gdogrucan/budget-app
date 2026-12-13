@@ -40,7 +40,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
@@ -168,7 +168,9 @@ export default function Home() {
   // Geçen aydan kalıp bu ay ödenen taksitler: Ödendi'de görünür (tutarı geçen ayın giderinde sayılı)
   const latePaid: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && x.paid && x.paidOn?.startsWith(cur) && x.date < `${cur}-01`) : [];
   const pendExpThis = expItems.filter((x) => isPending(x) && !x.cardStmt).reduce((n, x) => n + x.amount, 0);
-  const pendInc = incItems.filter(isPending).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Vadesi geçmiş ayda kalmış tahsil edilmemiş alacak da bu ayda beklenende
+  const overdueInc: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'income' && x.paid === false && x.date < `${cur}-01` && isPending(x)) : [];
+  const pendInc = [...overdueInc, ...incItems.filter(isPending)].sort((a, b) => (a.date < b.date ? -1 : 1));
   // Ödenmişlerde kart ödemeleri tek grup kartında
   const pendIncSum = pendInc.reduce((n, x) => n + x.amount, 0);
   const cardPayItems = expItems.filter((x) => x.cat === 'card_old' && !isPending(x));
@@ -252,6 +254,15 @@ export default function Home() {
     if (prev || first) setPay((prev || first)!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal, cat]);
+  // Gider: hesap seçilmemişse maaşın yattığı hesap öneri olarak seçili gelir (son maaş gelirinin hesabı); kullanıcı değiştirebilir
+  useEffect(() => {
+    if (modal !== 'expense' || edit || pay || loanMode) return;
+    const debit = (id?: string) => !!id && data.cards.some((c) => c.id === id && c.kind === 'debit');
+    const lastSalary = data.txs.filter((x) => x.type === 'income' && x.cat === 'salary' && debit(x.pay)).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.pay;
+    const recSalary = data.recs.find((r) => r.type === 'income' && r.cat === 'salary' && debit(r.pay))?.pay;
+    if (lastSalary || recSalary) setPay((lastSalary || recSalary)!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal]);
   const recentTags: string[] = [];
   if (modal && cat) {
     for (const x of data.txs) {
@@ -847,6 +858,8 @@ export default function Home() {
     // 'Ödenmedi' denip sonra ödenen geçmiş ay gideri ödendiği güne taşınır (iki ayda birden görünmesin)
     else if (item.paid === false && item.date < `${cur}-01`) updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, date: today() });
     else updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
+    // Alacak / verecek vadesi ödendi: borç kapanır (ödenen kayıt gelir/gider olarak kalır)
+    if (item.debtId) removeDebt(item.debtId);
     if (item.inst && item.date < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
@@ -995,6 +1008,7 @@ export default function Home() {
   }
 
   const [payCardsOpen, setPayCardsOpen] = useState(false);
+  const [payCardOpen, setPayCardOpen] = useState<string[]>([]); // çok ödemeli kartlardan açık olanlar (etikete göre)
   // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
     const list = [...cardPayItems].sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -1021,10 +1035,16 @@ export default function Home() {
           {byCard.map((g) => {
             return (
               <View key={g.tag}>
-                <TouchableOpacity style={s.subsRow} onPress={() => (g.items.length === 1 ? openEdit(g.items[0]) : undefined)} activeOpacity={g.items.length === 1 ? 0.6 : 1}>
+                <TouchableOpacity
+                  style={s.subsRow}
+                  onPress={() => (g.items.length === 1 ? openEdit(g.items[0]) : setPayCardOpen(payCardOpen.includes(g.tag) ? payCardOpen.filter((t) => t !== g.tag) : [...payCardOpen, g.tag]))}
+                  activeOpacity={0.6}
+                >
                   <Text style={s.subsName} numberOfLines={1}>
                     {g.tag}
                   </Text>
+                  {/* Çok ödemeli kart kapalı: toplam ve 'N ödeme ▾'; dokununca ödemeler ✎ × ile açılır */}
+                  {g.items.length > 1 ? <Text style={[s.grpMeta, { marginTop: 0, marginRight: 6 }]}>{L(`${g.items.length} ödeme`, `${g.items.length} payments`)} {payCardOpen.includes(g.tag) ? '▴' : '▾'}</Text> : null}
                   <Text style={s.subsAmt}>{num(g.sum)}</Text>
                   {g.items.length === 1 ? (
                     <>
@@ -1037,8 +1057,8 @@ export default function Home() {
                     </>
                   ) : null}
                 </TouchableOpacity>
-                {/* Birden çok ödemesi olan kartta her ödeme ayrı satırda, açmaya gerek kalmadan ✎ ve × ile */}
-                {g.items.length > 1
+                {/* Birden çok ödemesi olan kart açılınca her ödeme ayrı satırda ✎ ve × ile */}
+                {g.items.length > 1 && payCardOpen.includes(g.tag)
                   ? g.items.map((x) => (
                       <TouchableOpacity key={x.id} style={[s.subsRow, { paddingLeft: 12 }]} onPress={() => openEdit(x)} activeOpacity={0.6}>
                         <Text style={[s.subsName, { fontSize: 11 }]}>{x.date.slice(8)}.{x.date.slice(5, 7)}</Text>

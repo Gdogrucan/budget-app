@@ -41,6 +41,7 @@ export type Tx = {
   gunAt?: number; // gün: uygulamaya girildiği ay (kaçıncı ay); öncesi hesaplanır
   oldDebtOf?: string; // eski kart borcuna ödeme: hangi kart (uygulama öncesi harcama, ödendiği ay gider sayılır)
   payId?: string; // bağlı kart ödemesi
+  debtId?: string; // alacak/verecek vadesi: ödenince (Öde / Geldi) bağlı borç kapanır
   paid?: boolean; // ödenecek kayıt 'Ödendi' / 'Geldi' ile onaylandı; false: geçmiş tarihli ama henüz ödenmedi (gecikmiş görünür)
   planHidden?: boolean; // öneri bütçesi bu ay için kaldırıldı (otomatik öneri geri eklemesin diye kayıt durur)
   deferred?: string; // ertelendiyse asıl tarihi
@@ -114,7 +115,7 @@ export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; ti
 export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
 export type PlanMode = 'pct' | 'amt';
 // Kişiler arası alacak / verecek: TL ya da altın (gram, çeyrek...) cinsinden; altında değer güncel fiyattan
-export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string }; // autoPlan null: kullanıcı henüz seçmedi
+export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string; due?: string }; // due: ödeme günü (o gün Ödenecek'te görünür) // autoPlan null: kullanıcı henüz seçmedi
 
 function cleanAmt(p: unknown): Plan {
   const out: Plan = {};
@@ -160,8 +161,9 @@ type Ctx = {
   setRecon: (r: { ts: number; total: number }) => void;
   // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
   payRec: (rid: string, date: string, pay?: string) => void;
-  addDebt: (x: Omit<Debt, 'id' | 'by'>) => void;
-  updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>) => void;
+  // start: borç alınca hesaba giren (gelir) / borç verince hesaptan çıkan (gider) para. dueAmt: vade kaydının tutarı (para biriminde)
+  addDebt: (x: Omit<Debt, 'id' | 'by'>, extra?: { start?: { amount: number; pay?: string }; dueAmt?: number }) => void;
+  updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>, dueAmt?: number) => void;
   removeDebt: (id: string) => void;
   removeCardPay: (id: string) => void;
   addRec: (r: Omit<Rec, 'id' | 'last' | 'by'>, replaceTxId?: string) => void;
@@ -220,6 +222,18 @@ function normalize(d: any): Data {
     planMode: d.planMode === 'amt' ? 'amt' : 'pct',
     planAmt: cleanAmt(d.planAmt),
   };
+}
+
+// Alacak / verecek kaydının ana ekrandaki etiketi
+function debtTag(x: Pick<Debt, 'person' | 'dir'>, lang: string) {
+  const tr = lang.startsWith('tr');
+  return `${x.person}${x.dir === 'owed' ? (tr ? ' · alacak' : ' · owed') : tr ? ' · borç' : ' · debt'}`;
+}
+// Vade günü girilmiş borç: o gün Ödenecek'te (alacakta Beklenen'de) görünen kayıt; bugün ya da geçmişse gecikmiş
+function dueTx(d: Data, x: Debt, amount?: number): Tx[] {
+  if (!x.due || !(amount !== undefined && amount > 0)) return [];
+  const owe = x.dir === 'owe';
+  return [{ id: newId() + 'd', type: owe ? 'expense' : 'income', title: catLabel('other', d.lang.startsWith('tr') ? 'tr' : 'en'), cat: 'other', tag: debtTag(x, d.lang), amount: Math.round(amount * 100) / 100, date: x.due, debtId: x.id, by: d.me, ts: Date.now(), paid: false }]; // paid:false: tarihi geçse de ödenene kadar Ödenecek'te kalır
 }
 
 const KEY = 'budget-data-v1';
@@ -579,9 +593,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }),
     setRecon: (r) => setData((d) => ({ ...d, recon: r })),
     addTxs: (list) => setData((d) => ({ ...d, txs: [...list.map((t, k) => ({ ...t, id: newId() + k, by: d.me, ts: Date.now() })), ...d.txs] })),
-    addDebt: (x) => setData((d) => ({ ...d, debts: [{ ...x, id: newId(), by: d.me }, ...d.debts] })),
-    updateDebt: (id, p) => setData((d) => ({ ...d, debts: d.debts.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
-    removeDebt: (id) => setData((d) => ({ ...d, debts: d.debts.filter((x) => x.id !== id) })),
+    addDebt: (x, extra) =>
+      setData((d) => {
+        const debt: Debt = { ...x, id: newId(), by: d.me };
+        const st = extra?.start;
+        const startTx: Tx[] =
+          st && st.amount > 0
+            ? [{ id: newId() + 's', type: x.dir === 'owe' ? 'income' : 'expense', title: catLabel('other', d.lang.startsWith('tr') ? 'tr' : 'en'), cat: 'other', tag: debtTag(debt, d.lang), amount: st.amount, date: x.date, pay: st.pay || undefined, paid: true, by: d.me, ts: Date.now() }]
+            : [];
+        return { ...d, debts: [debt, ...d.debts], txs: [...dueTx(d, debt, extra?.dueAmt), ...startTx, ...d.txs] };
+      }),
+    // Vade değişince bağlı ödenmemiş kayıt yeniden kurulur
+    updateDebt: (id, p, dueAmt) =>
+      setData((d) => {
+        const old = d.debts.find((x) => x.id === id);
+        if (!old) return d;
+        const debt = { ...old, ...p };
+        const txs = dueAmt === undefined && !('due' in p) ? d.txs : [...dueTx(d, debt, dueAmt), ...d.txs.filter((x) => !(x.debtId === id && !x.paid))];
+        return { ...d, debts: d.debts.map((x) => (x.id === id ? debt : x)), txs };
+      }),
+    // Borç silinince ya da kapanınca ödenmemiş vade kaydı da gider (ödenmiş olan kalır)
+    removeDebt: (id) => setData((d) => ({ ...d, debts: d.debts.filter((x) => x.id !== id), txs: d.txs.filter((x) => !(x.debtId === id && !x.paid)) })),
     updateTx: (id, p) =>
       setData((d) => ({ ...d, txs: d.txs.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
     // Gider silinince bağlı varlık kalır, yalnız bağlantı kopar
@@ -589,6 +621,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setData((d) => ({
         ...d,
         txs: d.txs.filter((x) => x.id !== id),
+        // Vade kaydı silinirse borç kalır, yalnız ödeme günü kalkar
+        debts: d.txs.some((x) => x.id === id && x.debtId) ? d.debts.map((x) => (d.txs.some((t) => t.id === id && t.debtId === x.id) ? { ...x, due: undefined } : x)) : d.debts,
         assets: d.assets.some((a) => a.txId === id) ? d.assets.map((a) => (a.txId === id ? { ...a, txId: undefined } : a)) : d.assets,
       })),
     addLooseDoc: (x) => setData((d) => ({ ...d, looseDocs: [{ ...x, id: newId(), by: d.me }, ...d.looseDocs] })),

@@ -11,6 +11,7 @@ import type { CardInterest } from '../cards';
 import { cardLabel, loanName } from '../names';
 import BankBadge from '../BankBadge';
 import PayChips from '../PayChips';
+import { DateField } from '../DateField';
 import type { LoanGroup } from '../cards';
 import { DEBT_UNITS, debtValue, isGoldUnit, unitLabel } from '../debts';
 import { cachedPrices, refreshPrices } from '../prices';
@@ -57,7 +58,7 @@ export default function Cards() {
   const [showAllTx, setShowAllTx] = useState(false);
   const [addMenu, setAddMenu] = useState(false);
   // Alacak / verecek
-  const [debtForm, setDebtForm] = useState<null | { id?: string; person: string; dir: Debt['dir']; unit: string; qty: string; note: string }>(null);
+  const [debtForm, setDebtForm] = useState<null | { id?: string; person: string; dir: Debt['dir']; unit: string; qty: string; note: string; due: string; moved: boolean; pay: string }>(null); // due: ödeme günü ('' yok); moved: para hesaba girdi / hesaptan çıktı (yeni kayıtta)
   const [debtErr, setDebtErr] = useState('');
   const [settle, setSettle] = useState<null | { amt: string; pay: string; none: boolean }>(null); // alacak/verecek kapatma: nasıl ödendi
   const [prices, setPrices] = useState<Prices>({});
@@ -532,7 +533,7 @@ export default function Cards() {
                   onPress={() => {
                     setDebtErr('');
                     setSettle(null);
-                    setDebtForm({ id: x.id, person: x.person, dir: x.dir, unit: x.unit, qty: String(x.qty), note: x.note });
+                    setDebtForm({ id: x.id, person: x.person, dir: x.dir, unit: x.unit, qty: String(x.qty), note: x.note, due: x.due ?? '', moved: false, pay: '' });
                   }}
                 >
                   <View style={s.loanTop}>
@@ -547,6 +548,7 @@ export default function Cards() {
                     {x.note ? ` · ${x.note}` : ''}
                     {isGoldUnit(x.unit) ? L(' · güncel altın fiyatıyla', ' · at today’s gold price') : ''}
                   </Text>
+                  {x.due ? <Text style={[s.loanSub, x.due < today() && { color: '#c0392b' }]}>{L(`Ödeme günü ${showDate(x.due)}`, `Due ${showDate(x.due)}`)}</Text> : null}
                 </TouchableOpacity>
               );
             })}
@@ -576,7 +578,7 @@ export default function Cards() {
                   else if (o.k === 'debt_p') {
                     setDebtErr('');
                     setSettle(null);
-                    setDebtForm({ person: '', dir: 'owe', unit: cur, qty: '', note: '' });
+                    setDebtForm({ person: '', dir: 'owe', unit: cur, qty: '', note: '', due: '', moved: false, pay: '' });
                   } else router.navigate({ pathname: '/', params: { add: o.k } });
                 }}
               >
@@ -853,6 +855,45 @@ export default function Cards() {
                   })()}
                   <Text style={s.label}>{L('Not (isteğe bağlı)', 'Note (optional)')}</Text>
                   <TextInput placeholderTextColor="#aab3c5" style={s.input} value={debtForm.note} onChangeText={(v) => setDebtForm({ ...debtForm, note: v })} placeholder={L('ör. el borcu', 'e.g. personal loan')} maxLength={40} />
+                  {/* Ödeme günü: o gün Ödenecek'te (alacakta Beklenen'de) görünür; Öde / Geldi ile borç kapanır */}
+                  <Text style={s.label}>{debtForm.dir === 'owe' ? L('Ne zaman ödeyeceksin? (isteğe bağlı)', 'When will you pay? (optional)') : L('Ne zaman ödeyecek? (isteğe bağlı)', 'When will they pay? (optional)')}</Text>
+                  {debtForm.due ? (
+                    <DateField
+                      value={debtForm.due}
+                      onChange={(v) => setDebtForm({ ...debtForm, due: v })}
+                      lang={lang}
+                      extra={
+                        <TouchableOpacity style={s.chip} onPress={() => setDebtForm({ ...debtForm, due: '' })}>
+                          <Text style={s.chipText}>{L('Kaldır', 'Remove')}</Text>
+                        </TouchableOpacity>
+                      }
+                    />
+                  ) : (
+                    <TouchableOpacity style={[s.chip, { alignSelf: 'flex-start' }]} onPress={() => setDebtForm({ ...debtForm, due: today() })}>
+                      <Text style={s.chipText}>{L('+ Ödeme günü ekle', '+ Add due date')}</Text>
+                    </TouchableOpacity>
+                  )}
+                  {debtForm.due ? <Text style={s.small2}>{debtForm.dir === 'owe' ? L("O gün Ödenecek'te görünür. Öde'ye basınca gider olarak yazılır ve borç kapanır.", 'It shows under To pay on that day. Paying it records an expense and closes the debt.') : L("O gün Beklenen'de görünür. Geldi'ye basınca gelir olarak yazılır ve alacak kapanır.", 'It shows under Expected on that day. Marking it received records income and closes it.')}</Text> : null}
+                  {/* Yeni kayıtta para el değiştirdiyse gelir (borç alındı) / gider (borç verildi) yazılır; ayrıca gelir girmeye gerek kalmaz */}
+                  {!debtForm.id && !isGoldUnit(debtForm.unit) ? (
+                    <>
+                      <Text style={s.label}>{debtForm.dir === 'owe' ? L('Para hesabına girdi mi?', 'Did the money come into your account?') : L('Para hesabından çıktı mı?', 'Did the money leave your account?')}</Text>
+                      <View style={s.chips}>
+                        {[false, true].map((b) => (
+                          <TouchableOpacity key={String(b)} style={[s.chip, debtForm.moved === b && s.chipOn]} onPress={() => setDebtForm({ ...debtForm, moved: b })}>
+                            <Text style={[s.chipText, debtForm.moved === b && { color: 'white' }]}>{b ? L('Evet', 'Yes') : L('Hayır', 'No')}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      {debtForm.moved ? (
+                        <>
+                          <Text style={s.small2}>{debtForm.dir === 'owe' ? L('Gelir olarak yazılır, ayrıca gelir girmene gerek yok.', 'Recorded as income, no need to add it again.') : L('Gider olarak yazılır.', 'Recorded as an expense.')}</Text>
+                          <Text style={s.label}>{debtForm.dir === 'owe' ? L('Hangi hesaba?', 'Into which account?') : L('Hangi hesaptan?', 'From which account?')}</Text>
+                          <PayChips cards={debits} all={data.cards} value={debtForm.pay} lang={lang} onPick={(id) => setDebtForm({ ...debtForm, pay: id })} />
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
                   {debtForm.id ? (
                     <TouchableOpacity
                       style={[s.btn, { backgroundColor: '#eef7f1', marginTop: 14 }]}
@@ -903,9 +944,18 @@ export default function Cards() {
                     const q = parseNum(debtForm.qty, lang);
                     if (!debtForm.person.trim()) return setDebtErr(L('Kişinin adını yaz', 'Enter a name'));
                     if (!(q > 0)) return setDebtErr(L('Miktarı yaz', 'Enter the amount'));
-                    const x = { person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), date: today() };
-                    if (debtForm.id) updateDebt(debtForm.id, x);
-                    else addDebt(x);
+                    const val = debtValue({ unit: debtForm.unit, qty: q }, cur, prices);
+                    if ((debtForm.due || debtForm.moved) && val === undefined) return setDebtErr(L('Güncel fiyat alınamadı, biraz sonra tekrar dene', 'Price not available yet, try again shortly'));
+                    const due = debtForm.due || undefined;
+                    const dueAmt = due ? val : undefined;
+                    if (debtForm.id) {
+                      // Tarih kayıtta ilk girildiği gün kalır
+                      const old = data.debts.find((d) => d.id === debtForm.id);
+                      updateDebt(debtForm.id, { person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), due }, dueAmt ?? (old?.due ? 0 : undefined));
+                    } else {
+                      const start = debtForm.moved && val ? { amount: Math.round(val * 100) / 100, pay: debtForm.pay || undefined } : undefined;
+                      addDebt({ person: debtForm.person.trim(), dir: debtForm.dir, unit: debtForm.unit, qty: q, note: debtForm.note.trim(), date: today(), due }, { start, dueAmt });
+                    }
                     setDebtForm(null);
                   }}
                 >
