@@ -1175,7 +1175,19 @@ export default function Home() {
           ) : null}
         </>
       ) : null;
-    // Tek kutu, iki ince satır: üstte ad ve tutar; altta tarih, işaretler ve (ödenecekse) Öde / Ertele
+    const btnRow = !!payButtons && !(isLate && item.cardDue);
+    const actions = (
+      <>
+        {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
+        {!isLate || !item.cardDue ? payButtons : null}
+        {item.cardDue ? null : (
+          <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={s.cX}>×</Text>
+          </TouchableOpacity>
+        )}
+      </>
+    );
+    // Tek kutu: üstte ad ve tutar; altta tarih ve işaretler; ödenecekse Öde / Ertele kendi satırında
     return (
       <TouchableOpacity
         key={item.id}
@@ -1208,22 +1220,18 @@ export default function Home() {
         <View style={s.cLine}>
           <Text style={[s.cMeta, isLate && { color: '#c0392b', fontWeight: '700' }]} numberOfLines={2}>
             {isLate && !item.cardDue ? '' : dateLabel}
-            {item.deferred ? L(' · ertelendi', ' · deferred') : ''}
+            {item.deferred ? L(` · ${item.deferred.slice(8)}.${item.deferred.slice(5, 7)}'den ertelendi`, ` · deferred from ${item.deferred.slice(8)}.${item.deferred.slice(5, 7)}`) : ''}
             {item.paidOn && !pend ? L(` · ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}'de ödendi (geçen ayın)`, ` · paid ${item.paidOn.slice(8)}.${item.paidOn.slice(5, 7)}`) : ''}
             {!pend ? ` · ${fmtPct(share)}` : ''}
             {item.pay ? ' ' + payIcon(item.pay) : ''}
             {item.inst ? `${isLate && !item.cardDue ? '' : ' · '}${item.inst.i}/${item.inst.n}` : ''}
             {item.photo ? ' 📎' : ''}
           </Text>
-          {isRepeating(item) ? <Text style={s.recTag}>{L('🔁 her ay', '🔁 monthly')}</Text> : null}
-          {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
-          {!isLate || !item.cardDue ? payButtons : null}
-          {item.cardDue ? null : (
-            <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={s.cX}>×</Text>
-            </TouchableOpacity>
-          )}
+          {isRepeating(item) ? <Text style={s.recTag} numberOfLines={1}>{L('🔁 her ay', '🔁 monthly')}</Text> : null}
+          {!btnRow ? actions : null}
         </View>
+        {/* Dar sütunda Öde / Ertele / Geldi ayrı satırda: tarih ve 'her ay' etiketi sıkışıp harf harf kırılmasın */}
+        {btnRow ? <View style={[s.cLine, { justifyContent: 'flex-end', marginTop: 4 }]}>{actions}</View> : null}
       </TouchableOpacity>
     );
   }
@@ -2419,7 +2427,7 @@ const s = StyleSheet.create({
   repeatRowOn: { backgroundColor: '#eef2ff', borderRadius: 10, padding: 8, marginHorizontal: -8 },
   recBox: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#6c4fd8', borderRadius: 10, padding: 10, marginTop: 10 },
   recBoxT: { color: '#3b2a8f', fontSize: 13, fontWeight: '700' },
-  recTag: { fontSize: 10, fontWeight: '800', color: '#6c4fd8', backgroundColor: '#efeaff', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden' },
+  recTag: { flexShrink: 0, fontSize: 10, fontWeight: '800', color: '#6c4fd8', backgroundColor: '#efeaff', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden' },
   monthNote: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, backgroundColor: '#fff8db', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
   monthNoteT: { flex: 1, fontSize: 13, color: '#7a5b00', fontWeight: '600' },
   monthNoteL: { fontSize: 13, color: '#0B1F4B', fontWeight: '800', textDecorationLine: 'underline' },
