@@ -49,7 +49,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
   // Ayın gerçek rakamları (onaylanmış bütçeler gider sayılmaz)
   const sums = (m: string) => {
-    const items = monthItems(data, m);
+    const items = monthItems(data, m, 'spend');
     const inc = items.filter((x) => x.type === 'income');
     const exp = items.filter((x) => x.type === 'expense' && !x.fromPlan);
     const byCat = (list: Item[]) => {

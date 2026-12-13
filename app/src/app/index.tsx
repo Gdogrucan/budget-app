@@ -5,7 +5,7 @@ import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
+import { useStore, money, today, monthAdd, monthItems, cardPending, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction, notify } from '../confirm';
@@ -21,7 +21,8 @@ import { DOCS_ON } from '../features';
 import { track } from '../analytics';
 import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
-import { cardStat, cardInterest } from '../cards';
+import { cardStat, cardInterest, cashOnHand } from '../cards';
+import { monthBudget } from '../budget';
 import { cardLabel, loanName, LOAN_KINDS } from '../names';
 import PayChips from '../PayChips';
 import { pct as fmtPct } from '../pct';
@@ -118,30 +119,8 @@ export default function Home() {
   const openingSum = items.filter((x) => x.type === 'income' && x.cat === OPENING_CAT).reduce((n, x) => n + x.amount, 0);
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
-  const tdy0 = today();
-  const cardDues: Item[] = data.cards
-    .filter((c) => c.kind === 'credit')
-    .map((c) => ({ c, st: cardStat(data, c) }))
-    // Elle girilen ödenmemiş ekstre yoksa, uygulamaya girilen harcamalardan kesilen son ekstre (geçmiş tarihli harcamalar dahil) ödenecek olur.
-    // Bu harcamalar zaten gider sayıldığı için ekstre tutarı (cardStmt) gider toplamına ikinci kez eklenmez.
-    .map(({ c, st }) => ({ c, st, stmt: st.carryLeft <= 0.005 && st.toPay > 0.005 }))
-    .filter(({ c, st, stmt }) => (st.carryLeft > 0.005 || stmt) && target === (c.deferYm && c.deferYm > cur ? c.deferYm : cur))
-    .map(({ c, st, stmt }) => {
-      const late = stmt ? tdy0 > st.due : st.carryLate;
-      return {
-        id: 'carddue-' + c.id,
-        type: 'expense' as const,
-        title: cardLabel(c, data.cards, lang),
-        cat: 'card_old',
-        tag: cardLabel(c, data.cards, lang),
-        amount: Math.round((stmt ? st.toPay : st.carryLeft) * 100) / 100,
-        date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : late ? today() : st.due,
-        by: '',
-        cardDue: c.id,
-        ...(stmt ? { cardStmt: true } : {}),
-        ...(late ? { late: 1 } : {}),
-      };
-    });
+  const mb = monthBudget(data, target, lang);
+  const cardDues: Item[] = mb.dues;
   const expItems = [...items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan)), ...cardDues];
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
   const planCats = new Set(expItems.filter((x) => x.fromPlan).map((x) => x.cat));
@@ -203,11 +182,11 @@ export default function Home() {
   }
   const income = incItems.reduce((s, x) => s + x.amount, 0);
   // Gider ve Harcanabilir sadece gerçekleşen harcamayla hesaplanır; onaylanmış öneriler bütçedir, gider sayılmaz
-  const expense = expItems.filter((x) => !x.fromPlan && !x.cardStmt).reduce((s, x) => s + x.amount, 0);
+  // Kalan bütçe: gelir + ay başı − bütçeye giren gider (kartla harcama ekstre kesiminde) ± kart ödeme seçimi (Bütçe sayfası)
+  const expense = mb.expense;
   const budgetLeft = expItems.filter((x) => x.fromPlan).reduce((s, x) => s + x.amount, 0);
-  // Geçen aylardan devreden para da harcanabilir paraya eklenir
-  const carry = carryFor(data, target);
-  const left = income + openingSum + carry - expense;
+  const carry = mb.carry;
+  const left = mb.remaining;
   // Sabit = her ay tekrarlanan. Sabit gider, öneri hesabıyla aynı kurala göre.
   const fixedInc = incItems.filter((x) => x.rid && !EXTRA_INCOME_CATS.includes(x.cat ?? '')).reduce((s, x) => s + x.amount, 0);
   const fixedExp = computeSuggestion(items, data.plan).fixed;
@@ -931,7 +910,8 @@ export default function Home() {
   const canPayNow = (item: Item) => (item.cardDue ? item.date.slice(0, 7) <= monthAdd(cur, 1) : item.date <= payHorizon);
   // ---------- Hesaplar ve bakiye mutabakatı ----------
   const debits = data.cards.filter((c) => c.kind === 'debit');
-  const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0);
+  // Eldeki nakit: banka hesapları + Para çek ile çekilip henüz harcanmamış nakit
+  const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0) + cashOnHand(data);
   const [balOpen, setBalOpen] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
   const [balIn, setBalIn] = useState<Record<string, string>>({});
@@ -1041,6 +1021,8 @@ export default function Home() {
   }
 
   const [payCardsOpen, setPayCardsOpen] = useState(false);
+  const [paidOpen, setPaidOpen] = useState<string[]>([]); // Ödendi'de açık ana kalem grupları
+  const cardPend = cardPending(data).sort((a, b) => (a.date < b.date ? 1 : -1));
   const [payCardOpen, setPayCardOpen] = useState<string[]>([]); // çok ödemeli kartlardan açık olanlar (etikete göre)
   // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
@@ -1305,91 +1287,66 @@ export default function Home() {
           </TouchableOpacity>
         ) : null}
         <View style={s.card}>
-          {/* Üst sıra: solda Harcanabilir, sağda Gider sütunuyla aynı hizada "Gelirin dağılımı" ve pasta */}
-          <View style={[s.row, { marginBottom: 8, alignItems: 'flex-start' }]}>
+          {/* Sade bant: solda Kalan bütçe, sağda Eldeki nakit; altında tek satır döküm ve günlük ortalama */}
+          <View style={[s.row, { alignItems: 'flex-start' }]}>
             <View style={s.half}>
-              <Text style={s.label}>{t('home.remaining')}</Text>
+              <Text style={s.label}>{L('Kalan bütçe', 'Budget left')}</Text>
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {leftText}
               </Text>
-
               {budgetLeft > 0 ? (
                 <Text style={s.budgetLeft} numberOfLines={1}>
                   {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
                 </Text>
               ) : null}
             </View>
-            <View style={[s.half, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <IncomeLegend
-                  income={Math.max(0, income + openingSum + carry)}
-                  fixed={fixedExp}
-                  other={expense - fixedExp}
-                  currency={data.currency}
-                  lang={lang}
-                  bars={data.chart === 'bar'}
-                />
-              </View>
-              {data.chart === 'pie' ? (
-                <IncomeDonut income={Math.max(0, income + openingSum + carry)} fixed={fixedExp} other={expense - fixedExp} lang={lang} size={52} />
-              ) : null}
-            </View>
-          </View>
-          <View style={s.row}>
             <View style={s.half}>
-              <Text style={s.label}>{t('home.income')}</Text>
-              <Text style={s.mid}>{money(income, data.currency)}</Text>
-              {pendInc.length ? (
+              {debits.length && off === 0 ? (
+                (() => {
+                  // Hesaplardaki para, her şey ödenip beklenen gelirler gelince bütçeyle (kart seçimi hariç) tutmalı; tutmuyorsa eksik kayıt var
+                  const pendSum = pendExp.reduce((n, x) => n + x.amount, 0);
+                  const after = cashNowTotal - pendSum + pendIncSum;
+                  const diff = Math.round(after - mb.left);
+                  const ok = Math.abs(diff) < 100;
+                  return (
+                    <TouchableOpacity onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left: mb.left, diff }))} activeOpacity={0.7}>
+                      <Text style={s.label}>{L('Eldeki nakit', 'Cash at hand')}</Text>
+                      <Text style={[s.mid, cashNowTotal < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(cashNowTotal, data.currency)}</Text>
+                      <Text style={[s.small, !ok && data.recon ? { color: '#FFD60A' } : null]} numberOfLines={1}>
+                        {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('kayıtlarla tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })()
+              ) : (
                 <>
-                  <Text style={s.small}>{L('Gelen · Beklenen', 'Received · Expected')}</Text>
-                  <Text style={s.smallAmt} numberOfLines={1}>
-                    {num(income - pendIncSum)} · {num(pendIncSum)}
-                  </Text>
+                  <Text style={s.label}>{L('Gider', 'Expenses')}</Text>
+                  <Text style={s.mid} numberOfLines={1}>{moneyShort(expense, data.currency)}</Text>
                 </>
-              ) : null}
-              {carry !== 0 || openingSum !== 0 ? (
-                <TouchableOpacity onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
-                  <Text style={s.small}>{L('Ay başında', 'Start of month')} {startOpen ? '▾' : '▸'}</Text>
-                  <Text style={[s.smallAmt, carry + openingSum < 0 && { color: '#ff6b6b' }]}>{money(carry + openingSum, data.currency)}</Text>
-                  {startOpen ? (
-                    <Text style={s.small}>
-                      {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) : ''}
-                      {openingSum && carry ? '\n' : ''}
-                      {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) : ''}
-                    </Text>
-                  ) : null}
-                </TouchableOpacity>
-              ) : null}
-              {debits.length && off === 0
-                ? (() => {
-                    // Hesaplardaki para, her şey ödenip beklenen gelirler gelince Harcanabilir'e eşit olmalı; değilse eksik kayıt var
-                    const after = cashNowTotal - pendExp.reduce((n, x) => n + x.amount, 0) + pendIncSum;
-                    const diff = Math.round(after - left);
-                    const ok = Math.abs(diff) < 100;
-                    const pendSum = pendExp.reduce((n, x) => n + x.amount, 0);
-                    return (
-                      <TouchableOpacity style={s.cashBox} onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left, diff }))} activeOpacity={0.7}>
-                        <Text style={s.cashBoxT} numberOfLines={1}>
-                          🏦 {L('Hesaplarda', 'Accounts')} <Text style={{ color: 'white', fontWeight: '800' }}>{num(cashNowTotal)}</Text>
-                        </Text>
-                        <Text style={[s.cashBoxS, !ok && { color: '#FFD60A' }]} numberOfLines={1}>
-                          {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('Harcanabilir ile tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })()
-                : null}
-            </View>
-            <View style={s.half}>
-              <Text style={s.label}>{t('home.expenses')}</Text>
-              <Text style={s.mid}>{money(expense, data.currency)}</Text>
-              <Text style={s.small}>{L('Ödendi · Ödenecek', 'Paid · To pay')}</Text>
-              <Text style={s.smallAmt} numberOfLines={1}>
-                {num(expense - pendExpThis)} · <Text style={pendExpThis > 0 ? { color: '#FFD60A' } : undefined}>{num(pendExpThis)}</Text>
-              </Text>
-
+              )}
             </View>
           </View>
+          <TouchableOpacity onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
+            <Text style={[s.small, { marginTop: 8 }]} numberOfLines={startOpen ? undefined : 2}>
+              {carry + openingSum !== 0 ? L(`Ay başı ${num(carry + openingSum)} + `, `Start ${num(carry + openingSum)} + `) : ''}
+              {L(`Gelir ${num(income)} − Sabit ${num(mb.fixed)} − Kart ${num(mb.card)} − Diğer ${num(mb.other)}`, `Income ${num(income)} − Fixed ${num(mb.fixed)} − Card ${num(mb.card)} − Other ${num(mb.other)}`)}
+              {mb.adjust ? L(` ${mb.adjust > 0 ? '+' : '−'} kart seçimi ${num(Math.abs(mb.adjust))}`, ` ${mb.adjust > 0 ? '+' : '−'} card choice ${num(Math.abs(mb.adjust))}`) : ''}
+            </Text>
+            {startOpen ? (
+              <Text style={s.small}>
+                {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) + '\n' : ''}
+                {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
+                {L('Kartla harcama, ekstre kesildiği ay bütçeden düşer.', 'Card spending counts when the statement is cut.')}
+              </Text>
+            ) : null}
+          </TouchableOpacity>
+          {off === 0 ? (
+            <Text style={s.small} numberOfLines={1}>
+              {perDay > 0 ? L(`Günde ortalama ${num(perDay)} harcayabilirsin`, `About ${num(perDay)} a day`) : L('Bu ay bütçe ekside', 'Over budget this month')}
+              {pendExpThis > 0 ? <Text style={{ color: '#FFD60A' }}>{L(` · Ödenecek ${num(pendExpThis)}`, ` · To pay ${num(pendExpThis)}`)}</Text> : null}
+              {pendIncSum > 0 ? L(` · Beklenen ${num(pendIncSum)}`, ` · Expected ${num(pendIncSum)}`) : ''}
+            </Text>
+          ) : null}
         </View>
 
         {(() => {
@@ -1478,7 +1435,40 @@ export default function Home() {
               </>
             ) : null}
             {latePaid.map(card)}
-            {grouped(paidExpCards).map(card)}
+            {/* Ödendi: önce bütçe kartları ve kart ödemeleri, sonra ana kalemlere göre kapalı gruplar (dokununca açılır) */}
+            {paidExpCards.filter((x) => x.fromPlan || x.id === 'group-cardpay').map(card)}
+            {GROUPS.map((g) => {
+              const list = paidExpCards.filter((x) => !x.fromPlan && x.id !== 'group-cardpay' && groupOf(x.cat) === g.key);
+              if (!list.length) return null;
+              const total = list.reduce((n, x) => n + (x.id === 'group-subs' ? subsItems.filter((y) => !isPending(y)).reduce((m, y) => m + y.amount, 0) : x.amount), 0);
+              const open = paidOpen.includes(g.key);
+              return (
+                <View key={'pg-' + g.key}>
+                  <TouchableOpacity activeOpacity={0.7} onPress={() => setPaidOpen(open ? paidOpen.filter((k) => k !== g.key) : [...paidOpen, g.key])} style={[s.cItem, { borderLeftColor: g.color }]}>
+                    <View style={s.cLine}>
+                      <Text style={s.cTitle} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
+                      <Text style={[s.cAmt, { color: PAID_GREY }]} numberOfLines={1}>✓ {moneyShort(total, data.currency)}</Text>
+                    </View>
+                    <Text style={s.cMeta}>{L(`${list.length} kayıt`, `${list.length} entries`)} {open ? '▴' : '▾'}</Text>
+                  </TouchableOpacity>
+                  {open ? grouped(list).map(card) : null}
+                </View>
+              );
+            })}
+            {off === 0 && cardPend.length ? (
+              <>
+                <TouchableOpacity activeOpacity={0.7} onPress={() => setPaidOpen(paidOpen.includes('cardpend') ? paidOpen.filter((k) => k !== 'cardpend') : [...paidOpen, 'cardpend'])} style={[s.cItem, { borderLeftColor: catColor('card_old'), marginTop: 8 }]}>
+                  <View style={s.cLine}>
+                    <Text style={s.cTitle} numberOfLines={1}>💳 {L('Kartla harcananlar', 'On credit cards')}</Text>
+                    <Text style={[s.cAmt, { color: '#5b6785' }]} numberOfLines={1}>{moneyShort(cardPend.reduce((n, x) => n + x.amount, 0), data.currency)}</Text>
+                  </View>
+                  <Text style={s.cMeta}>
+                    {L('ekstreye gidecek, kesimde bütçeden düşer', 'goes to the statement; counted when cut')} {paidOpen.includes('cardpend') ? '▴' : '▾'}
+                  </Text>
+                </TouchableOpacity>
+                {paidOpen.includes('cardpend') ? cardPend.map(card) : null}
+              </>
+            ) : null}
           </View>
         </View>
       </ScrollView>
