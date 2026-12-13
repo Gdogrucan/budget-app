@@ -970,7 +970,8 @@ export default function Home() {
     // İlk güncelleme ve uygulamanın ilk ayıysa: ay başındaki para (başlangıç bakiyesi) bugünkü paradan geriye hesaplanır
     if (!r && !data.txs.some((x) => x.date < `${cur}-01` && !x.inst && !x.rid)) {
       const t = today();
-      const mine = data.txs.filter((y) => y.date.startsWith(cur) && y.date <= t && !y.fromPlan && y.cat !== OPENING_CAT && !y.recon);
+      // Vadesinden önce Öde ile ödenmiş kayıt (ör. 20'sindeki taksit 9'unda) bugün hesaptan çıkmış sayılır; yoksa ay başındaki para eksik çıkar ve gider iki kez düşer
+      const mine = data.txs.filter((y) => y.date.startsWith(cur) && (y.date <= t || !!y.paid) && !y.fromPlan && y.cat !== OPENING_CAT && !y.recon);
       const sched = (y: Tx) => !!(y.inst || y.rid) && !y.paid;
       const inc = mine.filter((y) => y.type === 'income' && !sched(y)).reduce((n, y) => n + y.amount, 0);
       const out = mine.filter((y) => y.type === 'expense' && !y.oldDebtOf && !(y.pay && creditIds.has(y.pay)) && !sched(y)).reduce((n, y) => n + y.amount, 0);
