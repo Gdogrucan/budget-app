@@ -324,9 +324,17 @@ export default function Home() {
     if (item.inst && item.paid && LOAN_CATS.includes(item.cat ?? '')) {
       const nm = item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag || catLabel(item.cat ?? '', lang);
       const kind = item.cat === 'debt' && !(item.tag ?? '').includes('·') ? L(' · Kredi', ' · Loan') : '';
+      // Gerçekte ne zaman ve hangi hesaptan ödendiği (Öde ile onaylandıysa); eski kayıtlarda bilinmiyorsa yazılmaz
+      const pd = item.paidOn ?? (item.paidTs ? (() => { const d = new Date(item.paidTs); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() : undefined);
+      const src = item.pay ? data.cards.find((c) => c.id === item.pay) : undefined;
+      const srcName = src ? cardLabel(src, data.cards, lang) : item.paidTs ? L('Nakit / diğer', 'Cash / other') : undefined;
+      const due = item.deferred ?? item.date;
       notify(
         `${nm}${kind}, ${item.inst.i}/${item.inst.n}`,
-        L(`Taksit ${money(item.amount, data.currency)} · vade ${showDate(item.date)}${item.paidOn ? ` · ${showDate(item.paidOn)}'de ödendi` : ' · ödendi'}.\n\nÖdenmiş taksit değiştirilemez. Krediyi Cüzdan > Krediler'den düzenleyebilirsin.`, `Installment ${money(item.amount, data.currency)} · due ${showDate(item.date)} · paid.\n\nA paid installment cannot be changed. Edit the loan in Wallet > Loans.`)
+        L(
+          `Taksit ${money(item.amount, data.currency)} · vade ${showDate(due)}${item.deferred ? ' (ertelendi)' : ''}\nÖdendi: ${pd ? showDate(pd) : 'tarih kayıtlı değil'}${srcName ? ` · ${srcName}` : ''}\n\nÖdenmiş taksit değiştirilemez. Krediyi Cüzdan > Krediler'den düzenleyebilirsin.`,
+          `Installment ${money(item.amount, data.currency)} · due ${showDate(due)}${item.deferred ? ' (deferred)' : ''}\nPaid: ${pd ? showDate(pd) : 'date not recorded'}${srcName ? ` · ${srcName}` : ''}\n\nA paid installment cannot be changed. Edit the loan in Wallet > Loans.`
+        )
       );
       return;
     }
@@ -847,7 +855,27 @@ export default function Home() {
   // Abonelikler grup kartı: toplam ve her aboneliğin adı/bedeli; en pahalı 5'i, gerisi 'Tümü' ile
   // Ödendi / Geldi: tekrarlayan kayıt gerçek kayda çevrilir; geçen aydan kalan taksit ödenince kredinin gecikme sayacı da düşer
   // from: ödemenin çıktığı banka hesabı ('' nakit); verilmezse kaydın kendi ödeme bilgisi kalır
-  function markPaid(item: Item, from?: string) {
+  // Ertelenmiş eski taksit varken sonraki taksitte Öde'ye basılırsa ödeme önce eski taksidi kapatır
+  // (ertelenen taksit sonraki taksitten sonraya kaymış olabilir; banka da en eski taksitten düşer)
+  function instTarget(item: Item): Item {
+    if (!item.inst || item.cardDue || item.virtual) return item;
+    const older = data.txs
+      .filter((x) => x.inst?.g === item.inst!.g && x.inst.i < item.inst!.i && !x.paid && x.deferred)
+      .sort((a, b) => a.inst!.i - b.inst!.i)[0];
+    return older ?? item;
+  }
+  function markPaid(item0: Item, from?: string) {
+    const item = instTarget(item0);
+    if (item !== item0) {
+      const payP0 = from === undefined ? {} : { pay: from || undefined };
+      // Kapanan eski taksit ödendiği güne taşınır; geçmiş aydan ertelendiyse kredinin gecikme sayacı da düşer
+      updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP0, date: today() });
+      if (item.deferred && item.deferred < `${cur}-01`) {
+        const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
+        if (g) setLoanMeta(item.inst!.g, { late: Math.max(0, (g.late ?? 0) - 1) });
+      }
+      return;
+    }
     if (item.cardDue) {
       addCardPay({ cardId: item.cardDue, amount: item.amount, date: today(), ...(from ? { from } : {}) });
       updateCard(item.cardDue, { deferYm: undefined });
@@ -860,7 +888,7 @@ export default function Home() {
     else updateTx(item.id, { paid: true, paidTs: Date.now(), ...payP, ...(item.date < `${cur}-01` ? { paidOn: today() } : {}) });
     // Alacak / verecek vadesi ödendi: borç kapanır (ödenen kayıt gelir/gider olarak kalır)
     if (item.debtId) removeDebt(item.debtId);
-    if (item.inst && item.date < `${cur}-01`) {
+    if (item.inst && (item.deferred ?? item.date) < `${cur}-01`) {
       const g = data.txs.find((x) => x.inst?.g === item.inst!.g && (x.late ?? 0) > 0);
       if (g) setLoanMeta(item.inst.g, { late: Math.max(0, (g.late ?? 0) - 1) });
     }
@@ -873,7 +901,11 @@ export default function Home() {
     const nextYm = own > monthAdd(cur, 1) ? own : monthAdd(cur, 1);
     if (item.cardDue) return updateCard(item.cardDue, { deferYm: nextYm });
     if (item.virtual) return;
-    updateTx(item.id, { date: occurrenceOf(nextYm, Number(item.date.slice(8, 10))), deferred: item.deferred ?? item.date });
+    // Geçmiş aydan kalan (gecikmiş) kayıt bu ayın aynı gününe ertelenir (gün geçtiyse gelecek aya);
+    // yoksa gelecek aya atlayıp sonraki taksitle çakışır, bu ay sadece sonraki taksit ödenecek görünür
+    const day = Number(item.date.slice(8, 10));
+    const ym = own <= cur && occurrenceOf(cur, day) >= today() ? cur : nextYm;
+    updateTx(item.id, { date: occurrenceOf(ym, day), deferred: item.deferred ?? item.date });
   }
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -1565,6 +1597,17 @@ export default function Home() {
                   {L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
                   {payItem.cardDue ? (payItem.late ? L(' · faiz işliyor', ' · accruing') : L(` · son ödeme ${showDate(payItem.date)}`, ` · due ${showDate(payItem.date)}`)) : ` · ${showDate(payItem.date)}`}
                 </Text>
+                {(() => {
+                  const t = instTarget(payItem);
+                  return t !== payItem && t.inst && payItem.inst ? (
+                    <Text style={[s.note, { color: '#c0392b', fontWeight: '700' }]}>
+                      {L(
+                        `Bu ödeme önce ${t.deferred ? `${showDate(t.deferred)}'den ertelenen ` : ''}${t.inst.i}/${t.inst.n}. taksidi kapatır; ${payItem.inst.i}/${payItem.inst.n}. taksit ödenecekte kalır.`,
+                        `This payment closes installment ${t.inst.i}/${t.inst.n}${t.deferred ? ` (deferred from ${showDate(t.deferred)})` : ''} first; ${payItem.inst.i}/${payItem.inst.n} stays due.`
+                      )}
+                    </Text>
+                  ) : null;
+                })()}
                 {payItem.cardDue ? (
                   <>
                     <Text style={s.fieldLabel}>{L('Ödediğin tutar (kısmi olabilir)', 'Amount paid (can be partial)')}</Text>
