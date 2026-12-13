@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, today, numLocale, numText, parseNum } from '../store';
 import type { Item } from '../store';
-import { monthBudget } from '../budget';
+import { monthBudget, spendBase } from '../budget';
 import { computeSuggestion, amtOf } from '../Suggest';
 import { cardStat, cardDueNow, approxInterest } from '../cards';
 import { cardLabel } from '../names';
@@ -27,21 +27,15 @@ export default function Budget() {
   const m = (n: number) => money(n, cur);
   const ready = data.budgetReady?.[ym];
 
-  // Öneri: sabit gelir − sabit gider (+ ek gelirin payı) − bu ay ödenen eski kart borçları − kart ödemeleri (seçime göre, faiz dahil)
-  const sug = computeSuggestion(mb.items, data.plan, amtOf(data));
-  const cardOldPaid = mb.items.filter((x) => x.type === 'expense' && x.cat === 'card_old' && !x.fromPlan).reduce((n, x) => n + x.amount, 0);
-  const dueBudget = (id: string) => (mb.dues.find((x) => x.cardDue === id) as (Item & { budgetAmt?: number }) | undefined)?.budgetAmt ?? 0;
-  // Kartın bu ay bütçeye yükü: elle girilen ekstrenin uygulamada olmayan kısmı, seçilen ödemeye göre (+ faiz)
-  const need = (r: (typeof mb.rows)[number]) => {
-    const own = dueBudget(r.c.id);
-    if (r.due <= 0) return 0;
-    return Math.max(0, own * (r.pay / r.due)) + r.interest;
-  };
-  const cardNeed = mb.rows.reduce((n, r) => n + need(r), 0);
-  const base = sug.base - cardOldPaid - cardNeed;
-  // Asgari ödenirse açık ne olur
-  const minNeed = mb.rows.reduce((n, r) => n + (r.due > 0 ? dueBudget(r.c.id) * (r.min / r.due) : 0) + approxInterest(data, r.c, r.due, r.min), 0);
-  const baseIfMin = sug.base - cardOldPaid - minNeed;
+  // Öneri: sabit gelir − sabit gider (+ ek gelirin payı) − bu ay ödenen eski kart borçları − kart ödemeleri; Kalan bütçeyi aşmaz
+  const sb = spendBase(mb, data.plan, amtOf(data));
+  const sug = sb.sug;
+  const base = sb.base;
+  // Kartlarda asgari ödenirse: hem öneri hesabı hem Kalan bütçe ona göre
+  const minInt = (r: (typeof mb.rows)[number]) => approxInterest(data, r.c, r.due, r.min);
+  const rawIfMin = sug.base - sb.cardOldPaid - mb.rows.reduce((n, r) => n + sb.part(r, r.min, minInt(r)), 0);
+  const leftIfMin = mb.left + mb.rows.reduce((n, r) => n + (r.due - r.min) - minInt(r), 0);
+  const baseIfMin = Math.min(rawIfMin, leftIfMin);
   const investPct = ready === 'none' ? INVEST_PCT.none : INVEST_PCT.entered;
   const invest = base > 0 ? (base * investPct) / 100 : 0;
   const spend = base - invest;
@@ -117,7 +111,7 @@ export default function Budget() {
             <>
               <Text style={s.bigDark}>{m(base)}</Text>
               <Text style={s.note}>
-                {L('Sabit gelir − sabit giderler − kart ödemeleri', 'Fixed income − fixed costs − card payments')}
+                {L('Sabit gelir − sabit giderler − kart ödemeleri; Kalan bütçeyi aşmaz', 'Fixed income − fixed costs − card payments; never above budget left')}
                 {sug.extraSpend > 0 ? L(` (+ ek gelirin %${sug.extraPct}'i)`, ` (+ ${sug.extraPct}% of extra income)`) : ''}
               </Text>
               <View style={s.lineD}><Text style={s.dk}>📈 {L(`Yatırım (%${investPct})`, `Invest (${investPct}%)`)}</Text><Text style={s.dv}>{num(invest)}</Text></View>

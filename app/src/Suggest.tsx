@@ -23,13 +23,15 @@ type Props = {
   lang: 'tr' | 'en';
   confirmed: boolean; // bu ay öneri daha önce onaylandı mı
   onConfirm: (lines: PlanLine[]) => void;
+  limit?: number; // Kalan bütçe ve kart ödemeleriyle sınır
 };
 
 // Sabit = her ay tekrarlanan. Öneri kalemlerindeki tekrarlar (ör. otomatik birikim) sabit gider sayılmaz,
 // o kalemin harcamasına yazılır.
 // Ekstra gelir (tekrarlanmayan gelir): yüzde plan.extra kadarı dağıtılabilir paraya eklenir, kalanı yatırım önerisi olur.
 // Hiç tekrarlanan gelir yoksa bütün gelir sabit sayılır (maaşını tek seferlik girenler için).
-export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
+// limit: kart ödemeleri ve Kalan bütçe hesaba katılınca dağıtılabilecek en fazla tutar (budget.ts spendBase)
+export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan, limit?: number) {
   // Devreden para önceden kazanılmış paradır, bu ayın dağıtımına girmez
   const income = items.filter((x) => x.type === 'income' && x.cat !== OPENING_CAT).reduce((s, x) => s + x.amount, 0);
   // Yatırım getirisi tekrarlansa da sabit gelir sayılmaz
@@ -44,10 +46,11 @@ export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
   const extraPct = plan[EXTRA_KEY] ?? DEFAULT_PLAN[EXTRA_KEY];
   const extraSpend = (extra * extraPct) / 100;
   const extraInvest = extra - extraSpend;
-  const base = fixedInc - fixed + extraSpend;
+  const base0 = fixedInc - fixed + extraSpend;
+  const base = limit !== undefined ? Math.min(base0, limit) : base0;
   const rows = PLAN_CATS.map((key) => {
     // Tutar modunda kalem tutarı sabittir, yüzde sadece bilgi için hesaplanır
-    const amount = amt ? amt[key] ?? 0 : base > 0 ? (base * (plan[key] ?? 0)) / 100 : 0;
+    const amount = amt ? (base > 0 ? Math.min(amt[key] ?? 0, base) : 0) : base > 0 ? (base * (plan[key] ?? 0)) / 100 : 0;
     const pct = amt ? (base > 0 ? Math.round((amount / base) * 100) : 0) : plan[key] ?? 0;
     // Onaylanmış öneri giderleri gerçek harcama sayılmaz
     const spent = items.filter((x) => x.type === 'expense' && groupOf(x.cat) === key && !x.fromPlan).reduce((s, x) => s + x.amount, 0);
@@ -55,12 +58,12 @@ export function computeSuggestion(items: Item[], plan: Plan, amt?: Plan) {
   });
   const totalPct = PLAN_CATS.reduce((s, k) => s + (plan[k] ?? 0), 0);
   const free = base - rows.reduce((s, r) => s + r.amount, 0);
-  return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest, base, rows, free, freePct: Math.max(0, 100 - totalPct) };
+  return { income, fixedInc, noFixedInc, fixed, extra, extraPct, extraSpend, extraInvest: base > 0 ? extraInvest : 0, base, base0, rows, free, freePct: Math.max(0, 100 - totalPct) };
 }
 
 // Onaylanınca (ya da yeniden dağıtılınca) gidere yazılacak kalemler: bütçe = önerilen tutar
-export function planLines(items: Item[], plan: Plan, amt?: Plan): PlanLine[] {
-  const { rows, extraInvest, base } = computeSuggestion(items, plan, amt);
+export function planLines(items: Item[], plan: Plan, amt?: Plan, limit?: number): PlanLine[] {
+  const { rows, extraInvest, base } = computeSuggestion(items, plan, amt, limit);
   if (base <= 0) return [];
   // Ekstra gelirden gelen yatırım önerisi Yatırım bütçesine eklenir
   return rows
@@ -68,13 +71,13 @@ export function planLines(items: Item[], plan: Plan, amt?: Plan): PlanLine[] {
     .filter((x) => x.amount > 0);
 }
 
-export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, onConfirm }: Props) {
+export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, onConfirm, limit }: Props) {
   const plan = cfg.plan;
   const amt = amtOf(cfg);
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const [editing, setEditing] = useState(false);
   // Sade panel: dağıtılacak tutar, kalem başına öneri, yatırım önerisi ve Onayla
-  const { income, noFixedInc, extraPct, extraInvest, base, rows } = computeSuggestion(items, plan, amt);
+  const { income, noFixedInc, extraPct, extraInvest, base, base0, rows } = computeSuggestion(items, plan, amt, limit);
 
   return (
     <View style={s.panel}>
@@ -82,6 +85,13 @@ export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, on
       {base > 0 ? (
         <Text style={s.formula}>
           {L('Dağıtılacak', 'To split')} <Text style={{ fontWeight: '700' }}>{money(base, currency)}</Text>
+        </Text>
+      ) : null}
+      {base > 0 ? (
+        <Text style={s.tip}>
+          {limit !== undefined
+            ? L('Sabit gelir − sabit giderler − kart ödemeleri; Kalan bütçeyi aşmaz.', 'Fixed income − fixed costs − card payments; never above budget left.')
+            : L('Sabit gelir − sabit giderler.', 'Fixed income − fixed costs.')}
         </Text>
       ) : null}
       {noFixedInc && income > 0 ? (
@@ -97,7 +107,9 @@ export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, on
         <Text style={s.msg}>{L('Bu ay dağıtılacak para yok: önce bu aya gelir ekle.', 'Nothing to split this month: add income first.')}</Text>
       ) : base <= 0 ? (
         <Text style={s.msg}>
-          {L('Bu ay dağıtılacak para yok: sabit giderler geliri aşıyor.', 'Nothing to split this month: fixed expenses exceed income.')}
+          {base0 > 0
+            ? L('Bu ay harcama önerisi yok: kart ödemeleri ve giderlerden sonra bütçe ekside. Bütçe sayfasında açığı ve asgari ödeme seçeneğini gör.', 'No spending suggestion: after card payments and expenses the budget is negative. See the Budget tab.')
+            : L('Bu ay dağıtılacak para yok: sabit giderler geliri aşıyor.', 'Nothing to split this month: fixed expenses exceed income.')}
         </Text>
       ) : (
         <>
@@ -123,7 +135,7 @@ export function SuggestPanel({ items, cfg, setCfg, currency, lang, confirmed, on
           <TouchableOpacity
             style={s.confirmBtn}
             onPress={() =>
-              onConfirm(planLines(items, plan, amt))
+              onConfirm(planLines(items, plan, amt, limit))
             }
           >
             <Text style={s.confirmText}>{confirmed ? L('✓ Onaylandı · Güncelle', '✓ Confirmed · Update') : L('Onayla', 'Confirm')}</Text>

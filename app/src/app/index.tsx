@@ -21,7 +21,7 @@ import { track } from '../analytics';
 import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest, cashOnHand } from '../cards';
-import { monthBudget } from '../budget';
+import { monthBudget, spendBase } from '../budget';
 import { cardLabel, loanName, LOAN_KINDS } from '../names';
 import PayChips from '../PayChips';
 import { pct as fmtPct } from '../pct';
@@ -119,6 +119,8 @@ export default function Home() {
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
   const mb = monthBudget(data, target, lang);
+  // Harcama önerisi sınırı: kart ödemeleri düşülür, Kalan bütçeyi aşmaz (ekside öneri yok)
+  const sugLimit = spendBase(mb, data.plan, amtOf(data)).base;
   const cardDues: Item[] = mb.dues;
   const expItems = [...items.filter((x) => x.type === 'expense' && (data.suggestOn || !x.fromPlan)), ...cardDues];
   // Onaylanmış bütçesi olan kalemlerin harcamaları ayrı kart olmaz, bütçe kartının sağ yarısında listelenir
@@ -439,7 +441,7 @@ export default function Home() {
   // Bir kez onaylandıysa, bütçesi olmayan aya (bu ay ya da ileri aylar) ayarlardaki oranlarla otomatik uygulanır
   useEffect(() => {
     if (!loaded || !data.suggestOn || data.autoPlan !== true || planConfirmed || target < cur) return;
-    const lines = planLines(items, data.plan, amtOf(data));
+    const lines = planLines(items, data.plan, amtOf(data), sugLimit);
     if (!lines.length) return;
     replacePlanTxs(
       target,
@@ -1006,7 +1008,15 @@ export default function Home() {
           </Text>
           <Text style={[s.cAmt, { color: isInc ? '#2e9e5b' : PAID_GREY }]}>{isInc ? '' : '✓ '}{moneyShort(total, data.currency)}</Text>
         </View>
-        <Text style={s.grpMeta}>{open ? L('▾ kapat', '▾ hide') : L(`▸ ${list.length} kayıt · dokun, aç`, `▸ ${list.length} entries · tap to open`)}</Text>
+        <Text style={s.grpMeta}>
+          {open ? L('▾ kapat', '▾ hide') : L(`▸ ${list.length} kayıt · dokun, aç`, `▸ ${list.length} entries · tap to open`)}
+          {(() => {
+            // Tek kayıtlardaki gibi grupta da toplamdaki payı
+            const base = isInc ? income : expense;
+            const sp = base > 0 ? (total / base) * 100 : 0;
+            return sp > 0 ? ` · ${fmtPct(sp < 1 ? '<1' : String(Math.round(sp)))}` : '';
+          })()}
+        </Text>
         {open
           ? list.map((x) => (
               <TouchableOpacity key={x.id} style={[s.subsRow, newest?.id === x.id && s.flashRow]} onPress={() => openEdit(x)} activeOpacity={0.6}>
@@ -1292,14 +1302,41 @@ export default function Home() {
           </TouchableOpacity>
         ) : null}
         <View style={s.card}>
-          {/* Sade bant: solda Kalan bütçe, sağda Eldeki nakit; altında tek satır döküm ve günlük ortalama */}
+          {/* Bant: en üstte toplam gelir ve gider (ay başı varsa o da), aradaki fark Kalan bütçe; yanında Eldeki nakit */}
+          <View style={[s.row, { marginBottom: 10 }]}>
+            {carry + openingSum !== 0 ? (
+              <TouchableOpacity style={s.half} onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
+                <Text style={s.label}>{L('Ay başı', 'Start')} {startOpen ? '▾' : '▸'}</Text>
+                <Text style={[s.mid, carry + openingSum < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(carry + openingSum, data.currency)}</Text>
+              </TouchableOpacity>
+            ) : null}
+            <View style={s.half}>
+              <Text style={s.label}>{t('home.income')}</Text>
+              <Text style={[s.mid, { color: '#7ee2a8' }]} numberOfLines={1}>{moneyShort(income, data.currency)}</Text>
+            </View>
+            <View style={s.half}>
+              <Text style={s.label}>{t('home.expenses')}</Text>
+              <Text style={[s.mid, { color: '#ffb3a7' }]} numberOfLines={1}>{moneyShort(expense, data.currency)}</Text>
+            </View>
+          </View>
+          {startOpen ? (
+            <Text style={[s.small, { marginTop: 0, marginBottom: 8 }]}>
+              {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) + '\n' : ''}
+              {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
+              {L('Kartla harcama, ekstre kesildiği ay bütçeden düşer.', 'Card spending counts when the statement is cut.')}
+            </Text>
+          ) : null}
           <View style={[s.row, { alignItems: 'flex-start' }]}>
             <View style={s.half}>
               <Text style={s.label}>{L('Kalan bütçe', 'Budget left')}</Text>
               <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
                 {leftText}
               </Text>
-              {budgetLeft > 0 ? (
+              {mb.adjust ? (
+                <Text style={s.budgetLeft} numberOfLines={1}>
+                  {L(`kart seçimi ${mb.adjust > 0 ? '+' : '−'}${num(Math.abs(mb.adjust))}`, `card choice ${mb.adjust > 0 ? '+' : '−'}${num(Math.abs(mb.adjust))}`)}
+                </Text>
+              ) : budgetLeft > 0 ? (
                 <Text style={s.budgetLeft} numberOfLines={1}>
                   {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
                 </Text>
@@ -1316,35 +1353,16 @@ export default function Home() {
                   return (
                     <TouchableOpacity onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left: mb.left, diff }))} activeOpacity={0.7}>
                       <Text style={s.label}>{L('Eldeki nakit', 'Cash at hand')}</Text>
-                      <Text style={[s.mid, cashNowTotal < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(cashNowTotal, data.currency)}</Text>
+                      <Text style={[s.mid, { fontSize: 20, marginTop: 4 }, cashNowTotal < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(cashNowTotal, data.currency)}</Text>
                       <Text style={[s.small, !ok && data.recon ? { color: '#FFD60A' } : null]} numberOfLines={1}>
                         {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('kayıtlarla tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
                       </Text>
                     </TouchableOpacity>
                   );
                 })()
-              ) : (
-                <>
-                  <Text style={s.label}>{L('Gider', 'Expenses')}</Text>
-                  <Text style={s.mid} numberOfLines={1}>{moneyShort(expense, data.currency)}</Text>
-                </>
-              )}
+              ) : null}
             </View>
           </View>
-          <TouchableOpacity onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
-            <Text style={[s.small, { marginTop: 8 }]} numberOfLines={startOpen ? undefined : 2}>
-              {carry + openingSum !== 0 ? L(`Ay başı ${num(carry + openingSum)} + `, `Start ${num(carry + openingSum)} + `) : ''}
-              {L(`Gelir ${num(income)} − Sabit ${num(mb.fixed)} − Kart ${num(mb.card)} − Diğer ${num(mb.other)}`, `Income ${num(income)} − Fixed ${num(mb.fixed)} − Card ${num(mb.card)} − Other ${num(mb.other)}`)}
-              {mb.adjust ? L(` ${mb.adjust > 0 ? '+' : '−'} kart seçimi ${num(Math.abs(mb.adjust))}`, ` ${mb.adjust > 0 ? '+' : '−'} card choice ${num(Math.abs(mb.adjust))}`) : ''}
-            </Text>
-            {startOpen ? (
-              <Text style={s.small}>
-                {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) + '\n' : ''}
-                {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
-                {L('Kartla harcama, ekstre kesildiği ay bütçeden düşer.', 'Card spending counts when the statement is cut.')}
-              </Text>
-            ) : null}
-          </TouchableOpacity>
           {off === 0 ? (
             <Text style={s.small} numberOfLines={1}>
               {perDay > 0 ? L(`Günde ortalama ${num(perDay)} harcayabilirsin`, `About ${num(perDay)} a day`) : L('Bu ay bütçe ekside', 'Over budget this month')}
@@ -1365,7 +1383,6 @@ export default function Home() {
             <TouchableOpacity style={s.cardLine} onPress={() => router.navigate('/cards')}>
               <Text style={s.cardLineText} numberOfLines={2}>
                 💳 {L('Kart borcu', 'Card debt')} <Text style={{ fontWeight: '800' }}>{moneyShort(used, data.currency)}</Text>
-                {carry > 0 ? <Text style={{ color: '#c0392b', fontWeight: '700' }}>{L(` · faiz işleyen ${moneyShort(carry, data.currency)}`, ` · ${moneyShort(carry, data.currency)} accruing`)}</Text> : null}
                 {dues[0] ? L(` · ${showDate(dues[0]).slice(0, 5)}`, ` · ${showDate(dues[0]).slice(0, 5)}`) : ''}
               </Text>
             </TouchableOpacity>
@@ -1386,7 +1403,6 @@ export default function Home() {
         <View style={s.cols}>
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.income')}</Text>
-            <Text style={[s.colTotal, { color: '#2e9e5b' }]}>{money(income, data.currency)}</Text>
             {incItems.length === 0 && (
               <Text style={s.empty}>{items.length === 0 && off >= 0 ? L('Maaş gibi gelirlerini "+ Gelir" ile ekle; her ay tekrarlanabilir.', 'Add income like your salary with "+ Income"; it can repeat monthly.') : '—'}</Text>
             )}
@@ -1401,13 +1417,12 @@ export default function Home() {
           </View>
           <View style={s.col}>
             <Text style={s.colHead}>{t('home.expenses')}</Text>
-            <Text style={[s.colTotal, { color: '#c0392b' }]}>{money(expense, data.currency)}</Text>
             {!data.suggestOn ? null : planConfirmed && !suggest ? (
               <View style={s.planNote}>
                 <Text style={s.planNoteText} numberOfLines={1}>
                   {data.autoPlan === true ? L('✓ Bütçe uygulandı · her ay', '✓ Budget applied · monthly') : L('✓ Bütçe uygulandı', '✓ Budget applied')}
                 </Text>
-                <TouchableOpacity onPress={() => confirmPlan(planLines(items, data.plan, amtOf(data)))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <TouchableOpacity onPress={() => confirmPlan(planLines(items, data.plan, amtOf(data), sugLimit))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                   <Text style={s.redoText}>↻</Text>
                 </TouchableOpacity>
               </View>
@@ -1420,6 +1435,7 @@ export default function Home() {
             )}
             {suggest && data.suggestOn && (
               <SuggestPanel
+                limit={sugLimit}
                 items={items}
                 cfg={data}
                 setCfg={setPlanCfg}
