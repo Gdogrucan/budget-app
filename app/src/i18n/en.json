@@ -1,5 +1,5 @@
 {
-  "tabs": { "cards": "Wallet", "documents": "Documents", "home": "Home", "invest": "Invest", "settings": "Settings" },
+  "tabs": { "budget": "Budget", "cards": "Wallet", "documents": "Documents", "home": "Home", "invest": "Invest", "settings": "Settings" },
   "home": {
     "title": "This month",
     "income": "Income",

@@ -13,7 +13,7 @@ import { KINDS, CRYPTO, assetName, choices, isLive, isMoney } from '../assets';
 import { autoExtras, cachedPrices, convert, goldSpot, refreshPrices, searchCoins, unitPrice, usdRateOn } from '../prices';
 import type { Prices } from '../prices';
 import { catLabel } from '../categories';
-import { cardStat, loanGroups, gunPosition } from '../cards';
+import { cardStat, loanGroups, gunPosition, cashOnHand } from '../cards';
 import { debtValue, isGoldUnit } from '../debts';
 
 const GREEN = '#2e9e5b';
@@ -332,7 +332,8 @@ export default function Invest() {
   const debt = loanDebt + cardDebt + personOwe;
   // Banka hesaplarındaki para da varlıktır (banka kartı bakiyeleri)
   const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + cardStat(data, c).balance, 0); // eksi bakiye (ek hesap) varlığı azaltır
-  const assetsAll = total + gunCredit + bankCash + personOwed;
+  const inHand = cashOnHand(data); // Para çek ile çekilip harcanmamış nakit
+  const assetsAll = total + gunCredit + bankCash + inHand + personOwed;
 
   // Arşiv: kâr/zarar satışın para biriminde
   const soldRows = data.sold.map((x) => {
@@ -417,21 +418,40 @@ export default function Invest() {
             <Text style={s.warn}>{L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}</Text>
           ) : null}
           {debt > 0 || assetsAll > 0 ? (
-            <View style={s.net}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.label}>{L('Net durum', 'Net worth')}</Text>
-                {debt > 0 ? (
-                  <Text style={s.netSub}>
-                    {L('Varlık', 'Assets')} {money(assetsAll, currency)}
-                    {bankCash > 0 ? L(` · hesaplarda ${money(bankCash, currency)}`, ` · ${money(bankCash, currency)} in accounts`) : ''}
-                    {gunCredit > 0 ? L(` · günden alacak ${money(gunCredit, currency)}`, ` · ${money(gunCredit, currency)} owed by paluwagan`) : ''}
-                    {'\n'}− {L('Borç', 'Debt')} {money(debt, currency)}
-                  </Text>
-                ) : (
-                  <Text style={s.netSub}>{L('Borç yok', 'No debt')}</Text>
-                )}
+            // Finansal durum (bilanço): eldekiler − borçlar, ara toplamlar ayrı satırda
+            <View style={[s.net, { flexDirection: 'column', alignItems: 'stretch' }]}>
+              <Text style={s.label}>{L('Finansal durum', 'Balance sheet')}</Text>
+              {[
+                { h: L('Eldekiler', 'What you have'), sum: assetsAll, rows: [
+                  [L('Banka hesapları', 'Bank accounts'), bankCash],
+                  [L('Nakit', 'Cash'), inHand],
+                  [L('Yatırımlar', 'Investments'), total],
+                  [L('Alacaklar', 'Owed to you'), personOwed],
+                  [L('Günden alacak', 'Paluwagan'), gunCredit],
+                ] as [string, number][] },
+                { h: L('Borçlar', 'Debts'), sum: debt, rows: [
+                  [L('Kart borcu', 'Card debt'), cardDebt],
+                  [L('Krediler ve taksitler', 'Loans'), loanDebt],
+                  [L('Kişilere borç', 'Owed to people'), personOwe],
+                ] as [string, number][] },
+              ].map((g) => (
+                <View key={g.h} style={{ marginTop: 8 }}>
+                  {g.rows.filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => (
+                    <View key={k} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={s.netSub}>{k}</Text>
+                      <Text style={s.netSub}>{money(v, currency)}</Text>
+                    </View>
+                  ))}
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.2)', marginTop: 2, paddingTop: 2 }}>
+                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{g.h}</Text>
+                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{money(g.sum, currency)}</Text>
+                  </View>
+                </View>
+              ))}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
+                <Text style={[s.label, { marginTop: 0 }]}>{L('Net durum', 'Net worth')}</Text>
+                <Text style={[s.netV, assetsAll - debt < 0 && { color: '#ff8a80' }]}>{money(assetsAll - debt, currency)}</Text>
               </View>
-              <Text style={[s.netV, assetsAll - debt < 0 && { color: '#ff8a80' }]}>{money(assetsAll - debt, currency)}</Text>
             </View>
           ) : null}
         </View>

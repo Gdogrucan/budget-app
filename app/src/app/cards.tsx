@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate, numLocale } from '../store';
 import type { Card, CardKind } from '../store';
-import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES } from '../cards';
+import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES, cashOnHand } from '../cards';
 import type { CardInterest } from '../cards';
 import { cardLabel, loanName } from '../names';
 import BankBadge from '../BankBadge';
@@ -29,6 +29,8 @@ export default function Cards() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const { addTransfer, removeTransfer } = useStore();
+  const [draw, setDraw] = useState<null | { from: string; amt: string; err: string }>(null); // Para çek
   const { data, addCard, updateCard, removeCard, addCardPay, removeCardPay, addTx, updateLoan, closeLoan, removeTxGroup, setLoanMeta, addDebt, updateDebt, removeDebt, unCardLoan } = useStore();
   const [loanId, setLoanId] = useState<string | null>(null); // açık kredi (taksit grubu)
   const [loanAmt, setLoanAmt] = useState('');
@@ -85,7 +87,7 @@ export default function Cards() {
   const loanMap: Record<string, LoanRow> = {};
   for (const g of loanGroups(data, now)) {
     // Bölüm başlığı türü söylüyor; satırda sadece banka / firma adı (nakit avansta tür kalsın, karıştırılmasın)
-    const kind = g.cat === 'advance' ? L('Nakit avans · ', 'Cash advance · ') : '';
+    const kind = g.cat === 'advance' ? L('Taksitli nakit avans · ', 'Installment cash advance · ') : '';
     const color = g.cat === 'finance' ? '#6c3483' : g.cat === 'advance' ? '#7d3c98' : g.cat === 'gun' ? '#b7950b' : '#7f8c8d';
     loanMap[g.g] = { ...g, advance: g.cat === 'advance', bank: kind + ((g.cat === 'debt' || g.cat === 'advance' ? loanName(g.tag, lang) : g.tag) || L('Kredi', 'Loan')), color };
   }
@@ -360,6 +362,7 @@ export default function Cards() {
           const debitsL = data.cards.filter((c) => c.kind === 'debit');
           const creditsL = data.cards.filter((c) => c.kind === 'credit');
           const cash = debitsL.reduce((n, c) => n + cardStat(data, c).balance, 0);
+          const inHand = cashOnHand(data);
           const cardDebt = creditsL.reduce((n, c) => n + cardStat(data, c).used, 0);
           const creditIds = new Set(creditsL.map((c) => c.id));
           const loanLeft = loans.filter((x) => x.cat !== 'gun' && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.rest + x.late * x.monthly, 0);
@@ -377,6 +380,7 @@ export default function Cards() {
           return (
             <View style={s.sumCard}>
               {debitsL.length ? cell(L('Hesaplarda', 'In accounts'), cash, cash < 0 ? '#ff8a80' : '#7ee2a8') : null}
+              {data.transfers.length ? cell(L('Nakit (elde)', 'Cash in hand'), inHand, inHand < 0 ? '#ff8a80' : '#7ee2a8') : null}
               {creditsL.length ? cell(L('Kart borcu', 'Card debt'), cardDebt, '#ffb3a7') : null}
               {loanLeft > 0 ? cell(L('Kredi / taksit kalanı', 'Loans left'), loanLeft, '#ffb3a7') : null}
               {owed > 0 ? cell(L('Alacak', 'Owed to me'), owed, '#7ee2a8') : null}
@@ -404,6 +408,23 @@ export default function Cards() {
                   </TouchableOpacity>
                 );
               })}
+            {/* Para çek: hesaptan nakde; gider değil, nakit harcanınca gider olur */}
+            <TouchableOpacity style={[s.loan, { borderLeftColor: '#2e9e5b', alignItems: 'center' }]} onPress={() => setDraw({ from: data.cards.find((c) => c.kind === 'debit')?.id ?? '', amt: '', err: '' })}>
+              <Text style={[s.loanBank, { color: '#1e8449' }]}>💵 {L('Para çek', 'Withdraw cash')}</Text>
+            </TouchableOpacity>
+            {data.transfers.slice(-3).reverse().map((t) => {
+              const c = data.cards.find((k) => k.id === t.from);
+              return (
+                <View key={t.id} style={[s.loanTop, { paddingHorizontal: 6, marginTop: 4 }]}>
+                  <Text style={[s.note, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                    {showDate(t.date)} · {c ? cardLabel(c, data.cards, lang) : '—'} → {L('nakit', 'cash')} {money(t.amount, cur)}
+                  </Text>
+                  <TouchableOpacity onPress={() => confirmAction({ title: L('Bu para çekme silinsin mi?', 'Delete this withdrawal?'), yes: L('Sil', 'Delete'), no: L('Vazgeç', 'Cancel'), onYes: () => removeTransfer(t.id) })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <Text style={{ color: '#c0392b', fontWeight: '700' }}>×</Text>
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
           </>
         ) : null}
         {data.cards.some((c) => c.kind === 'credit') ? <Text style={s.loansTitle}>{L('Kredi kartları', 'Credit cards')}</Text> : null}
@@ -557,6 +578,40 @@ export default function Cards() {
       </ScrollView>
 
       {/* + Ekle: kart burada eklenir; kredi, nakit avans ve finansman gider formunu o modda açar (taksitler gider olduğu için tek giriş yolu) */}
+      <Modal visible={draw !== null} transparent animationType="fade" onRequestClose={() => setDraw(null)}>
+        <KeyboardAvoidingView style={s.backdropCenter} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={[s.pop, { padding: 18 }]}>
+            {draw ? (
+              <>
+                <Text style={s.sheetTitle}>💵 {L('Para çek', 'Withdraw cash')}</Text>
+                <Text style={s.note}>{L('Hesaptan düşer, nakde eklenir. Gider sayılmaz; nakitle harcayınca "Nakit" seçip gider girersin.', 'Moves money from the account to cash. Not an expense; spend it as "Cash".')}</Text>
+                <Text style={s.label}>{L('Hangi hesaptan?', 'From which account?')}</Text>
+                <PayChips cards={data.cards.filter((c) => c.kind === 'debit')} all={data.cards} value={draw.from} lang={lang} cashLabel={null} onPick={(id) => setDraw({ ...draw, from: id, err: '' })} />
+                <Text style={s.label}>{L('Tutar', 'Amount')}</Text>
+                <TextInput style={s.input} value={draw.amt} onChangeText={(v) => setDraw({ ...draw, amt: v, err: '' })} keyboardType="decimal-pad" autoFocus />
+                {draw.err ? <Text style={s.err}>{draw.err}</Text> : null}
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6' }]} onPress={() => setDraw(null)}>
+                    <Text style={[s.btnText, { color: '#5b6785' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.btn, { backgroundColor: '#1e8449' }]}
+                    onPress={() => {
+                      const v = parseNum(draw.amt, lang);
+                      if (!draw.from) return setDraw({ ...draw, err: L('Hesabı seç', 'Pick the account') });
+                      if (!(v > 0)) return setDraw({ ...draw, err: L('Tutarı yaz', 'Enter the amount') });
+                      addTransfer({ from: draw.from, amount: Math.round(v * 100) / 100, date: today() });
+                      setDraw(null);
+                    }}
+                  >
+                    <Text style={[s.btnText, { color: 'white' }]}>{L('Çek', 'Withdraw')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
       <Modal visible={addMenu} transparent animationType="fade" onRequestClose={() => setAddMenu(false)}>
         <TouchableOpacity style={s.backdropCenter} activeOpacity={1} onPress={() => setAddMenu(false)}>
           <View style={[s.pop, { padding: 12 }]}>
@@ -564,7 +619,7 @@ export default function Cards() {
               { k: 'credit', t: L('Kredi kartı', 'Credit card'), d: L('Limit, hesap kesim ve son ödeme günü', 'Limit, statement and due day') },
               { k: 'debit', t: L('Banka hesabı', 'Bank account'), d: L('Bakiye; ödemeyi bu hesaptan seçersen bakiyeden düşer', 'Balance; payments from it reduce it') },
               { k: 'debt', t: L('Kredi', 'Loan'), d: L('İhtiyaç, taşıt, konut kredisi', 'Personal, car or home loan') },
-              { k: 'advance', t: L('Nakit avans', 'Cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
+              { k: 'advance', t: L('Taksitli nakit avans', 'Installment cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
               { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
               { k: 'gun', t: L('Gün', 'Paluwagan'), d: L('Her ay para ya da altın koyup sırayla alınan gün', 'Rotating savings group') },
               { k: 'debt_p', t: L('Alacak / Verecek', 'Owed / Owing'), d: L('Kişilere borcun ya da kişilerden alacağın (TL ya da altın)', 'Money or gold between people') },

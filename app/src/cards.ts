@@ -36,7 +36,9 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     const when = (x: (typeof txs)[number]) => (x.inst || x.rid ? (x.paid ? x.paidTs ?? x.ts ?? 0 : x.date.slice(0, 7) < oldYm ? x.ts ?? 0 : -1) : x.paid === false ? -1 : x.paidTs ?? x.ts ?? 0);
     const after = txs.filter((x) => when(x) > at);
     const out = d.cardPays.filter((x) => x.from === c.id && x.ts > at);
-    const balance = (c.balance ?? 0) + sum(after.filter((x) => x.type === 'income')) - sum(after.filter((x) => x.type === 'expense')) - sum(out);
+    // Para çek: hesaptan nakde aktarılan
+    const drawn = (d.transfers ?? []).filter((x) => x.from === c.id && x.ts > at);
+    const balance = (c.balance ?? 0) + sum(after.filter((x) => x.type === 'income')) - sum(after.filter((x) => x.type === 'expense')) - sum(out) - sum(drawn);
     return { used: 0, available: 0, ratio: 0, openPeriod: 0, lastStatement: 0, toPay: 0, lastCut: '', nextCut: '', due: '', nextDue: '', daysToDue: 0, balance, carryLeft: 0, carryLate: false, base: 0 };
   }
 
@@ -256,4 +258,48 @@ export function cardInterest(d: Data, c: Card, st: CardStat = cardStat(d, c), no
   const stmtDays = Math.max(days, dayDiff(st.nextCut, start));
   const f = (n: number) => Math.round(((left * rate) / 100) * (n / 30) * (1 + tax) * 100) / 100;
   return { left, start, days, soFar: f(days), stmtDate: st.nextCut, stmtDays, toStmt: f(stmtDays), rate, custom, tax, stmtTotal };
+}
+
+// ---- Asgari ödeme ve yaklaşık faiz (Bütçe sayfası) ----
+// BDDK: asgari ödeme oranı kart limitine göre. Oran değişince sadece burası güncellenir.
+export const TR_CARD_MIN = [
+  { upTo: 100000, pct: 20 },
+  { upTo: 200000, pct: 30 },
+  { upTo: Number.POSITIVE_INFINITY, pct: 40 },
+];
+// Gecikme faizi = akdi faiz + 0,30 puan (TCMB). Kontrol edilmeli; tek yerden değişir.
+export const TR_CARD_LATE_ADD = 0.3;
+export function minPayment(c: Card, stmt: number) {
+  const pct = TR_CARD_MIN.find((t) => (c.limit ?? 0) <= t.upTo)?.pct ?? 40;
+  return Math.round(((stmt * pct) / 100) * 100) / 100;
+}
+// Bu ay ödenecek ekstre: elle girilen ödenmemiş ekstre, yoksa uygulamadaki harcamalardan kesilen son ekstrenin kalanı
+export function cardDueNow(d: Data, c: Card, st: CardStat = cardStat(d, c)) {
+  return st.carryLeft > 0.005 ? st.carryLeft : st.toPay;
+}
+// Seçilen ödemeye göre gelecek ekstreye yansıyacak yaklaşık faiz (aylık, vergiler dahil).
+// Tamamı: faiz yok. Asgari ve üstü: kalana akdi faiz. Asgarinin altı: eksik kısma gecikme faizi + kalana akdi.
+export function approxInterest(d: Data, c: Card, due: number, paid: number) {
+  if (paid >= due - 0.005) return 0;
+  const tl = d.currency === 'TRY';
+  const custom = typeof c.rate === 'number' && isFinite(c.rate) && c.rate > 0;
+  if (!custom && !tl) return 0;
+  const rate = custom ? (c.rate as number) : defaultCardRate(due);
+  const tax = tl ? TR_CARD_TAX : 0;
+  const min = minPayment(c, due);
+  const rest = due - Math.max(paid, 0);
+  const short = Math.max(0, min - paid);
+  const f = (amt: number, r: number) => ((amt * r) / 100) * (1 + tax);
+  return Math.round((f(rest, rate) + f(short, TR_CARD_LATE_ADD)) * 100) / 100;
+}
+// Elde nakit: Para çek ile çekilenler − ilk çekişten sonra nakitle (hesap/kart seçmeden) ödenen giderler
+export function cashOnHand(d: Data) {
+  const tr = d.transfers ?? [];
+  if (!tr.length) return 0;
+  const t0 = Math.min(...tr.map((x) => x.ts));
+  const tdy = today();
+  const spent = d.txs
+    .filter((x) => x.type === 'expense' && !x.pay && !x.fromPlan && !x.recon && !x.oldDebtOf && (x.ts ?? 0) >= t0 && x.paid !== false && (x.date <= tdy || x.paid))
+    .reduce((n, x) => n + x.amount, 0);
+  return Math.round((tr.reduce((n, x) => n + x.amount, 0) - spent) * 100) / 100;
 }

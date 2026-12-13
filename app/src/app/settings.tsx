@@ -22,7 +22,7 @@ const CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP', 'PHP'];
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
-  const { data, unread, bak, restoreBak, clearUnread, setLang, setCurrency, setMe, setPlanCfg, setChart, setAutoPlan, setSuggestOn, replaceAll } = useStore();
+  const { data, unread, bak, restoreBak, clearUnread, setLang, setCurrency, setMe, setPlanCfg, setAutoPlan, setSuggestOn, replaceAll } = useStore();
   const [bmsg, setBmsg] = useState('');
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   // Karşılıkları göstermek için bu ayın dağıtılacak parası
@@ -217,17 +217,7 @@ export default function Settings() {
           ))}
         </View>
 
-        <Text style={s.h2}>{lang === 'tr' ? 'Gelirin dağılımı grafiği' : 'Income breakdown chart'}</Text>
-        <View style={s.row}>
-          {(['pie', 'bar'] as const).map((c) => (
-            <TouchableOpacity key={c} style={[s.chip, data.chart === c && s.chipOn]} onPress={() => { setChart(c); ok(); }}>
-              <Text style={[s.chipText, data.chart === c && { color: 'white' }]}>
-                {c === 'pie' ? (lang === 'tr' ? 'Pasta' : 'Pie') : lang === 'tr' ? 'Yatay çubuk' : 'Horizontal bars'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
+        {/* Gelirin dağılımı grafiği ana sayfadan kalktı (sade bant); ayar da kaldırıldı, kayıtlı seçim veride durur */}
         {/* Harcama önerisi: kapatılabilir; açıkken otomatik uygulama ve dağılım aynı kartta */}
         <View style={s.planCard}>
           <View style={s.line}>

@@ -52,7 +52,7 @@ export type Tx = {
   date: string;
   by: string;
 };
-export type Item = Tx & { virtual?: boolean; spent?: number; cardDue?: string; cardStmt?: boolean }; // cardStmt: kart ekstresi uygulamadaki harcamalardan (gider toplamına girmez) // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
+export type Item = Tx & { cutOn?: string; virtual?: boolean; spent?: number; cardDue?: string; cardStmt?: boolean }; // cardStmt: kart ekstresi uygulamadaki harcamalardan (gider toplamına girmez) // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -112,7 +112,11 @@ export type ChartKind = 'pie' | 'bar';
 // Giderden bağımsız belge: sadece fiş, fatura ya da ev/araç sigorta poliçesi (belge kütüphanesine dönmesin diye)
 export type DocKind = 'receipt' | 'invoice' | 'policy';
 export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; title: string; date: string; uri: string; by: string };
-export type Data = { cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+// Para çek: banka hesabından nakde aktarma (gider değil; nakit harcanınca gider olur)
+export type Transfer = { id: string; from: string; amount: number; date: string; ts: number };
+// Bütçe sayfası: bu ayki kart ödemesi seçimi (Tamamı / Asgari / Başka tutar)
+export type CardChoice = { ym: string; mode: 'full' | 'min' | 'other'; amt?: number };
+export type Data = { transfers: Transfer[]; budgetReady: Record<string, 'entered' | 'none'>; cardChoice: Record<string, CardChoice>; cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
 export type PlanMode = 'pct' | 'amt';
 // Kişiler arası alacak / verecek: TL ya da altın (gram, çeyrek...) cinsinden; altında değer güncel fiyattan
 export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string; due?: string }; // due: ödeme günü (o gün Ödenecek'te görünür) // autoPlan null: kullanıcı henüz seçmedi
@@ -159,6 +163,11 @@ type Ctx = {
   addTxs: (list: Omit<Tx, 'id' | 'by'>[]) => void;
   // Bakiye mutabakatı: hesap bakiyeleri güncellendiği an ve toplamı
   setRecon: (r: { ts: number; total: number }) => void;
+  addTransfer: (t: Omit<Transfer, 'id' | 'ts'>) => void;
+  removeTransfer: (id: string) => void;
+  // Bütçe sayfası: bu ayın kart/ödeme girişleri tamam ('entered') ya da 'Bu ay ek ödemem yok' ('none')
+  setBudgetReady: (ym: string, v: 'entered' | 'none' | null) => void;
+  setCardChoice: (cardId: string, c: CardChoice | null) => void;
   // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
   payRec: (rid: string, date: string, pay?: string) => void;
   // start: borç alınca hesaba giren (gelir) / borç verince hesaptan çıkan (gider) para. dueAmt: vade kaydının tutarı (para biriminde)
@@ -214,6 +223,9 @@ function normalize(d: any): Data {
     looseDocs: d.looseDocs ?? [],
     cards: d.cards ?? [],
     cardPays: d.cardPays ?? [],
+    transfers: Array.isArray(d.transfers) ? d.transfers : [],
+    budgetReady: d.budgetReady && typeof d.budgetReady === 'object' ? d.budgetReady : {},
+    cardChoice: d.cardChoice && typeof d.cardChoice === 'object' ? d.cardChoice : {},
     plan: cleanPlan(d.plan),
     chart: d.chart === 'bar' ? 'bar' : 'pie',
     // Daha önce öneri onaylamış kullanıcıda otomatik uygulama açık sayılır
@@ -291,13 +303,42 @@ function newId() {
   return String(Date.now()) + Math.random().toString(36).slice(2, 6);
 }
 
+// Kredi kartıyla yapılan harcamanın düştüğü ekstrenin kesim günü (kart değilse null).
+// Bütçede harcama, harcandığı gün değil ekstre kesildiği gün sayılır (para o ekstreyle ödenir).
+export function cardCut(d: Pick<Data, 'cards'>, x: { pay?: string; date: string; type?: string; fromPlan?: boolean }): string | null {
+  if (!x.pay || x.fromPlan || x.type === 'income') return null;
+  const c = d.cards.find((k) => k.id === x.pay && k.kind === 'credit');
+  if (!c) return null;
+  const ym = x.date.slice(0, 7);
+  const c0 = occurrence(ym, c.cutDay ?? 1);
+  return x.date <= c0 ? c0 : occurrence(monthAdd(ym, 1), c.cutDay ?? 1);
+}
+// Kartla harcanmış, ekstresi henüz kesilmemiş giderler (ekstreye gidecek; bütçeye kesimde girer)
+export function cardPending(d: Data): Item[] {
+  const t = today();
+  return d.txs.filter((x) => x.type === 'expense' && !x.planHidden && (cardCut(d, x) ?? '') > t).map((x) => ({ ...x, cutOn: cardCut(d, x) ?? '' }));
+}
+
 // Verilen ayın kalemleri: gerçek kayıtlar + henüz oluşmamış tekrar kalemleri (🔁)
-export function monthItems(d: Data, ym: string): Item[] {
+// mode 'budget' (varsayılan): kartla harcama ekstre kesildiği ayda, kesilmeden önce hiç sayılmaz.
+// mode 'spend': her kayıt kendi tarihinde (Analiz: nereye harcandı)
+export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budget'): Item[] {
   // 'Ödendi mi? Hayır' denen geçmiş ay gideri kendi ayında görünmez/sayılmaz: para çıkmadı, bu ayda gecikmiş olarak durur
   const curYm = today().slice(0, 7);
-  const real: Item[] = d.txs.filter((x) => x.date.startsWith(ym) && !x.planHidden && !(x.paid === false && ym < curYm));
+  const tdy = today();
+  const inMonth = (x: Tx) => {
+    if (mode === 'budget') {
+      const cut = cardCut(d, x);
+      if (cut) return cut.startsWith(ym) && cut <= tdy;
+    }
+    return x.date.startsWith(ym);
+  };
+  const real: Item[] = d.txs
+    .filter((x) => inMonth(x) && !x.planHidden && !(x.paid === false && ym < curYm))
+    .map((x) => (mode === 'budget' && cardCut(d, x) && !x.date.startsWith(ym) ? { ...x, cutOn: cardCut(d, x) ?? '' } : x));
   const virt: Item[] = d.recs
     .filter((r) => r.from <= ym && ym > r.last)
+    .filter((r) => mode === 'spend' || !cardCut(d, { pay: r.pay, date: occurrence(ym, r.day), type: r.type }))
     .map((r) => ({
       id: `v-${r.id}-${ym}`,
       type: r.type,
@@ -391,6 +432,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     looseDocs: [],
     cards: [],
     cardPays: [],
+    transfers: [],
+    budgetReady: {},
+    cardChoice: {},
     plan: { ...DEFAULT_PLAN },
     chart: 'pie',
     autoPlan: null,
@@ -592,6 +636,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...d, recs: d.recs.map((x) => (x.id === rid ? { ...x, last: date.slice(0, 7) } : x)), txs: [tx, ...d.txs] };
       }),
     setRecon: (r) => setData((d) => ({ ...d, recon: r })),
+    addTransfer: (t) => setData((d) => ({ ...d, transfers: [...d.transfers, { ...t, id: newId(), ts: Date.now() }] })),
+    removeTransfer: (id) => setData((d) => ({ ...d, transfers: d.transfers.filter((x) => x.id !== id) })),
+    setBudgetReady: (ym, v) =>
+      setData((d) => {
+        const r = { ...d.budgetReady };
+        if (v) r[ym] = v;
+        else delete r[ym];
+        return { ...d, budgetReady: r };
+      }),
+    setCardChoice: (id, c) =>
+      setData((d) => {
+        const r = { ...d.cardChoice };
+        if (c) r[id] = c;
+        else delete r[id];
+        return { ...d, cardChoice: r };
+      }),
     addTxs: (list) => setData((d) => ({ ...d, txs: [...list.map((t, k) => ({ ...t, id: newId() + k, by: d.me, ts: Date.now() })), ...d.txs] })),
     addDebt: (x, extra) =>
       setData((d) => {

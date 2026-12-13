@@ -24,7 +24,7 @@ export const GROUPS: Group[] = [
 export const EXPENSE_CATS: CatDef[] = [
   { key: 'housing', en: 'Rent & housing', tr: 'Kira / Konut' },
   { key: 'debt', en: 'Loan', tr: 'Kredi' },
-  { key: 'advance', en: 'Cash advance', tr: 'Nakit avans' },
+  { key: 'advance', en: 'Installment cash advance', tr: 'Taksitli nakit avans' },
   { key: 'finance', en: 'Savings finance', tr: 'Tasarruf finansmanı' },
   { key: 'gun', en: 'Paluwagan', tr: 'Gün' },
   { key: 'card_old', en: 'Card payment', tr: 'Kart ödemesi' }, // uygulama öncesi kart borcuna ödeme (formda seçilmez)
