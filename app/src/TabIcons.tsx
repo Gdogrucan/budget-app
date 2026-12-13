@@ -54,3 +54,13 @@ export function CardIcon({ color, size = 24 }: P) {
     </Svg>
   );
 }
+
+// Bütçe: pasta dilimi
+export function BudgetIcon({ color, size = 24 }: P) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round">
+      <Path d="M12 3a9 9 0 1 0 9 9h-9z" />
+      <Path d="M15 2.5A7 7 0 0 1 21.5 9H15z" fill={color} />
+    </Svg>
+  );
+}

@@ -112,7 +112,8 @@ export function upcoming(recs: Rec[]) {
 export function upcomingLoans(txs: Tx[]) {
   const end = occurrence(monthAdd(today().slice(0, 7), 12), 1);
   return txs
-    .filter((x) => (x.cat === 'debt' || x.cat === 'advance' || x.cat === 'finance' || x.cat === 'gun') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
+    // Karttan taksitli nakit avans kart ekstresiyle ödenir; ayrı ödeme hatırlatması kurulmaz
+    .filter((x) => (x.cat === 'debt' || (x.cat === 'advance' && !x.pay) || x.cat === 'finance' || x.cat === 'gun') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
     .map((x) => ({ tx: x, date: x.date }));
 }
 

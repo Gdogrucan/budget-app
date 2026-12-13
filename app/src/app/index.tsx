@@ -274,7 +274,15 @@ export default function Home() {
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
   const params = useLocalSearchParams<{ add?: string }>();
   useEffect(() => {
-    if (!loaded || !params.add || !LOAN_CATS.includes(params.add)) return;
+    if (!loaded || !params.add) return;
+    // Bütçe sayfasındaki 'Başka ödeme ekle': boş gider formu, kapanınca Bütçe'ye döner
+    if (params.add === 'expense') {
+      openNew('expense');
+      setBackTo('/budget');
+      router.setParams({ add: '' });
+      return;
+    }
+    if (!LOAN_CATS.includes(params.add)) return;
     setCat(params.add);
     setModal('expense');
     setBackTo('/cards');

@@ -69,7 +69,7 @@ export type MonthBudget = {
   left: number; // seçimlerden önce kalan
   adjust: number; // kart ödeme seçimi: ödenmeyen kısım bütçeye döner, yaklaşık faiz düşer
   remaining: number; // Kalan bütçe
-  bySource: { cash: number; bank: number; card: number };
+  bySource: { cash: number; bank: number; card: number; unpaid: number };
   rows: CardRow[];
 };
 
@@ -93,10 +93,15 @@ export function monthBudget(d: Data, ym: string, lang: 'tr' | 'en'): MonthBudget
   const left = income + opening + carry - expense;
   const rows = ym === today().slice(0, 7) ? cardRows(d) : [];
   const adjust = rows.reduce((n, r) => n + (r.due - r.pay) - r.interest, 0);
+  // Gider nereden çıktı: kart (yukarıdaki), banka, nakit; henüz ödenmemişler ayrı
+  const t = today();
+  const unpaid = (x: Item) => !viaCard(x) && (x.paid === false || (!x.paid && (x.date > t || !!x.inst || !!x.rid || !!x.virtual)));
+  const rest = exps.filter((x) => !viaCard(x) && !unpaid(x));
   const bySource = {
-    cash: exps.filter((x) => !x.pay || (!credit.has(x.pay) && !debit.has(x.pay))).reduce((n, x) => n + x.amount, 0),
-    bank: exps.filter((x) => x.pay && debit.has(x.pay)).reduce((n, x) => n + x.amount, 0),
+    cash: rest.filter((x) => !x.pay || (!credit.has(x.pay) && !debit.has(x.pay))).reduce((n, x) => n + x.amount, 0),
+    bank: rest.filter((x) => x.pay && debit.has(x.pay)).reduce((n, x) => n + x.amount, 0),
     card,
+    unpaid: exps.filter(unpaid).reduce((n, x) => n + x.amount, 0),
   };
   return { items, dues, income, opening, carry, expense, fixed, card, other, left, adjust: Math.round(adjust * 100) / 100, remaining: Math.round((left + adjust) * 100) / 100, bySource, rows };
 }

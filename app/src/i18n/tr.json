@@ -1,5 +1,5 @@
 {
-  "tabs": { "cards": "Cüzdan", "documents": "Belgeler", "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
+  "tabs": { "budget": "Bütçe", "cards": "Cüzdan", "documents": "Belgeler", "home": "Ana sayfa", "invest": "Yatırım", "settings": "Ayarlar" },
   "home": {
     "title": "Bu ay",
     "income": "Gelir",
