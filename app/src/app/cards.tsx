@@ -18,7 +18,7 @@ import { cachedPrices, refreshPrices } from '../prices';
 import type { Prices } from '../prices';
 import type { Debt } from '../store';
 import { catLabel, LOAN_CATS } from '../categories';
-import { confirmAction } from '../confirm';
+import { confirmAction, notify } from '../confirm';
 
 // Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
 // Kartla yapılan harcama gider sayılır; ekstre ödemesi gider değil, borç kapatmadır.
@@ -54,6 +54,8 @@ export default function Cards() {
   const [editId, setEditId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null); // detay
   const [action, setAction] = useState<null | 'pay' | 'diff' | 'balance'>(null);
+  // Ekstre farkı: 'open' = bu dönem (henüz kesilmedi, bugüne yazılır), 'last' = son kesilen ekstre
+  const [diffPer, setDiffPer] = useState<'open' | 'last'>('open');
   const [amount, setAmount] = useState('');
   const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
   const [err, setErr] = useState('');
@@ -213,6 +215,7 @@ export default function Cards() {
     setAction(a);
     setErr('');
     setFrom('');
+    setDiffPer('open');
     setAmount(a === 'pay' && st.toPay > 0 ? String(Math.round(st.toPay * 100) / 100) : a === 'balance' ? String(Math.round(st.balance * 100) / 100) : '');
   }
   function doAction() {
@@ -224,9 +227,13 @@ export default function Cards() {
       addCardPay({ cardId: open.id, amount: n, date: today(), from: from || undefined });
     } else if (action === 'diff') {
       // Ekstrede olup uygulamaya girilmemiş harcamalar: fark gider olarak eklenir
-      const diff = Math.round((n - st.lastStatement) * 100) / 100;
-      if (diff <= 0) return setErr(L('Ekstre, girilen harcamalardan büyük değil; eklenecek fark yok.', 'The statement is not larger than recorded spending; nothing to add.'));
-      addTx({ type: 'expense', title: catLabel('other', lang), cat: 'other', tag: L('Kayıtsız harcama (ekstre farkı)', 'Unrecorded spending (statement difference)'), amount: diff, date: st.lastCut, pay: open.id });
+      // Bu dönem: bugüne yazılır (ekstre kesilince bütçeye düşer); son ekstre: kesim gününe yazılır
+      const rec = diffPer === 'open' ? st.openPeriod : st.lastStatement;
+      const diff = Math.round((n - rec) * 100) / 100;
+      if (diff <= 0) return setErr(L('Girdiğin tutar uygulamadaki harcamalardan büyük değil; eklenecek fark yok.', 'Not larger than recorded spending; nothing to add.'));
+      const date = diffPer === 'open' ? today() : st.lastCut;
+      addTx({ type: 'expense', title: catLabel('other', lang), cat: 'other', tag: diffPer === 'open' ? L('Kayıtsız harcama (bu dönem)', 'Unrecorded spending (this period)') : L('Kayıtsız harcama (ekstre farkı)', 'Unrecorded spending (statement difference)'), amount: diff, date, pay: open.id });
+      notify(L('✓ Eklendi', '✓ Added'), L(`${money(diff, cur)} kartla harcama, ${showDate(date)} tarihine yazıldı.`, `${money(diff, cur)} card spending recorded on ${showDate(date)}.`));
     } else {
       updateCard(open.id, { balance: n, balanceAt: Date.now() });
     }
@@ -1164,7 +1171,7 @@ export default function Cards() {
                   {open.kind === 'credit' && interestOf(open, st) ? interestBox(interestOf(open, st)!, true) : null}
                   {open.kind === 'credit' && !action ? (
                     <TouchableOpacity style={s.diffBar} onPress={() => startAction('diff', open)}>
-                      <Text style={s.diffText}>{L('🧾 Bankanın ekstresi farklı mı? Ekstre tutarını gir →', '🧾 Bank statement different? Enter the statement total →')}</Text>
+                      <Text style={s.diffText}>{L('🧾 Bankadaki harcama tutarı farklı mı? Gir →', '🧾 Bank shows different spending? Enter it →')}</Text>
                     </TouchableOpacity>
                   ) : null}
 
@@ -1174,9 +1181,24 @@ export default function Cards() {
                         {action === 'pay'
                           ? L('Ödenen tutar', 'Amount paid')
                           : action === 'diff'
-                            ? L(`Bankadan gelen ekstre tutarı (uygulamada ${money(st.lastStatement, cur)})`, `Statement total from the bank (recorded: ${money(st.lastStatement, cur)})`)
+                            ? diffPer === 'open'
+                              ? L(`Bu dönem bankada görünen harcama (uygulamada ${money(st.openPeriod, cur)})`, `Spending this period at the bank (recorded: ${money(st.openPeriod, cur)})`)
+                              : L(`Son ekstre tutarı (uygulamada ${money(st.lastStatement, cur)})`, `Last statement total (recorded: ${money(st.lastStatement, cur)})`)
                             : L('Hesaptaki güncel para', 'Current money in the account')}
                       </Text>
+                      {action === 'diff' ? (
+                        <View style={[s.chips, { marginBottom: 8 }]}>
+                          {(['open', 'last'] as const).map((k) => (
+                            <TouchableOpacity key={k} style={[s.chip, diffPer === k && s.chipOn]} onPress={() => setDiffPer(k)}>
+                              <Text style={[s.chipText, diffPer === k && { color: 'white' }]}>
+                                {k === 'open'
+                                  ? L(`Bu dönem (ekstre ${showDate(st.nextCut)})`, `This period (cut ${showDate(st.nextCut)})`)
+                                  : L(`Son ekstre (${showDate(st.lastCut)} kesildi)`, `Last statement (cut ${showDate(st.lastCut)})`)}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      ) : null}
                       <TextInput style={s.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" selectTextOnFocus autoFocus />
                       {action === 'pay' && debits.length ? (
                         <>
