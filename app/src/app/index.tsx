@@ -1194,13 +1194,17 @@ export default function Home() {
             : `${item.date.slice(8)}.${item.date.slice(5, 7)}`
         : `${item.date.slice(8)}.${item.date.slice(5, 7)}`;
     const isLate = pend && (late > 0 || !!(item.cardDue && item.late));
+    // Gelecek aylardaki gider de ertelenebilir (bütçeyi önceden planlarken), Öde sadece yakın vadede
+    const canDefer = pend && !isInc && !item.virtual;
     const payButtons =
-      pend && canPayNow(item) ? (
+      pend && (canPayNow(item) || (canDefer && !item.cardDue)) ? (
         <>
-          <TouchableOpacity style={s.payBtn} onPress={() => openPay(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
-            <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
-          </TouchableOpacity>
-          {!isInc && !item.virtual ? (
+          {canPayNow(item) ? (
+            <TouchableOpacity style={s.payBtn} onPress={() => openPay(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+              <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {canDefer ? (
             <TouchableOpacity style={s.deferBtn} onPress={() => defer(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
               <Text style={s.deferBtnT}>{L('Ertele', 'Defer')}</Text>
             </TouchableOpacity>
