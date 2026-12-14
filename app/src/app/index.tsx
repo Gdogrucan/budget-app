@@ -979,7 +979,7 @@ export default function Home() {
 
   function doPay() {
     if (!payItem) return;
-    if (payFrom === '?') return setPayErr(L('Hangi hesaptan ödediğini seç', 'Pick the account you paid from'));
+    if (payFrom === '?') return setPayErr(payItem.type === 'income' ? L('Paranın geldiği hesabı seç', 'Pick the account it came into') : L('Hangi hesaptan ödediğini seç', 'Pick the account you paid from'));
     if (payItem.cardDue) {
       const v = parseNum(payAmt, lang);
       if (!(v > 0)) return setPayErr(L('Ödediğin tutarı yaz', 'Enter the amount paid'));
@@ -1195,7 +1195,7 @@ export default function Home() {
     const payButtons =
       pend && canPayNow(item) ? (
         <>
-          <TouchableOpacity style={s.payBtn} onPress={() => (isInc ? markPaid(item) : openPay(item))} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
+          <TouchableOpacity style={s.payBtn} onPress={() => openPay(item)} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
             <Text style={s.payBtnT}>{isInc ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
           </TouchableOpacity>
           {!isInc && !item.virtual ? (
@@ -1597,7 +1597,7 @@ export default function Home() {
                   {payItem.cat === 'debt' || payItem.cat === 'advance' ? loanName(payItem.tag, lang) : payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
                 </Text>
                 <Text style={s.note}>
-                  {L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
+                  {payItem.type === 'income' ? L('Gelecek', 'Expected') : L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
                   {payItem.cardDue ? (payItem.late ? L(' · faiz işliyor', ' · accruing') : L(` · son ödeme ${showDate(payItem.date)}`, ` · due ${showDate(payItem.date)}`)) : ` · ${showDate(payItem.date)}`}
                 </Text>
                 {(() => {
@@ -1618,7 +1618,8 @@ export default function Home() {
                     <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
                   </>
                 ) : null}
-                <Text style={s.fieldLabel}>{L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
+                {/* Gelirde de sorulur: 'Geldi' deyince para seçilen hesabın bakiyesine girsin (alacak tahsili vb.) */}
+                <Text style={s.fieldLabel}>{payItem.type === 'income' ? L('Hangi hesaba geldi?', 'Into which account?') : L('Hangi hesaptan ödedin?', 'Paid from which account?')}</Text>
                 <PayChips cards={debits} all={data.cards} value={payFrom} lang={lang} cashLabel={L('Nakit / diğer', 'Cash / other')} onPick={(id) => { setPayFrom(id); setPayErr(''); }} />
                 {!debits.length ? (
                   <Text style={s.note}>{L('Cüzdan\'a banka hesabını eklersen hesabı da seçebilirsin, bakiyeyi buna göre düşerim.', 'Add your bank account in Wallet to pick it here and keep its balance right.')}</Text>
@@ -1637,7 +1638,7 @@ export default function Home() {
                     </TouchableOpacity>
                   ) : null}
                   <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={doPay}>
-                    <Text style={[s.btnText, { color: 'white' }]}>{L('Öde', 'Pay')}</Text>
+                    <Text style={[s.btnText, { color: 'white' }]}>{payItem.type === 'income' ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
                   </TouchableOpacity>
                 </View>
                 <TouchableOpacity onPress={() => setPayItem(null)} style={{ alignItems: 'center', marginTop: 12 }}>

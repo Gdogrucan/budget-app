@@ -956,7 +956,7 @@ export default function Cards() {
                         const x = data.debts.find((d) => d.id === debtForm.id);
                         const v = x ? debtValue(x, cur, prices) : undefined;
                         setDebtErr('');
-                        setSettle({ amt: v !== undefined ? numTxt(Math.round(v * 100) / 100) : '', pay: '', none: false });
+                        setSettle({ amt: v !== undefined ? numTxt(Math.round(v * 100) / 100) : '', pay: debits.length ? '?' : '', none: false }); // hesap seçilmeden kapanmasın (para nakit sayılıp bakiyeye girmiyordu)
                       }}
                     >
                       <Text style={[s.btnText, { color: '#1e8449', fontSize: 14 }]}>{L('Ödendi / kapandı', 'Settled')}</Text>
@@ -979,6 +979,7 @@ export default function Cards() {
                       if (!settle.none) {
                         const v = parseNum(settle.amt, lang);
                         if (!(v > 0)) return setDebtErr(L('Ödenen tutarı yaz', 'Enter the amount'));
+                        if (settle.pay === '?') return setDebtErr(debtForm.dir === 'owed' ? L('Paranın geldiği hesabı seç (ya da Nakit)', 'Pick the account (or Cash)') : L('Hangi hesaptan ödediğini seç (ya da Nakit)', 'Pick the account (or Cash)'));
                         const owed = debtForm.dir === 'owed';
                         addTx({
                           type: owed ? 'income' : 'expense',
