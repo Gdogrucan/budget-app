@@ -453,8 +453,10 @@ export default function Home() {
   async function save() {
     setErr('');
     if (!modal) return;
-    const n = parseNum(amount, lang);
-    if (!isFinite(n) || n <= 0) {
+    // Başlangıç bakiyesi eksi ya da sıfır olabilir ("-77.639,74" gibi; binlik ayraçlı eksi de okunur)
+    const neg = cat === OPENING_CAT && amount.trim().startsWith('-');
+    const n = neg ? -parseNum(amount.trim().slice(1), lang) : parseNum(amount, lang);
+    if (!isFinite(n) || (n <= 0 && cat !== OPENING_CAT)) {
       setErr(L('Geçerli bir tutar yaz', 'Enter a valid amount'));
       return;
     }
@@ -1326,6 +1328,12 @@ export default function Home() {
               {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
               {L('Kartla harcama, ekstre kesildiği ay bütçeden düşer.', 'Card spending counts when the statement is cut.')}
             </Text>
+          ) : null}
+          {startOpen && items.some((x) => x.type === 'income' && x.cat === OPENING_CAT && !x.virtual) ? (
+            // Başlangıç bakiyesi gelir listesinde görünmez; yanlış hesaplandıysa buradan düzeltilir
+            <TouchableOpacity onPress={() => openEdit(items.find((x) => x.type === 'income' && x.cat === OPENING_CAT && !x.virtual)!)} style={{ marginBottom: 8 }}>
+              <Text style={[s.small, { marginTop: 0, color: '#FFD60A', fontWeight: '700' }]}>✎ {L('Başlangıç bakiyesini düzelt', 'Edit opening balance')}</Text>
+            </TouchableOpacity>
           ) : null}
           <View style={[s.row, { alignItems: 'flex-start' }]}>
             <View style={s.half}>
