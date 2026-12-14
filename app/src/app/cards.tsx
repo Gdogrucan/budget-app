@@ -153,7 +153,8 @@ export default function Cards() {
       limit: c.limit ? String(c.limit) : '',
       cutDay: c.cutDay ? String(c.cutDay) : '',
       dueDay: c.dueDay ? String(c.dueDay) : '',
-      balance: c.balance !== undefined ? String(c.balance) : '',
+      // Kayıtlardan hesaplanan güncel bakiye (son mutabakattaki değer değil); değiştirilmezse mutabakat yapılmaz
+      balance: c.kind === 'debit' ? numTxt(Math.round(cardStat(data, c).balance * 100) / 100) : '',
       used: c.kind === 'credit' ? String(Math.round(cardStat(data, c).used * 100) / 100) : '',
       carry: c.kind === 'credit' && cardStat(data, c).carryLeft > 0 ? String(Math.round(cardStat(data, c).carryLeft * 100) / 100) : '',
       rate: c.rate ? numTxt(c.rate) : '',
@@ -203,8 +204,9 @@ export default function Cards() {
       const c = { kind: 'debit' as const, bank: form.bank.trim(), name: form.name.trim() };
       if (editId) {
         const old = data.cards.find((x) => x.id === editId);
-        // Bakiye değiştiyse yeni başlangıç noktası olur
-        updateCard(editId, old?.balance === bal ? c : { ...c, balance: bal, balanceAt: Date.now() });
+        // Bakiye değiştiyse yeni başlangıç noktası olur (formda güncel hesaplanan bakiye gösterilir)
+        const now0 = old ? Math.round(cardStat(data, old).balance * 100) / 100 : NaN;
+        updateCard(editId, Math.abs(now0 - bal) < 0.005 ? c : { ...c, balance: bal, balanceAt: Date.now() });
       } else addCard({ ...c, balance: bal, balanceAt: Date.now() });
     }
     setForm(null);
@@ -1035,9 +1037,11 @@ export default function Cards() {
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
-              <Text style={s.sheetTitle}>{editId ? L('Kartı düzenle', 'Edit card') : L('Kart ekle', 'Add card')}</Text>
+              <Text style={s.sheetTitle}>{editId ? (form?.kind === 'debit' ? L('Banka hesabını düzenle', 'Edit bank account') : L('Kartı düzenle', 'Edit card')) : L('Kart ekle', 'Add card')}</Text>
               {form ? (
                 <>
+                  {/* Tür sadece yeni eklemede seçilir; kayıtlı hesap karta çevrilemez */}
+                  {editId ? null : (
                   <View style={s.chips}>
                     {(['credit', 'debit'] as const).map((k) => (
                       <TouchableOpacity
@@ -1050,6 +1054,7 @@ export default function Cards() {
                       </TouchableOpacity>
                     ))}
                   </View>
+                  )}
                   <Text style={s.label}>{L('Banka', 'Bank')}</Text>
                   <TextInput placeholderTextColor="#aab3c5" style={s.input} value={form.bank} onChangeText={(v) => setForm({ ...form, bank: v })} placeholder={L('ör. Garanti BBVA', 'e.g. BDO')} maxLength={30} />
                   <Text style={s.label}>{L('Kart adı (isteğe bağlı)', 'Card name (optional)')}</Text>
