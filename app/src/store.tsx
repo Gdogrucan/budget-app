@@ -314,9 +314,11 @@ export function cardCut(d: Pick<Data, 'cards'>, x: { pay?: string; date: string;
   return x.date <= c0 ? c0 : occurrence(monthAdd(ym, 1), c.cutDay ?? 1);
 }
 // Kartla harcanmış, ekstresi henüz kesilmemiş giderler (ekstreye gidecek; bütçeye kesimde girer)
+// Sadece tarihi gelmiş harcamalar: taksitli alışverişin gelecek ayların taksitleri (ve ileri tarihli kart harcamaları)
+// henüz karta yansımadı, kendi aylarında görünür
 export function cardPending(d: Data): Item[] {
   const t = today();
-  return d.txs.filter((x) => x.type === 'expense' && !x.planHidden && (cardCut(d, x) ?? '') > t).map((x) => ({ ...x, cutOn: cardCut(d, x) ?? '' }));
+  return d.txs.filter((x) => x.type === 'expense' && !x.planHidden && x.date <= t && (cardCut(d, x) ?? '') > t).map((x) => ({ ...x, cutOn: cardCut(d, x) ?? '' }));
 }
 
 // Verilen ayın kalemleri: gerçek kayıtlar + henüz oluşmamış tekrar kalemleri (🔁)
