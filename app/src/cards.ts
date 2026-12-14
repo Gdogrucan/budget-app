@@ -33,7 +33,11 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     // Taksit ve her ay tekrarlanan kayıtlar hesaptan 'Öde' / 'Geldi' denince çıkar/girer; ödenmemişler bakiyeyi değiştirmez
     // (ana ekranda artık ödenecekte görünmeyen, geçen aydan eski kayıtlar eskisi gibi giriş anında sayılır)
     const oldYm = monthAdd(now.slice(0, 7), -1);
-    const when = (x: (typeof txs)[number]) => (x.inst || x.rid ? (x.paid ? x.paidTs ?? x.ts ?? 0 : x.date.slice(0, 7) < oldYm ? x.ts ?? 0 : -1) : x.paid === false ? -1 : x.paidTs ?? x.ts ?? 0);
+    // Tek seferlik ileri tarihli kayıt (ör. 10 Ocak'ta gelecek prim) tarihi gelene ya da 'Geldi/Öde' denene kadar bakiyeyi değiştirmez;
+    // tarihi gelince o gün sayılır (arada bakiye güncellendiyse de)
+    const dayMs = (s: string) => new Date(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))).getTime();
+    const once = (x: (typeof txs)[number]) => (x.paid === false ? -1 : x.paid && x.paidTs ? x.paidTs : x.date > now ? -1 : Math.max(x.ts ?? 0, dayMs(x.date)));
+    const when = (x: (typeof txs)[number]) => (x.inst || x.rid ? (x.paid ? x.paidTs ?? x.ts ?? 0 : x.date.slice(0, 7) < oldYm ? x.ts ?? 0 : -1) : once(x));
     const after = txs.filter((x) => when(x) > at);
     const out = d.cardPays.filter((x) => x.from === c.id && x.ts > at);
     // Para çek: hesaptan nakde aktarılan
