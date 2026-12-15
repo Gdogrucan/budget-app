@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { webNarrow } from './web';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +7,8 @@ import { useStore, money, monthItems, monthAdd, today, carryFor, showDate, numLo
 import type { Item } from './store';
 import { catLabel, catColor, subColor, groupOf } from './categories';
 import { KINDS } from './assets';
+import { cachedPrices, unitPrice } from './prices';
+import type { Prices } from './prices';
 import { Pie } from './Pie';
 import { cardLabel } from './names';
 
@@ -18,6 +20,11 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { data } = useStore();
+  // Yatırım sayfasıyla aynı rakam: son alınan fiyatlarla güncel değer (fiyat yoksa alış değeri)
+  const [prices, setPrices] = useState<Prices>({});
+  useEffect(() => {
+    cachedPrices().then(setPrices).catch(() => {});
+  }, []);
   const [ym, setYm] = useState(/^\d{4}-\d{2}$/.test(start) ? start : today().slice(0, 7));
   const cur = data.currency;
   const fmt = (n: number) => {
@@ -104,13 +111,13 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
     })
     .sort((a, b) => b.v - a.v);
 
-  // Yatırım: bu ay yatırıma/birikime ayrılan + portföyün alış değeriyle dağılımı (para birimine göre ayrı)
+  // Yatırım: bu ay yatırıma/birikime ayrılan + portföyün güncel değeriyle dağılımı (para birimine göre ayrı)
   const putAway = now.expByGroup.save ?? 0;
   const portfolio: Record<string, { kind: string; cur: string; v: number }> = {};
   for (const a of data.assets) {
     const k = `${a.kind}|${a.cur}`;
     portfolio[k] = portfolio[k] ?? { kind: a.kind, cur: a.cur, v: 0 };
-    portfolio[k].v += a.qty * a.buy;
+    portfolio[k].v += a.qty * (unitPrice(a, a.cur, prices).price ?? a.buy);
   }
   const portRows = Object.values(portfolio).sort((a, b) => b.v - a.v);
   const kindLabel = (k: string) => {
@@ -295,7 +302,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
           </View>
           {portRows.length ? (
             <>
-              <Text style={s.sub}>{L('Portföy (alış değeriyle; güncel değer Yatırım sekmesinde)', 'Portfolio (at purchase value; current value in Investments)')}</Text>
+              <Text style={s.sub}>{L('Portföy (güncel değer, Yatırım sekmesiyle aynı)', 'Portfolio (current value, as in Investments)')}</Text>
               {portRows.map((x) => (
                 <View key={x.kind + x.cur} style={s.line}>
                   <View style={[s.dot, { backgroundColor: KINDS.find((k) => k.key === x.kind)?.color ?? '#999' }]} />
