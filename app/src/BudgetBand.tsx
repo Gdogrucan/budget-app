@@ -1,0 +1,88 @@
+import type { ReactNode } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { numLocale, monthAdd } from './store';
+import type { MonthBudget } from './budget';
+import { MONTHS } from './DateField';
+
+// Üst bant (Ana sayfa ve Bütçe sayfası aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
+// geçen aydan devir gelirin altında küçük (gelire katılmaz), altında Kalan = gelir + devir − gider,
+// hemen altında bu ay kartla harcanan: sonraki ayın ekstresiyle ödenecek (kullanıcı kendini zengin sanmasın).
+function short(n: number, cur: string) {
+  try {
+    return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return `${Math.round(n)} ${cur}`;
+  }
+}
+
+export default function BudgetBand({
+  mb,
+  ym,
+  lang,
+  currency,
+  onDevir,
+  devirOpen,
+  children,
+}: {
+  mb: MonthBudget;
+  ym: string;
+  lang: 'tr' | 'en';
+  currency: string;
+  onDevir?: () => void;
+  devirOpen?: boolean;
+  children?: ReactNode;
+}) {
+  const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
+  const devir = mb.carry + mb.opening;
+  const left = mb.remaining;
+  const leftText = short(left, currency);
+  const bigSize = Math.max(20, Math.min(32, Math.floor(200 / (leftText.length * 0.6))));
+  const next = MONTHS[lang][Number(monthAdd(ym, 1).slice(5, 7)) - 1];
+  const sz = (t: string) => Math.max(15, Math.min(24, Math.floor(130 / (t.length * 0.6))));
+  const incT = short(mb.income, currency);
+  const expT = short(mb.expense, currency);
+  const DevirWrap = onDevir ? TouchableOpacity : View;
+  return (
+    <View style={s.card}>
+      <View style={s.row}>
+        <View style={s.half}>
+          <Text style={s.label}>{L('Gelir', 'Income')}</Text>
+          <Text style={[s.num, { color: '#7ee2a8', fontSize: Math.min(sz(incT), sz(expT)) }]} numberOfLines={1}>{incT}</Text>
+          {devir !== 0 || onDevir ? (
+            <DevirWrap onPress={onDevir} activeOpacity={0.7}>
+              <Text style={[s.devir, devir < 0 && { color: '#ff9b8f' }]} numberOfLines={1}>
+                {L('Geçen aydan devir', 'Carried over')} {devir > 0 ? '+' : ''}{short(devir, currency)}{onDevir ? (devirOpen ? ' ▾' : ' ▸') : ''}
+              </Text>
+            </DevirWrap>
+          ) : null}
+        </View>
+        <View style={s.half}>
+          <Text style={s.label}>{L('Gider', 'Expenses')}</Text>
+          <Text style={[s.num, { color: '#ff9b8f', fontSize: Math.min(sz(incT), sz(expT)) }]} numberOfLines={1}>{expT}</Text>
+        </View>
+      </View>
+      {children ? <View>{children}</View> : null}
+      <View style={s.sep} />
+      <Text style={s.label}>{L('Kalan', 'Left')}</Text>
+      <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{leftText}</Text>
+      {mb.card > 0.005 ? (
+        <Text style={s.cardNext} numberOfLines={2}>
+          💳 {L(`${next} ayında ödenecek kart borcu: `, `Card bill due in ${next}: `)}
+          <Text style={{ fontWeight: '800' }}>{new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(mb.card)}</Text>
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
+  row: { flexDirection: 'row', gap: 12 },
+  half: { flex: 1, minWidth: 0 },
+  label: { color: '#aab6d6', fontSize: 12 },
+  num: { fontWeight: '800', marginTop: 2 },
+  devir: { color: '#aab6d6', fontSize: 11, marginTop: 4 },
+  sep: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 12 },
+  big: { color: 'white', fontWeight: '800', marginTop: 2 },
+  cardNext: { color: '#FFD60A', fontSize: 12, marginTop: 6 },
+});

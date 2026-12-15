@@ -5,7 +5,8 @@ import { webNarrow } from '../web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
-import { useStore, money, today, monthAdd, monthItems, cardPending, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
+import BudgetBand from '../BudgetBand';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction, notify } from '../confirm';
@@ -921,6 +922,15 @@ export default function Home() {
   const debits = data.cards.filter((c) => c.kind === 'debit');
   // Eldeki nakit: banka hesapları + Para çek ile çekilip henüz harcanmamış nakit
   const cashNowTotal = debits.reduce((n, c) => n + cardStat(data, c).balance, 0) + cashOnHand(data);
+  // Uygulamaya girilip kartla harcanan, henüz ödenmemiş tutar: bütçeden düştü ama hesaptan henüz çıkmadı.
+  // Kart ödemeleri önce uygulama öncesi borca (kartın açılış borcu) sayılır.
+  const cardGap = data.cards
+    .filter((c) => c.kind === 'credit')
+    .reduce((n, c) => {
+      const spends = data.txs.filter((x) => x.type === 'expense' && !x.fromPlan && x.pay === c.id && x.date <= today()).reduce((m, x) => m + x.amount, 0);
+      const pays = data.cardPays.filter((x) => x.cardId === c.id).reduce((m, x) => m + x.amount, 0);
+      return n + Math.max(0, Math.min(spends, (c.opening ?? 0) + spends - pays));
+    }, 0);
   const [balOpen, setBalOpen] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
   const [balIn, setBalIn] = useState<Record<string, string>>({});
@@ -1039,7 +1049,6 @@ export default function Home() {
 
   const [payCardsOpen, setPayCardsOpen] = useState(false);
   const [paidOpen, setPaidOpen] = useState<string[]>([]); // Ödendi'de açık ana kalem grupları
-  const cardPend = cardPending(data).sort((a, b) => (a.date < b.date ? 1 : -1));
   const [payCardOpen, setPayCardOpen] = useState<string[]>([]); // çok ödemeli kartlardan açık olanlar (etikete göre)
   // Kart ödemeleri: kapalıyken tek satır toplam; dokununca her kart bir satır, karta dokununca o kartın ödemeleri tarihleriyle
   function cardPayCard() {
@@ -1308,98 +1317,51 @@ export default function Home() {
             </Text>
           </TouchableOpacity>
         ) : null}
-        <View style={s.card}>
-          {/* Bant: en üstte toplam gelir ve gider (ay başı varsa o da), aradaki fark Kalan bütçe; yanında Eldeki nakit */}
-          <View style={[s.row, { marginBottom: 10 }]}>
-            {carry + openingSum !== 0 ? (
-              <TouchableOpacity style={s.half} onPress={() => setStartOpen(!startOpen)} activeOpacity={0.7}>
-                <Text style={s.label}>{L('Ay başı', 'Start')} {startOpen ? '▾' : '▸'}</Text>
-                <Text style={[s.mid, carry + openingSum < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(carry + openingSum, data.currency)}</Text>
-              </TouchableOpacity>
-            ) : null}
-            <View style={s.half}>
-              <Text style={s.label}>{t('home.income')}</Text>
-              <Text style={[s.mid, { color: '#7ee2a8' }]} numberOfLines={1}>{moneyShort(income, data.currency)}</Text>
-            </View>
-            <View style={s.half}>
-              <Text style={s.label}>{t('home.expenses')}</Text>
-              <Text style={[s.mid, { color: '#ffb3a7' }]} numberOfLines={1}>{moneyShort(expense, data.currency)}</Text>
-            </View>
-          </View>
+        <BudgetBand mb={mb} ym={target} lang={lang} currency={data.currency} onDevir={() => setStartOpen(!startOpen)} devirOpen={startOpen}>
           {startOpen ? (
-            <Text style={[s.small, { marginTop: 0, marginBottom: 8 }]}>
+            <Text style={[s.small, { marginTop: 6 }]}>
               {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) + '\n' : ''}
-              {carry ? L(`Geçen aydan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
-              {L('Kartla harcama, ekstre kesildiği ay bütçeden düşer.', 'Card spending counts when the statement is cut.')}
+              {carry ? L(`Geçen aydan kalan ${num(carry)}`, `From last month ${num(carry)}`) + '\n' : ''}
+              {L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}
             </Text>
           ) : null}
           {startOpen && items.some((x) => x.type === 'income' && x.cat === OPENING_CAT && !x.virtual) ? (
             // Başlangıç bakiyesi gelir listesinde görünmez; yanlış hesaplandıysa buradan düzeltilir
-            <TouchableOpacity onPress={() => openEdit(items.find((x) => x.type === 'income' && x.cat === OPENING_CAT && !x.virtual)!)} style={{ marginBottom: 8 }}>
+            <TouchableOpacity onPress={() => openEdit(items.find((x) => x.type === 'income' && x.cat === OPENING_CAT && !x.virtual)!)} style={{ marginTop: 6 }}>
               <Text style={[s.small, { marginTop: 0, color: '#FFD60A', fontWeight: '700' }]}>✎ {L('Başlangıç bakiyesini düzelt', 'Edit opening balance')}</Text>
             </TouchableOpacity>
           ) : null}
-          <View style={[s.row, { alignItems: 'flex-start' }]}>
-            <View style={s.half}>
-              <Text style={s.label}>{L('Kalan bütçe', 'Budget left')}</Text>
-              <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1} adjustsFontSizeToFit>
-                {leftText}
-              </Text>
-              {mb.adjust ? (
-                <Text style={s.budgetLeft} numberOfLines={1}>
-                  {L(`kart seçimi ${mb.adjust > 0 ? '+' : '−'}${num(Math.abs(mb.adjust))}`, `card choice ${mb.adjust > 0 ? '+' : '−'}${num(Math.abs(mb.adjust))}`)}
-                </Text>
-              ) : budgetLeft > 0 ? (
-                <Text style={s.budgetLeft} numberOfLines={1}>
-                  {L('Bütçede kalan', 'In budgets')} {num(budgetLeft)}
-                </Text>
-              ) : null}
-            </View>
-            <View style={s.half}>
-              {debits.length && off === 0 ? (
-                (() => {
-                  // Hesaplardaki para, her şey ödenip beklenen gelirler gelince bütçeyle (kart seçimi hariç) tutmalı; tutmuyorsa eksik kayıt var
-                  const pendSum = pendExp.reduce((n, x) => n + x.amount, 0);
+        </BudgetBand>
+        {off === 0 ? (
+          <View style={s.bandUnder}>
+            <Text style={s.bandUnderT} numberOfLines={2}>
+              {perDay > 0 ? L(`Günde ortalama ${num(perDay)} harcayabilirsin`, `About ${num(perDay)} a day`) : L('Bu ay bütçe ekside', 'Over budget this month')}
+              {pendExpThis > 0 ? <Text style={{ color: '#b7791f', fontWeight: '700' }}>{L(` · Ödenecek ${num(pendExpThis)}`, ` · To pay ${num(pendExpThis)}`)}</Text> : null}
+              {pendIncSum > 0 ? L(` · Beklenen ${num(pendIncSum)}`, ` · Expected ${num(pendIncSum)}`) : ''}
+            </Text>
+            {debits.length
+              ? (() => {
+                  // Eldeki nakit: hesaplardaki para (nakit akışı). Kayıtlarla tutuyor mu: her şey ödenip beklenenler gelince,
+                  // bütçeden farkı sadece kartla harcanıp henüz ödenmemiş tutar (kart harcaması bütçeden düşer, hesaptan ödenince çıkar)
+                  const pendSum = pendExp.filter((x) => !x.cardDue).reduce((n, x) => n + x.amount, 0);
                   const after = cashNowTotal - pendSum + pendIncSum;
-                  const diff = Math.round(after - mb.left);
+                  const diff = Math.round(after - mb.left - cardGap);
                   const ok = Math.abs(diff) < 100;
                   return (
-                    <TouchableOpacity onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left: mb.left, diff }))} activeOpacity={0.7}>
-                      <Text style={s.label}>{L('Eldeki nakit', 'Cash at hand')}</Text>
-                      <Text style={[s.mid, { fontSize: 20, marginTop: 4 }, cashNowTotal < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{moneyShort(cashNowTotal, data.currency)}</Text>
-                      <Text style={[s.small, !ok && data.recon ? { color: '#FFD60A' } : null]} numberOfLines={1}>
-                        {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('kayıtlarla tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
+                    <TouchableOpacity onPress={() => (!data.recon || ok ? openBalances() : setGapInfo({ accounts: cashNowTotal, pend: pendSum, exp: pendIncSum, after, left: mb.left + cardGap, diff }))} activeOpacity={0.7}>
+                      <Text style={s.bandUnderT} numberOfLines={1}>
+                        🏦 {L('Eldeki nakit', 'Cash at hand')} <Text style={{ fontWeight: '800', color: cashNowTotal < 0 ? '#c0392b' : '#0B1F4B' }}>{moneyShort(cashNowTotal, data.currency)}</Text>
+                        <Text style={!ok && data.recon ? { color: '#b7791f', fontWeight: '700' } : null}>
+                          {' · '}
+                          {!data.recon ? L('bakiyeleri gir →', 'enter balances →') : ok ? L('kayıtlarla tutuyor ✓', 'matches ✓') : L(`${num(Math.abs(diff))} fark, nedenini gör →`, `${num(Math.abs(diff))} off, see why →`)}
+                        </Text>
                       </Text>
                     </TouchableOpacity>
                   );
                 })()
-              ) : null}
-            </View>
+              : null}
           </View>
-          {off === 0 ? (
-            <Text style={s.small} numberOfLines={1}>
-              {perDay > 0 ? L(`Günde ortalama ${num(perDay)} harcayabilirsin`, `About ${num(perDay)} a day`) : L('Bu ay bütçe ekside', 'Over budget this month')}
-              {pendExpThis > 0 ? <Text style={{ color: '#FFD60A' }}>{L(` · Ödenecek ${num(pendExpThis)}`, ` · To pay ${num(pendExpThis)}`)}</Text> : null}
-              {pendIncSum > 0 ? L(` · Beklenen ${num(pendIncSum)}`, ` · Expected ${num(pendIncSum)}`) : ''}
-            </Text>
-          ) : null}
-        </View>
-
-        {(() => {
-          // Bu dönem kartla harcanan: ekstresi henüz kesilmemiş harcamalar (kartın limitinden düştü, kesimde ekstreye ve bütçeye girer).
-          // Toplam kart borcu ve ödenmemiş ekstreler zaten Cüzdan'da ve Ödenecek'te; burada tekrar yazılmaz.
-          if (off !== 0 || !cardPend.length) return null;
-          const sum = cardPend.reduce((n, x) => n + x.amount, 0);
-          const next = cardPend.map((x) => x.cutOn ?? '').filter(Boolean).sort()[0];
-          return (
-            <TouchableOpacity style={s.cardLine} onPress={() => router.navigate('/cards')}>
-              <Text style={s.cardLineText} numberOfLines={2}>
-                💳 {L('Bu dönem kartla harcanan', 'On cards this period')} <Text style={{ fontWeight: '800' }}>{moneyShort(sum, data.currency)}</Text>
-                {next ? L(` · ekstre ${showDate(next).slice(0, 5)}`, ` · statement ${showDate(next).slice(0, 5)}`) : ''}
-              </Text>
-            </TouchableOpacity>
-          );
-        })()}
+        ) : null}
 
         <View style={[s.row, { marginTop: 10 }]}>
           <TouchableOpacity style={[s.addBtn, { backgroundColor: '#2e9e5b' }]} onPress={() => openNew('income')}>
@@ -1473,7 +1435,7 @@ export default function Home() {
             {GROUPS.map((g) => {
               const list = paidExpCards.filter((x) => !x.fromPlan && x.id !== 'group-cardpay' && groupOf(x.cat) === g.key);
               // Kartla harcanıp ekstresi kesilmemişler de kendi kaleminde görünür (toplama ekstre kesilince girer)
-              const onCard = off === 0 ? cardPend.filter((x) => groupOf(x.cat) === g.key) : [];
+              const onCard: Item[] = [];
               if (!list.length && !onCard.length) return null;
               const total = list.reduce((n, x) => n + (x.id === 'group-subs' ? subsItems.filter((y) => !isPending(y)).reduce((m, y) => m + y.amount, 0) : x.amount), 0);
               const open = paidOpen.includes(g.key);
@@ -2435,6 +2397,8 @@ const s = StyleSheet.create({
   colHead: { fontSize: 15, fontWeight: '700', color: '#0B1F4B' },
   colTotal: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   empty: { color: '#7a859f', marginTop: 4, fontSize: 12 },
+  bandUnder: { marginTop: 8, backgroundColor: 'white', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#e1e6f2', gap: 4 },
+  bandUnderT: { fontSize: 12, color: '#5b6785' },
   cardLine: { marginTop: 10, backgroundColor: 'white', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#e1e6f2' },
   cardLineText: { fontSize: 13, color: '#0B1F4B' },
   depBanner: { backgroundColor: '#fff8db', borderWidth: 1, borderColor: '#f1c40f', borderRadius: 10, padding: 10, marginBottom: 10 },

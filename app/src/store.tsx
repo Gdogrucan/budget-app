@@ -322,25 +322,20 @@ export function cardPending(d: Data): Item[] {
 }
 
 // Verilen ayın kalemleri: gerçek kayıtlar + henüz oluşmamış tekrar kalemleri (🔁)
-// mode 'budget' (varsayılan): kartla harcama ekstre kesildiği ayda, kesilmeden önce hiç sayılmaz.
-// mode 'spend': her kayıt kendi tarihinde (Analiz: nereye harcandı)
+// 15 Ara kararı (YNAB mantığı): kartla harcama da çekildiği ayın bütçesine yazılır; iki mod artık aynı.
+// Kartla harcamada cutOn: düşeceği ekstrenin kesim günü (sadece gösterim: 'ekstreye gidecek')
 export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budget'): Item[] {
   // 'Ödendi mi? Hayır' denen geçmiş ay gideri kendi ayında görünmez/sayılmaz: para çıkmadı, bu ayda gecikmiş olarak durur
   const curYm = today().slice(0, 7);
   const tdy = today();
-  const inMonth = (x: Tx) => {
-    if (mode === 'budget') {
-      const cut = cardCut(d, x);
-      if (cut) return cut.startsWith(ym) && cut <= tdy;
-    }
-    return x.date.startsWith(ym);
-  };
+  void mode;
+  void tdy;
+  const inMonth = (x: Tx) => x.date.startsWith(ym);
   const real: Item[] = d.txs
     .filter((x) => inMonth(x) && !x.planHidden && !(x.paid === false && ym < curYm))
-    .map((x) => (mode === 'budget' && cardCut(d, x) && !x.date.startsWith(ym) ? { ...x, cutOn: cardCut(d, x) ?? '' } : x));
+    .map((x) => (cardCut(d, x) ? { ...x, cutOn: cardCut(d, x) ?? '' } : x));
   const virt: Item[] = d.recs
     .filter((r) => r.from <= ym && ym > r.last)
-    .filter((r) => mode === 'spend' || !cardCut(d, { pay: r.pay, date: occurrence(ym, r.day), type: r.type }))
     .map((r) => ({
       id: `v-${r.id}-${ym}`,
       type: r.type,
