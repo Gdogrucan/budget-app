@@ -1,7 +1,8 @@
 // Ayın bütçe rakamları: Ana sayfa üst bandı ve Bütçe sayfası aynı hesabı kullanır.
-// Kartla harcama ekstre kesildiği ayda bütçeye girer (store.monthItems 'budget').
+// 15 Ara kararı (YNAB mantığı): kartla harcama çekildiği ayın bütçesine yazılır. Kart ödemesi gider değildir;
+// ödenmeyen kart borcu (asgari sonrası kalan dahil) bütçeden tekrar düşmez, sadece borç + faiz uyarısı olarak Ödenecek'te durur.
 import type { Card, Data, Item } from './store';
-import { carryFor, cardCut, monthItems, today } from './store';
+import { carryFor, monthItems, today } from './store';
 import { cardStat, cardDueNow, minPayment, approxInterest } from './cards';
 import { computeSuggestion } from './Suggest';
 import type { Plan } from './store';
@@ -22,7 +23,6 @@ export function cardDueItems(d: Data, ym: string, lang: 'tr' | 'en'): Item[] {
     .filter(({ c, st, stmt }) => (st.carryLeft > 0.005 || stmt) && ym === (c.deferYm && c.deferYm > cur ? c.deferYm : cur))
     .map(({ c, st, stmt }) => {
       const late = stmt ? tdy0 > st.due : st.carryLate;
-      const inApp = !stmt && (c.carryAt ?? '') > st.lastCut ? st.lastStatement : 0;
       return {
         id: 'carddue-' + c.id,
         type: 'expense' as const,
@@ -30,7 +30,7 @@ export function cardDueItems(d: Data, ym: string, lang: 'tr' | 'en'): Item[] {
         cat: 'card_old',
         tag: cardLabel(c, d.cards, lang),
         amount: Math.round((stmt ? st.toPay : st.carryLeft) * 100) / 100,
-        budgetAmt: stmt ? 0 : Math.max(0, Math.round((st.carryLeft - inApp) * 100) / 100),
+        budgetAmt: 0, // kart borcu ödemesi bütçeden düşmez (harcama çekildiği ayda sayıldı)
         date: c.deferYm && c.deferYm > cur ? `${c.deferYm}-01` : late ? today() : st.due,
         by: '',
         cardDue: c.id,
@@ -64,12 +64,12 @@ export type MonthBudget = {
   income: number; // açılış hariç
   opening: number;
   carry: number;
-  expense: number; // bütçeye giren gider (kartla harcama kesimde)
+  expense: number; // bütçeye giren gider (kartla harcama çekildiği ayda)
   fixed: number;
-  card: number; // kartla harcama + elle girilen ekstreler
+  card: number; // bu ay kartla harcanan (sonraki ekstrelerle ödenecek)
   other: number;
   left: number; // seçimlerden önce kalan
-  adjust: number; // kart ödeme seçimi: ödenmeyen kısım bütçeye döner, yaklaşık faiz düşer
+  adjust: number; // artık hep 0 (kart ödeme seçimi bütçeyi değiştirmez)
   remaining: number; // Kalan bütçe
   bySource: { cash: number; bank: number; card: number; unpaid: number };
   rows: CardRow[];
@@ -84,28 +84,28 @@ export function monthBudget(d: Data, ym: string, lang: 'tr' | 'en'): MonthBudget
   const opening = items.filter((x) => x.type === 'income' && x.cat === OPENING_CAT).reduce((n, x) => n + x.amount, 0);
   const carry = carryFor(d, ym);
   const exps = items.filter((x) => x.type === 'expense' && !x.fromPlan);
-  // Kart: kartla harcama + eski kart borcuna ödemeler + elle girilen ekstreler
-  const viaCard = (x: Item) => !!cardCut(d, x) || x.cat === 'card_old';
+  // Kart: kredi kartıyla yapılan harcama. Eski kart borcuna ödemeler (card_old) hangi hesaptan çıktıysa orada (Banka)
+  const viaCard = (x: Item) => !!x.pay && credit.has(x.pay);
   const isFixed = (x: Item) => FIXED_CATS.includes(x.cat ?? '') || groupOf(x.cat) === 'fixed';
-  const dueSum = dues.reduce((n, x) => n + ((x as Item & { budgetAmt?: number }).budgetAmt ?? 0), 0);
-  const card = exps.filter(viaCard).reduce((n, x) => n + x.amount, 0) + dueSum;
+  const card = exps.filter(viaCard).reduce((n, x) => n + x.amount, 0);
   const fixed = exps.filter((x) => !viaCard(x) && isFixed(x)).reduce((n, x) => n + x.amount, 0);
   const other = exps.filter((x) => !viaCard(x) && !isFixed(x)).reduce((n, x) => n + x.amount, 0);
   const expense = fixed + card + other;
   const left = income + opening + carry - expense;
   const rows = ym === today().slice(0, 7) ? cardRows(d) : [];
-  const adjust = rows.reduce((n, r) => n + (r.due - r.pay) - r.interest, 0);
+  const adjust = 0;
   // Gider nereden çıktı: kart (yukarıdaki), banka, nakit; henüz ödenmemişler ayrı
   const t = today();
   const unpaid = (x: Item) => !viaCard(x) && (x.paid === false || (!x.paid && (x.date > t || !!x.inst || !!x.rid || !!x.virtual)));
   const rest = exps.filter((x) => !viaCard(x) && !unpaid(x));
   const bySource = {
-    cash: rest.filter((x) => !x.pay || (!credit.has(x.pay) && !debit.has(x.pay))).reduce((n, x) => n + x.amount, 0),
-    bank: rest.filter((x) => x.pay && debit.has(x.pay)).reduce((n, x) => n + x.amount, 0),
+    // Eski kart borcuna ödeme (card_old) hesap seçilmeden girildiyse de bankadan çıkmış sayılır
+    cash: rest.filter((x) => x.cat !== 'card_old' && (!x.pay || (!credit.has(x.pay) && !debit.has(x.pay)))).reduce((n, x) => n + x.amount, 0),
+    bank: rest.filter((x) => (x.pay && debit.has(x.pay)) || (x.cat === 'card_old' && !(x.pay && credit.has(x.pay)))).reduce((n, x) => n + x.amount, 0),
     card,
     unpaid: exps.filter(unpaid).reduce((n, x) => n + x.amount, 0),
   };
-  return { items, dues, income, opening, carry, expense, fixed, card, other, left, adjust: Math.round(adjust * 100) / 100, remaining: Math.round((left + adjust) * 100) / 100, bySource, rows };
+  return { items, dues, income, opening, carry, expense, fixed, card, other, left, adjust, remaining: Math.round(left * 100) / 100, bySource, rows };
 }
 
 // Harcama önerisinin üst sınırı: sabit gelir − sabit gider (+ ek gelir payı) − bu ay ödenen eski kart borçları
@@ -115,7 +115,7 @@ export function spendBase(mb: MonthBudget, plan: Plan, amt?: Plan) {
   const cardOldPaid = mb.items.filter((x) => x.type === 'expense' && x.cat === 'card_old' && !x.fromPlan).reduce((n, x) => n + x.amount, 0);
   const own = (id: string) => (mb.dues.find((x) => x.cardDue === id) as (Item & { budgetAmt?: number }) | undefined)?.budgetAmt ?? 0;
   const part = (r: CardRow, pay: number, interest: number) => (r.due > 0 ? own(r.c.id) * (pay / r.due) : 0) + interest;
-  const cardNeed = mb.rows.reduce((n, r) => n + part(r, r.pay, r.interest), 0);
+  const cardNeed = 0; // kart ödemesi bütçeden düşmez (15 Ara kararı)
   const raw = sug.base - cardOldPaid - cardNeed;
   return { sug, cardOldPaid, cardNeed, raw, base: Math.min(raw, mb.remaining), part };
 }

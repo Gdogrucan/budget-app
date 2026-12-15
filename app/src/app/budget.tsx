@@ -10,6 +10,7 @@ import { computeSuggestion, amtOf } from '../Suggest';
 import { cardStat, cardDueNow, approxInterest } from '../cards';
 import { cardLabel } from '../names';
 import { MONTHS } from '../DateField';
+import BudgetBand from '../BudgetBand';
 
 // Bütçe sayfası: bu ayın gelir / gider / kalan bütçesi, harcama kaynağı, öneri ve bu ayki kart ödemeleri.
 // Ana sayfa günlük kayıt içindir; burada "bu ay ne kadar harcayabilirim" sorusu cevaplanır.
@@ -72,23 +73,16 @@ export default function Budget() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Text style={s.h1}>{L(`Bütçe · ${monthName}`, `Budget · ${monthName}`)}</Text>
 
-        <View style={s.card}>
-          <Text style={s.label}>{L('Kalan bütçe', 'Budget left')}</Text>
-          <Text style={[s.big, mb.remaining < 0 && { color: '#ff6b6b' }]}>{m(mb.remaining)}</Text>
-          <View style={s.line}><Text style={s.lk}>{L('Ay başı', 'Start of month')}</Text><Text style={s.lv}>{num(mb.carry + mb.opening)}</Text></View>
-          <View style={s.line}><Text style={s.lk}>{L('Gelir', 'Income')}</Text><Text style={s.lv}>+{num(mb.income)}</Text></View>
-          <View style={s.line}><Text style={s.lk}>{L('Gider', 'Expenses')}</Text><Text style={s.lv}>−{num(mb.expense)}</Text></View>
-          {mb.adjust ? (
-            <View style={s.line}><Text style={s.lk}>{L('Kart ödeme seçimi', 'Card payment choice')}</Text><Text style={s.lv}>{mb.adjust > 0 ? '+' : '−'}{num(Math.abs(mb.adjust))}</Text></View>
-          ) : null}
-          <Text style={[s.lk, { marginTop: 10 }]}>{L('Gider nereden çıktı', 'Paid from')}</Text>
-          <View style={s.line}><Text style={s.lk}>💵 {L('Nakit', 'Cash')}</Text><Text style={s.lv}>{num(mb.bySource.cash)}</Text></View>
-          <View style={s.line}><Text style={s.lk}>🏦 {L('Banka', 'Bank')}</Text><Text style={s.lv}>{num(mb.bySource.bank)}</Text></View>
-          <View style={s.line}><Text style={s.lk}>💳 {L('Kart', 'Card')}</Text><Text style={s.lv}>{num(mb.bySource.card)}</Text></View>
+        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} />
+        <View style={s.box}>
+          <Text style={s.boxT}>{L('Gider nereden çıktı', 'Paid from')}</Text>
+          <View style={s.lineD}><Text style={s.dk}>💵 {L('Nakit', 'Cash')}</Text><Text style={s.dv}>{num(mb.bySource.cash)}</Text></View>
+          <View style={s.lineD}><Text style={s.dk}>🏦 {L('Banka', 'Bank')}</Text><Text style={s.dv}>{num(mb.bySource.bank)}</Text></View>
+          <View style={s.lineD}><Text style={s.dk}>💳 {L('Kart', 'Card')}</Text><Text style={s.dv}>{num(mb.bySource.card)}</Text></View>
           {mb.bySource.unpaid > 0 ? (
-            <View style={s.line}><Text style={s.lk}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={s.lv}>{num(mb.bySource.unpaid)}</Text></View>
+            <View style={s.lineD}><Text style={s.dk}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={s.dv}>{num(mb.bySource.unpaid)}</Text></View>
           ) : null}
-          <Text style={s.hint}>{L('Kartla harcama, ekstre kesildiği gün bütçeden düşer.', 'Card spending counts when the statement is cut.')}</Text>
+          <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}</Text>
         </View>
 
         {/* Öneri: kart ve ödeme girişleri tamamlanmadan verilmez (yoksa fazla bütçe önerilir) */}
@@ -111,7 +105,7 @@ export default function Budget() {
             <>
               <Text style={s.bigDark}>{m(base)}</Text>
               <Text style={s.note}>
-                {L('Sabit gelir − sabit giderler − kart ödemeleri; Kalan bütçeyi aşmaz', 'Fixed income − fixed costs − card payments; never above budget left')}
+                {L('Sabit gelir − sabit giderler; Kalan bütçeyi aşmaz', 'Fixed income − fixed costs; never above what is left')}
                 {sug.extraSpend > 0 ? L(` (+ ek gelirin %${sug.extraPct}'i)`, ` (+ ${sug.extraPct}% of extra income)`) : ''}
               </Text>
               <View style={s.lineD}><Text style={s.dk}>📈 {L(`Yatırım (%${investPct})`, `Invest (${investPct}%)`)}</Text><Text style={s.dv}>{num(invest)}</Text></View>
@@ -122,13 +116,6 @@ export default function Budget() {
           ) : (
             <>
               <Text style={[s.bigDark, { color: '#c0392b' }]}>{L(`Bu ay ${num(-base)} açığın var`, `You are ${num(-base)} short this month`)}</Text>
-              {mb.rows.length && baseIfMin > base + 1 ? (
-                <Text style={s.note}>
-                  {baseIfMin > 0
-                    ? L(`Kartlarda asgari ödersen açık kapanır, ${num(baseIfMin)} kalır (faiz dahil, yaklaşık).`, `Paying the minimum on cards leaves ${num(baseIfMin)} (approx., incl. interest).`)
-                    : L(`Kartlarda asgari ödersen açık ${num(-baseIfMin)} olur (faiz dahil, yaklaşık).`, `Paying the minimum cuts it to ${num(-baseIfMin)} (approx., incl. interest).`)}
-                </Text>
-              ) : null}
             </>
           )}
           {ready ? (
@@ -137,57 +124,6 @@ export default function Budget() {
             </TouchableOpacity>
           ) : null}
         </View>
-
-        {/* Bu ayki kart ödemeleri: seçim bütçeyi anında değiştirir */}
-        {mb.rows.length ? (
-          <View style={s.box}>
-            <Text style={s.boxT}>💳 {L('Bu ayki kart ödemeleri', 'Card payments this month')}</Text>
-            {mb.rows.map((r) => (
-              <View key={r.c.id} style={s.cardRow}>
-                <View style={s.lineD}>
-                  <Text style={s.dk}>{cardLabel(r.c, data.cards, lang)}</Text>
-                  <Text style={s.dv}>{m(r.due)}</Text>
-                </View>
-                <Text style={s.small}>
-                  {L(`Asgari ${num(r.min)}`, `Minimum ${num(r.min)}`)}{r.st.carryLeft > 0.005 && r.st.carryLate ? L(' · son ödeme geçti, faiz işliyor', ' · overdue, accruing') : ''}
-                </Text>
-                <View style={[s.row, { marginTop: 6, flexWrap: 'wrap' }]}>
-                  {(['full', 'min', 'other'] as const).map((k) => (
-                    <TouchableOpacity
-                      key={k}
-                      style={[s.chip, r.mode === k && s.chipOn]}
-                      onPress={() => {
-                        if (k === 'other') setOtherIn({ ...otherIn, [r.c.id]: numText(Math.round(r.pay), lang) });
-                        setCardChoice(r.c.id, k === 'full' ? null : { ym, mode: k, ...(k === 'other' ? { amt: r.pay } : {}) });
-                      }}
-                    >
-                      <Text style={[s.chipText, r.mode === k && s.chipTextOn]}>{k === 'full' ? L('Tamamı', 'Full') : k === 'min' ? L('Asgari', 'Minimum') : L('Başka tutar', 'Other')}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                {r.mode === 'other' ? (
-                  <TextInput
-                    style={s.input}
-                    value={otherIn[r.c.id] ?? numText(r.pay, lang)}
-                    keyboardType="decimal-pad"
-                    selectTextOnFocus
-                    onChangeText={(v) => {
-                      setOtherIn({ ...otherIn, [r.c.id]: v });
-                      const n = parseNum(v, lang);
-                      if (isFinite(n) && n >= 0) setCardChoice(r.c.id, { ym, mode: 'other', amt: n });
-                    }}
-                  />
-                ) : null}
-                <Text style={[s.small, r.interest > 0 && { color: '#c0392b' }]}>
-                  {r.after > 0
-                    ? L(`Ödeyeceğin ${num(r.pay)} · kalan borç ${num(r.after)} · yaklaşık faiz ${num(r.interest)}`, `Paying ${num(r.pay)} · left ${num(r.after)} · approx. interest ${num(r.interest)}`)
-                    : L('Tamamı ödenirse faiz yok', 'No interest if paid in full')}
-                </Text>
-              </View>
-            ))}
-            <Text style={s.hint2}>{L('Faiz yaklaşıktır (vergiler dahil). Asgarinin altında kalan kısma gecikme faizi de eklenir.', 'Interest is approximate (taxes incl.). Paying under the minimum adds late interest.')}</Text>
-          </View>
-        ) : null}
 
         <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6', marginTop: 12 }]} onPress={openStmt}>
           <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Ekstreleri gir / güncelle', 'Enter / update statements')}</Text>
