@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { Modal, Platform, Text, TextInput, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { parseVoice } from './voice';
 import type { VoiceResult } from './voice';
@@ -17,6 +17,8 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   const [text, setText] = useState('');
   const [err, setErr] = useState('');
   const [listening, setListening] = useState(false);
+  const [typed, setTyped] = useState(''); // web: klavyenin dikte düğmesiyle yazılan cümle
+  const [heard, setHeard] = useState(''); // web: ses gelip gelmediğini göstermek için ara durum
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
 
   const last = useRef(''); // son duyulan cümle; tarayıcı 'final' göndermeden biterse onunla
@@ -97,8 +99,19 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
             : L(`Ses tanınamadı (${e.error}), tekrar dene.`, `Speech error (${e.error}), try again.`),
       );
     };
+    rec.onaudiostart = () => setHeard(L('Mikrofon açık', 'Mic on'));
+    rec.onspeechstart = () => setHeard(L('Ses alınıyor…', 'Hearing you…'));
+    rec.onspeechend = () => {
+      setHeard(L('İşleniyor…', 'Processing…'));
+      // iOS Safari bazen sonucu durdurulmadan vermiyor
+      try {
+        rec.stop();
+      } catch {}
+    };
     rec.onend = () => {
       setListening(false);
+      if (!last.current.trim() && !done.current)
+        setErr((p) => p || L('Hiçbir şey duyulmadı. iPhone\'da Ayarlar > Genel > Klavye > "Dikte" açık olmalı; açıksa tekrar dene.', 'Nothing was heard. On iPhone, Settings > General > Keyboard > Dictation must be on.'));
       finish(last.current);
     };
     try {
@@ -115,6 +128,8 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     last.current = '';
     done.current = false;
     setOpen(true);
+    setHeard('');
+    setTyped('');
     if (WEB) {
       webStart();
       return;
@@ -139,6 +154,19 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     });
   }
 
+  // Web: 'Bitti' dinlemeyi durdurur; tarayıcı o ana kadar duyduğunu verir, form açılır
+  function webDone() {
+    if (last.current.trim()) {
+      finish(last.current);
+      webRec.current?.abort?.();
+      return;
+    }
+    setHeard(L('İşleniyor…', 'Processing…'));
+    try {
+      webRec.current?.stop?.();
+    } catch {}
+  }
+
   function stop() {
     done.current = true; // kapatınca duyulan yarım cümleyle form açılmasın
     if (WEB) webRec.current?.abort?.();
@@ -159,12 +187,29 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
             <Text style={s.title}>{listening ? L('Dinliyorum…', 'Listening…') : L('Sesle ekle', 'Add by voice')}</Text>
             <Text style={s.hint}>{L('Örnek: "Markette 450 lira harcadım", "Dün benzine 1.200 verdim", "Maaş 85 bin geldi"', 'e.g. "Spent 450 on groceries", "Salary 85,000 arrived"')}</Text>
             {WEB ? <Text style={s.hint}>{L('Web sürümü: ses tanımayı tarayıcın yapar, ses tarayıcının sağlayıcısına (iPhone\'da Apple) gider. Mağaza uygulamasında telefonun içinde yapılır.', 'Web version: your browser does the recognition and sends audio to its provider. In the app it stays on the phone.')}</Text> : null}
+            {WEB && listening && heard && !text ? <Text style={s.hint}>{heard}</Text> : null}
+            {WEB ? (
+              <>
+                <Text style={s.hint}>{L('Olmazsa: aşağıdaki kutuya dokun, klavyedeki 🎤 ile söyle, sonra Tamam.', 'If it fails: tap the box, use the keyboard 🎤, then OK.')}</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                  <TextInput style={s.input} value={typed} onChangeText={setTyped} placeholder={L('Markette 450 lira harcadım', 'Spent 450 on groceries')} onSubmitEditing={() => { done.current = false; finish(typed); }} returnKeyType="done" />
+                  <TouchableOpacity style={s.btn} onPress={() => { done.current = false; webRec.current?.abort?.(); finish(typed); }}>
+                    <Text style={s.btnText}>{L('Tamam', 'OK')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : null}
             {text ? <Text style={s.text}>“{text}”</Text> : null}
             {err ? <Text style={s.err}>{err}</Text> : null}
             <View style={s.row}>
               {!listening && err ? (
                 <TouchableOpacity style={s.btn} onPress={start}>
                   <Text style={s.btnText}>{L('Tekrar dene', 'Try again')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {WEB && listening ? (
+                <TouchableOpacity style={s.btn} onPress={webDone}>
+                  <Text style={s.btnText}>{L('Bitti', 'Done')}</Text>
                 </TouchableOpacity>
               ) : null}
               <TouchableOpacity style={[s.btn, s.btnGrey]} onPress={stop}>
@@ -186,6 +231,7 @@ const s = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '700', marginBottom: 6 },
   hint: { fontSize: 13, color: '#666', marginBottom: 10 },
   text: { fontSize: 16, marginBottom: 8 },
+  input: { flex: 1, borderWidth: 1, borderColor: '#ccc', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 16 },
   err: { fontSize: 14, color: '#c0392b', marginBottom: 8 },
   row: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
   btn: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, backgroundColor: '#2c3e70' },
