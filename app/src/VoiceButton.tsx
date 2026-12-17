@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { Modal, Platform, Text, TextInput, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { parseVoice } from './voice';
 import type { VoiceResult } from './voice';
@@ -17,6 +17,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   const [text, setText] = useState('');
   const [err, setErr] = useState('');
   const [listening, setListening] = useState(false);
+  const [typed, setTyped] = useState(''); // web: klavyenin dikte düğmesiyle yazılan cümle
   const [heard, setHeard] = useState(''); // web: ses gelip gelmediğini göstermek için ara durum
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
 
@@ -128,6 +129,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     done.current = false;
     setOpen(true);
     setHeard('');
+    setTyped('');
     if (WEB) {
       webStart();
       return;
@@ -186,6 +188,17 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
             <Text style={s.hint}>{L('Örnek: "Markette 450 lira harcadım", "Dün benzine 1.200 verdim", "Maaş 85 bin geldi"', 'e.g. "Spent 450 on groceries", "Salary 85,000 arrived"')}</Text>
             {WEB ? <Text style={s.hint}>{L('Web sürümü: ses tanımayı tarayıcın yapar, ses tarayıcının sağlayıcısına (iPhone\'da Apple) gider. Mağaza uygulamasında telefonun içinde yapılır.', 'Web version: your browser does the recognition and sends audio to its provider. In the app it stays on the phone.')}</Text> : null}
             {WEB && listening && heard && !text ? <Text style={s.hint}>{heard}</Text> : null}
+            {WEB ? (
+              <>
+                <Text style={s.hint}>{L('Olmazsa: aşağıdaki kutuya dokun, klavyedeki 🎤 ile söyle, sonra Tamam.', 'If it fails: tap the box, use the keyboard 🎤, then OK.')}</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                  <TextInput style={s.input} value={typed} onChangeText={setTyped} placeholder={L('Markette 450 lira harcadım', 'Spent 450 on groceries')} onSubmitEditing={() => { done.current = false; finish(typed); }} returnKeyType="done" />
+                  <TouchableOpacity style={s.btn} onPress={() => { done.current = false; webRec.current?.abort?.(); finish(typed); }}>
+                    <Text style={s.btnText}>{L('Tamam', 'OK')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : null}
             {text ? <Text style={s.text}>“{text}”</Text> : null}
             {err ? <Text style={s.err}>{err}</Text> : null}
             <View style={s.row}>
@@ -218,6 +231,7 @@ const s = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '700', marginBottom: 6 },
   hint: { fontSize: 13, color: '#666', marginBottom: 10 },
   text: { fontSize: 16, marginBottom: 8 },
+  input: { flex: 1, borderWidth: 1, borderColor: '#ccc', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 16 },
   err: { fontSize: 14, color: '#c0392b', marginBottom: 8 },
   row: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
   btn: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, backgroundColor: '#2c3e70' },
