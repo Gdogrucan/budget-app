@@ -26,6 +26,14 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   function finish(t: string) {
     if (done.current || !t.trim()) return;
     done.current = true;
+    // Web: tanıyıcı açık kalırsa Safari bir sonraki dinlemeyi başlatmıyor
+    if (WEB) {
+      const r = webRec.current;
+      webRec.current = null;
+      try {
+        r?.abort?.();
+      } catch {}
+    }
     {
       const r = parseVoice(t, cards);
       if (r.amount) {
@@ -71,6 +79,10 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
       setErr(L('Bu tarayıcı konuşma tanımayı desteklemiyor.', 'This browser does not support speech recognition.'));
       return;
     }
+    // Önceki dinleme hâlâ açıksa kapat (yoksa ikinci basışta başlamıyor)
+    try {
+      webRec.current?.abort?.();
+    } catch {}
     const rec = new Cls();
     webRec.current = rec;
     rec.lang = lang === 'tr' ? 'tr-TR' : 'en-US';
@@ -78,6 +90,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     rec.continuous = false;
     rec.maxAlternatives = 1;
     rec.onresult = (e: any) => {
+      if (webRec.current !== rec && !(webRec.current === null && done.current)) return;
       let t = '';
       let fin = false;
       for (let i = 0; i < e.results.length; i++) {
@@ -89,6 +102,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
       if (fin) finish(t);
     };
     rec.onerror = (e: any) => {
+      if (webRec.current !== rec && !(webRec.current === null && done.current)) return;
       setListening(false);
       if (e.error === 'aborted') return;
       setErr(
@@ -109,6 +123,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
       } catch {}
     };
     rec.onend = () => {
+      if (webRec.current !== rec && !(webRec.current === null && done.current)) return;
       setListening(false);
       if (!last.current.trim() && !done.current)
         setErr((p) => p || L('Hiçbir şey duyulmadı. iPhone\'da Ayarlar > Genel > Klavye > "Dikte" açık olmalı; açıksa tekrar dene.', 'Nothing was heard. On iPhone, Settings > General > Keyboard > Dictation must be on.'));
