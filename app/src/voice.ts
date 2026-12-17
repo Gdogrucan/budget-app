@@ -38,6 +38,8 @@ const INCOME_WORDS: [string, string[]][] = [
   ['side', ['prim', 'bonus', 'ikramiye', 'ek gelir', 'serbest', 'freelance', 'satış', 'sattım']],
 ];
 const INCOME_VERBS = ['geldi', 'yattı', 'aldım maaş', 'kazandım', 'gelir', 'tahsil', 'received', 'got paid', 'earned', 'income'];
+// Başkası öder / gönderir → bana para gelir (ör. "kardeşim borcunu ödedi", "annem 2 bin gönderdi")
+const INCOME_3P = ['ödedi', 'verdi', 'gönderdi', 'yolladı', 'attı', 'yatırdı', 'iade etti', 'geri verdi', 'getirdi', 'paid me', 'sent me', 'gave me', 'paid back', 'refunded'];
 const EXPENSE_VERBS = ['harcadım', 'ödedim', 'verdim', 'aldım', 'gitti', 'spent', 'paid', 'bought'];
 
 const ONES: Record<string, number> = { sıfır: 0, bir: 1, iki: 2, üç: 3, dört: 4, beş: 5, altı: 6, yedi: 7, sekiz: 8, dokuz: 9 };
@@ -121,8 +123,10 @@ function findCat(t: string, list: [string, string[]][]) {
 export function parseVoice(text: string, cards: Pick<Card, 'id' | 'bank' | 'name' | 'kind'>[] = []): VoiceResult {
   const t = ` ${lower(text)} `;
   const incomeCat = findCat(t, INCOME_WORDS);
-  const incomeVerb = INCOME_VERBS.some((v) => t.includes(` ${v}`));
-  const expenseVerb = EXPENSE_VERBS.some((v) => t.includes(` ${v}`));
+  // Kelime sonu kontrolü: "ödedi" "ödedim"i yakalamasın
+  const has = (v: string) => new RegExp(`(^|\\s)${v}(?=\\s|$|[.,!?])`, 'u').test(t);
+  const incomeVerb = INCOME_VERBS.some((v) => t.includes(` ${v}`)) || INCOME_3P.some(has);
+  const expenseVerb = EXPENSE_VERBS.some(has);
   const type: 'income' | 'expense' = (incomeCat && !expenseVerb) || (incomeVerb && !expenseVerb) ? 'income' : 'expense';
   const cat = type === 'income' ? incomeCat || (incomeVerb ? 'other' : '') : findCat(t, EXPENSE_WORDS);
 
@@ -142,7 +146,7 @@ export function parseVoice(text: string, cards: Pick<Card, 'id' | 'bank' | 'name
   const amt = parseAmount(text);
   // Açıklama: tutar, para birimi ve fiil kelimeleri çıkınca kalan (en çok 40 karakter)
   const words = lower(text).replace(/[₺$€]/g, ' ').split(/\s+/).filter(Boolean);
-  const drop = new Set([...CURRENCY_WORDS, ...EXPENSE_VERBS, ...INCOME_VERBS, 'dün', 'bugün', 'yesterday', 'today', 'nakit', 'cash', 'ile', 'kartla', 'kartından', 'with', 'on', 'for', 'i']);
+  const drop = new Set([...CURRENCY_WORDS, ...EXPENSE_VERBS, ...INCOME_VERBS, ...INCOME_3P, 'dün', 'bugün', 'yesterday', 'today', 'nakit', 'cash', 'ile', 'kartla', 'kartından', 'with', 'on', 'for', 'i']);
   const note = words
     .filter((w, i) => !(amt && i >= amt.start && i < amt.end) && !drop.has(w.replace(/[.,!?]/g, '')))
     .join(' ')

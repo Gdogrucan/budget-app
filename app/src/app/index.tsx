@@ -368,7 +368,7 @@ export default function Home() {
     if (r.amount) setAmount(numText(r.amount, lang));
     if (r.cat) setCat(r.cat);
     if (r.pay !== null && (r.pay === '' || data.cards.some((c) => c.id === r.pay))) setPay(r.pay);
-    if (r.note && !r.cat) setTag(r.note.charAt(0).toLocaleUpperCase('tr-TR') + r.note.slice(1));
+    if (r.note && (!r.cat || r.cat === 'other')) setTag(r.note.charAt(0).toLocaleUpperCase('tr-TR') + r.note.slice(1));
     setModal(r.type);
   }
 
