@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { parseVoice } from './voice';
 import type { VoiceResult } from './voice';
 import type { Card } from './store';
 
-// Sesli giriş düğmesi: sadece mağaza uygulamasında ve telefon cihaz içi konuşma tanımayı destekliyorsa görünür.
-// Ses ve metin telefondan çıkmaz (requiresOnDeviceRecognition). Sonuç doğrudan kaydedilmez: dolu form açılır, kullanıcı Kaydet'e basar.
-export const VOICE_ON = Platform.OS !== 'web';
+// Sesli giriş düğmesi. Mağaza uygulamasında telefonun cihaz içi konuşma tanıması kullanılır; ses telefondan çıkmaz
+// (requiresOnDeviceRecognition). Web'de (test için) tarayıcının konuşma tanıması kullanılır: ses tarayıcının
+// sağlayıcısına (Safari'de Apple, Chrome'da Google) gider; ekranda bu yazar.
+// Sonuç doğrudan kaydedilmez: dolu form açılır, kullanıcı Kaydet'e basar.
+const WEB = Platform.OS === 'web';
+export const VOICE_ON = !WEB || ExpoSpeechRecognitionModule.isRecognitionAvailable();
 
 export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr' | 'en'; cards: Card[]; onResult: (r: VoiceResult, text: string) => void; startKey?: number }) {
   const [open, setOpen] = useState(false);
@@ -16,18 +19,29 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   const [listening, setListening] = useState(false);
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
 
-  useSpeechRecognitionEvent('result', (e) => {
-    const t = e.results[0]?.transcript ?? '';
-    setText(t);
-    if (e.isFinal && t.trim()) {
+  const last = useRef(''); // son duyulan cümle; tarayıcı 'final' göndermeden biterse onunla
+  const done = useRef(false);
+  function finish(t: string) {
+    if (done.current || !t.trim()) return;
+    done.current = true;
+    {
       const r = parseVoice(t, cards);
       if (r.amount) {
         setOpen(false);
         onResult(r, t);
       } else setErr(L('Tutarı duyamadım. Örnek: "Markette 450 lira harcadım"', 'I didn\'t catch an amount. Try: "Spent 450 at the grocery"'));
     }
+  }
+  useSpeechRecognitionEvent('result', (e) => {
+    const t = e.results[0]?.transcript ?? '';
+    setText(t);
+    last.current = t;
+    if (e.isFinal) finish(t);
   });
-  useSpeechRecognitionEvent('end', () => setListening(false));
+  useSpeechRecognitionEvent('end', () => {
+    setListening(false);
+    finish(last.current);
+  });
   useSpeechRecognitionEvent('error', (e) => {
     setListening(false);
     if (e.error === 'aborted') return;
@@ -49,8 +63,10 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   async function start() {
     setErr('');
     setText('');
+    last.current = '';
+    done.current = false;
     setOpen(true);
-    if (!ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
+    if (!WEB && !ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
       setErr(L('Bu telefon cihaz içi konuşma tanımayı desteklemiyor. Gizlilik için sesin dışarı gönderilmiyor; kaydı elle girebilirsin.', 'This phone has no on-device speech recognition. For privacy your voice is never sent out; please type the entry.'));
       return;
     }
@@ -64,13 +80,14 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
       lang: lang === 'tr' ? 'tr-TR' : 'en-US',
       interimResults: true,
       continuous: false,
-      requiresOnDeviceRecognition: true,
+      requiresOnDeviceRecognition: !WEB,
       addsPunctuation: false,
       contextualStrings: ['market', 'benzin', 'maaş', 'lira', 'bin', ...cards.map((c) => c.bank).filter(Boolean)],
     });
   }
 
   function stop() {
+    done.current = true; // kapatınca duyulan yarım cümleyle form açılmasın
     ExpoSpeechRecognitionModule.abort();
     setListening(false);
     setOpen(false);
@@ -87,6 +104,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
           <View style={s.box}>
             <Text style={s.title}>{listening ? L('Dinliyorum…', 'Listening…') : L('Sesle ekle', 'Add by voice')}</Text>
             <Text style={s.hint}>{L('Örnek: "Markette 450 lira harcadım", "Dün benzine 1.200 verdim", "Maaş 85 bin geldi"', 'e.g. "Spent 450 on groceries", "Salary 85,000 arrived"')}</Text>
+            {WEB ? <Text style={s.hint}>{L('Web sürümü: ses tanımayı tarayıcın yapar, ses tarayıcının sağlayıcısına (iPhone\'da Apple) gider. Mağaza uygulamasında telefonun içinde yapılır.', 'Web version: your browser does the recognition and sends audio to its provider. In the app it stays on the phone.')}</Text> : null}
             {text ? <Text style={s.text}>“{text}”</Text> : null}
             {err ? <Text style={s.err}>{err}</Text> : null}
             <View style={s.row}>
