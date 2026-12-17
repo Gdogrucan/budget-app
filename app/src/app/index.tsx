@@ -19,7 +19,10 @@ import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../recei
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
 import { track } from '../analytics';
-import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
+import { VoiceButton } from '../VoiceButton';
+import { updateWidget } from '../widget/update';
+import type { VoiceResult } from '../voice';
+import { Onboarding, AddToHomeBanner, BackupBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest, cashOnHand } from '../cards';
 import { monthBudget, spendBase } from '../budget';
@@ -43,6 +46,7 @@ export default function Home() {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
   const [suggest, setSuggest] = useState(false);
+  const [voiceKey, setVoiceKey] = useState(0); // widget'taki 'Sesle' dinlemeyi başlatır
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
@@ -102,11 +106,11 @@ export default function Home() {
   // Tekrarlanan gelir/giderlerin ve kredi taksitlerinin hatırlatmalarını güncel tut.
   // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
   const loanKey = data.txs
-    .filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst)
-    .map((x) => `${x.id}:${x.date}:${x.amount}:${x.late ?? 0}`)
-    .join('|');
+    .filter((x) => (LOAN_CATS.includes(x.cat ?? '') && x.inst) || x.debtId)
+    .map((x) => `${x.id}:${x.date}:${x.amount}:${x.late ?? 0}:${x.paid ?? ''}`)
+    .join('|') + data.cards.map((c) => `${c.id}:${c.cutDay ?? ''}:${c.dueDay ?? ''}`).join('|');
   useEffect(() => {
-    if (loaded) syncReminders(data.recs, data.txs, lang, data.currency);
+    if (loaded) syncReminders(data.recs, data.txs, data.cards, lang, data.currency);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, data.recs, loanKey, lang, data.currency]);
 
@@ -120,6 +124,14 @@ export default function Home() {
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
   const mb = monthBudget(data, target, lang);
+  // Android ana ekran widget'ı: bu ayın Kalan'ı (veri değişince yenilenir)
+  useEffect(() => {
+    if (!loaded || Platform.OS !== 'android') return;
+    const ym = today().slice(0, 7);
+    const b = monthBudget(data, ym, lang);
+    const f = (n: number) => money(Math.round(n), data.currency);
+    updateWidget({ ym, month: MONTHS[lang][Number(ym.slice(5, 7)) - 1], left: f(b.remaining), income: f(b.income), expense: f(b.expense), negative: b.remaining < 0, lang, at: Date.now() });
+  }, [loaded, data, lang]);
   // Harcama önerisi sınırı: kart ödemeleri düşülür, Kalan bütçeyi aşmaz (ekside öneri yok)
   const sugLimit = spendBase(mb, data.plan, amtOf(data)).base;
   const cardDues: Item[] = mb.dues;
@@ -275,6 +287,13 @@ export default function Home() {
   const params = useLocalSearchParams<{ add?: string }>();
   useEffect(() => {
     if (!loaded || !params.add) return;
+    // Widget'tan: sesle ekle ya da hızlı gider (ana sayfada kalır)
+    if (params.add === 'voice' || params.add === 'quick') {
+      if (params.add === 'voice') setVoiceKey((k) => k + 1);
+      else openNew('expense');
+      router.setParams({ add: '' });
+      return;
+    }
     // Bütçe sayfasındaki 'Başka ödeme ekle': boş gider formu, kapanınca Bütçe'ye döner
     if (params.add === 'expense') {
       openNew('expense');
@@ -338,6 +357,19 @@ export default function Home() {
     setRepeat(false);
     setErr('');
     setModal(item.type);
+  }
+
+  // Sesli giriş: anlaşılan tutar, kategori, ödeme ve gün dolu form açılır; kayıt kullanıcı Kaydet'e basınca olur
+  function openVoice(r: VoiceResult) {
+    const d = new Date();
+    d.setDate(d.getDate() + r.dayOffset);
+    const p = (n: number) => String(n).padStart(2, '0');
+    setDate(off === 0 ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` : occurrenceOf(target, Number(today().slice(8, 10))));
+    if (r.amount) setAmount(numText(r.amount, lang));
+    if (r.cat) setCat(r.cat);
+    if (r.pay !== null && (r.pay === '' || data.cards.some((c) => c.id === r.pay))) setPay(r.pay);
+    if (r.note && !r.cat) setTag(r.note.charAt(0).toLocaleUpperCase('tr-TR') + r.note.slice(1));
+    setModal(r.type);
   }
 
   // Geçen ay ya da gelecek ay sekmesindeyken yeni kayıt o ayın tarihiyle açılır
@@ -1299,6 +1331,7 @@ export default function Home() {
         </View>
 
         <AddToHomeBanner lang={lang} />
+        <BackupBanner lang={lang} />
         {off === -1 && items.some((x) => !x.fromPlan) ? (
           <TouchableOpacity style={s.sumBtn} onPress={() => setSumYm(target)}>
             <Text style={s.sumBtnT}>🗓 {L(`${monthName(target)} özetini gör`, `See ${monthName(target)} in review`)}</Text>
@@ -1370,6 +1403,7 @@ export default function Home() {
           <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => openNew('expense')}>
             <Text style={s.addText}>{t('home.addExpense')}</Text>
           </TouchableOpacity>
+          <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} startKey={voiceKey} />
         </View>
 
 

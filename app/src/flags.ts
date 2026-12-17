@@ -10,6 +10,8 @@ export type Flags = {
   summarySeen?: string; // ay sonu özeti en son hangi ay için gösterildi (YYYY-MM)
   statsOff?: boolean; // kullanım istatistiği kapalı
   deviceId?: string; // isimsiz cihaz kimliği (istatistik)
+  lastBackup?: number; // son yedek (paylaş ya da mail) zamanı
+  backupSnooze?: number; // 'Sonra' denince uyarı bu zamana kadar gizli
 };
 
 let cache: Flags | null = null;

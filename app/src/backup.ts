@@ -1,7 +1,9 @@
 import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
+import * as MailComposer from 'expo-mail-composer';
 import { File as FsFile, Paths } from 'expo-file-system';
+import { setFlags } from './flags';
 import type { Data } from './store';
 
 // Yedek: bütün kayıtlar tek JSON dosyasında. Fotoğraf ve PDF belgeleri telefonda kalır, yedeğe girmez.
@@ -11,9 +13,46 @@ export function backupName() {
   return `aile-butcem-yedek-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
 }
 
+function backupJson(data: Data) {
+  return JSON.stringify({ app: 'aile-butcem', v: 1, at: new Date().toISOString(), ...data }, null, 1);
+}
+
 export async function exportBackup(data: Data) {
-  const json = JSON.stringify({ app: 'aile-butcem', v: 1, at: new Date().toISOString(), ...data }, null, 1);
-  await shareFile(backupName(), json, 'application/json', 'Yedek');
+  await shareFile(backupName(), backupJson(data), 'application/json', 'Yedek');
+  await setFlags({ lastBackup: Date.now() });
+}
+
+// Yedeği kendine mail at: yedek dosyası ekli bir mail taslağı açılır, kullanıcı adresini yazıp Gönder'e basar.
+// Mail uygulaması yoksa (ya da web'de) paylaş menüsü açılır. Dosya hiçbir sunucumuza gitmez.
+// 'sent' | 'shared' | 'cancelled'
+export async function mailBackup(data: Data, lang: string): Promise<'sent' | 'shared' | 'cancelled'> {
+  const tr = lang.startsWith('tr');
+  if (Platform.OS !== 'web' && (await MailComposer.isAvailableAsync().catch(() => false))) {
+    const f = new FsFile(Paths.cache, backupName());
+    if (f.exists) f.delete();
+    f.create();
+    f.write(backupJson(data));
+    const r = await MailComposer.composeAsync({
+      subject: tr ? `FamBudget yedeği ${new Date().toLocaleDateString('tr-TR')}` : `FamBudget backup ${new Date().toLocaleDateString()}`,
+      body: tr
+        ? 'Bu mail FamBudget verilerinin yedeğidir. Telefon değişirse: FamBudget > Ayarlar > Yedeği yükle ile bu dosyayı seç.'
+        : 'This is your FamBudget backup. On a new phone: FamBudget > Settings > Load backup, then pick this file.',
+      attachments: [f.uri],
+    });
+    // Android gönderildi/vazgeçildi bilgisini vermez; taslak açıldıysa yedek alınmış sayılır
+    if (r.status === MailComposer.MailComposerStatus.CANCELLED) return 'cancelled';
+    await setFlags({ lastBackup: Date.now() });
+    return 'sent';
+  }
+  await exportBackup(data);
+  return 'shared';
+}
+
+// Son yedekten bu yana 30 gün geçtiyse (ya da hiç alınmadıysa ve en az 7 gündür kullanılıyorsa) uyarı gösterilir
+export function backupDue(lastBackup: number | undefined, firstUse: number | undefined, now = Date.now()) {
+  const DAY = 86400000;
+  if (lastBackup) return now - lastBackup > 30 * DAY;
+  return !!firstUse && now - firstUse > 7 * DAY;
 }
 
 // Dosyayı telefonun paylaş menüsüyle gönderir (Mail, WhatsApp, iCloud Drive, Drive...).
