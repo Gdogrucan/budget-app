@@ -14,7 +14,7 @@ export type VoiceResult = {
 
 // Kelime kökleri → kategori. Türkçe ekler (markette, benzine, eczaneden) kök eşleşmesiyle yakalanır.
 const EXPENSE_WORDS: [string, string[]][] = [
-  ['grocery', ['market', 'migros', 'bim', 'a101', 'şok', 'carrefour', 'bakkal', 'manav', 'kasap', 'fırın', 'ekmek', 'grocery', 'supermarket']],
+  ['grocery', ['market', 'migros', 'bim', 'a101', 'şok', 'carrefour', 'bakkal', 'manav', 'kasap', 'fırın', 'ekmek', 'grocery', 'groceries', 'supermarket']],
   ['bazaar', ['pazar', 'palengke']],
   ['fuel', ['benzin', 'mazot', 'motorin', 'akaryakıt', 'yakıt', 'lpg', 'shell', 'opet', 'petrol', 'fuel', 'gas station']],
   ['transport', ['taksi', 'otobüs', 'metro', 'dolmuş', 'ulaşım', 'köprü', 'otoyol', 'hgs', 'ogs', 'otopark', 'uber', 'grab', 'jeep', 'taxi', 'bus', 'transport']],
@@ -51,6 +51,7 @@ const MULT: Record<string, number> = { yüz: 100, hundred: 100, bin: 1000, thous
 const CURRENCY_WORDS = ['lira', 'tl', 'türk lirası', 'peso', 'pesos', 'php', 'dolar', 'dollar', 'dollars', 'euro', 'avro', 'kuruş'];
 
 const lower = (s: string) => s.toLocaleLowerCase('tr-TR');
+const wordNum = (w?: string) => !!w && (ONES[w] !== undefined || TENS[w] !== undefined || MULT[w] !== undefined || EN[w] !== undefined);
 
 // "1.200", "1,200", "450,50", "2,5 bin", "iki yüz elli", "85 bin" → sayı ve cümlede kapladığı kelimeler
 export function parseAmount(text: string): { value: number; start: number; end: number } | null {
@@ -73,7 +74,8 @@ export function parseAmount(text: string): { value: number; start: number; end: 
       if (ONES[w] !== undefined || EN[w] !== undefined) {
         cur += ONES[w] ?? EN[w];
         used = true;
-      } else if (TENS[w] !== undefined) {
+      } else if (TENS[w] !== undefined && !(w === 'on' && !wordNum(words[j + 1]) && !(j > i && wordNum(words[j - 1])))) {
+        // 'on' (10) İngilizce "on" ile karışmasın: sadece sayı kelimeleri arasında sayılır (on beş, iki yüz on)
         cur += TENS[w];
         used = true;
       } else if (MULT[w] !== undefined || MULT[base] !== undefined) {
