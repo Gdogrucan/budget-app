@@ -17,6 +17,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
   const [text, setText] = useState('');
   const [err, setErr] = useState('');
   const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState(''); // web: ses gelip gelmediğini göstermek için ara durum
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
 
   const last = useRef(''); // son duyulan cümle; tarayıcı 'final' göndermeden biterse onunla
@@ -97,8 +98,19 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
             : L(`Ses tanınamadı (${e.error}), tekrar dene.`, `Speech error (${e.error}), try again.`),
       );
     };
+    rec.onaudiostart = () => setHeard(L('Mikrofon açık', 'Mic on'));
+    rec.onspeechstart = () => setHeard(L('Ses alınıyor…', 'Hearing you…'));
+    rec.onspeechend = () => {
+      setHeard(L('İşleniyor…', 'Processing…'));
+      // iOS Safari bazen sonucu durdurulmadan vermiyor
+      try {
+        rec.stop();
+      } catch {}
+    };
     rec.onend = () => {
       setListening(false);
+      if (!last.current.trim() && !done.current)
+        setErr((p) => p || L('Hiçbir şey duyulmadı. iPhone\'da Ayarlar > Genel > Klavye > "Dikte" açık olmalı; açıksa tekrar dene.', 'Nothing was heard. On iPhone, Settings > General > Keyboard > Dictation must be on.'));
       finish(last.current);
     };
     try {
@@ -115,6 +127,7 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     last.current = '';
     done.current = false;
     setOpen(true);
+    setHeard('');
     if (WEB) {
       webStart();
       return;
@@ -139,6 +152,19 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     });
   }
 
+  // Web: 'Bitti' dinlemeyi durdurur; tarayıcı o ana kadar duyduğunu verir, form açılır
+  function webDone() {
+    if (last.current.trim()) {
+      finish(last.current);
+      webRec.current?.abort?.();
+      return;
+    }
+    setHeard(L('İşleniyor…', 'Processing…'));
+    try {
+      webRec.current?.stop?.();
+    } catch {}
+  }
+
   function stop() {
     done.current = true; // kapatınca duyulan yarım cümleyle form açılmasın
     if (WEB) webRec.current?.abort?.();
@@ -159,12 +185,18 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
             <Text style={s.title}>{listening ? L('Dinliyorum…', 'Listening…') : L('Sesle ekle', 'Add by voice')}</Text>
             <Text style={s.hint}>{L('Örnek: "Markette 450 lira harcadım", "Dün benzine 1.200 verdim", "Maaş 85 bin geldi"', 'e.g. "Spent 450 on groceries", "Salary 85,000 arrived"')}</Text>
             {WEB ? <Text style={s.hint}>{L('Web sürümü: ses tanımayı tarayıcın yapar, ses tarayıcının sağlayıcısına (iPhone\'da Apple) gider. Mağaza uygulamasında telefonun içinde yapılır.', 'Web version: your browser does the recognition and sends audio to its provider. In the app it stays on the phone.')}</Text> : null}
+            {WEB && listening && heard && !text ? <Text style={s.hint}>{heard}</Text> : null}
             {text ? <Text style={s.text}>“{text}”</Text> : null}
             {err ? <Text style={s.err}>{err}</Text> : null}
             <View style={s.row}>
               {!listening && err ? (
                 <TouchableOpacity style={s.btn} onPress={start}>
                   <Text style={s.btnText}>{L('Tekrar dene', 'Try again')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {WEB && listening ? (
+                <TouchableOpacity style={s.btn} onPress={webDone}>
+                  <Text style={s.btnText}>{L('Bitti', 'Done')}</Text>
                 </TouchableOpacity>
               ) : null}
               <TouchableOpacity style={[s.btn, s.btnGrey]} onPress={stop}>
