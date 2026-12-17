@@ -1315,7 +1315,7 @@ export default function Home() {
   }
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }}>
         <Text style={s.h1} numberOfLines={1}>
           {data.me.trim() ? L(`Merhaba, ${data.me.trim()}`, `Hi, ${data.me.trim()}`) : L('Aile Bütçem', 'Family Budget')}
         </Text>
@@ -1403,7 +1403,6 @@ export default function Home() {
           <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => openNew('expense')}>
             <Text style={s.addText}>{t('home.addExpense')}</Text>
           </TouchableOpacity>
-          <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} startKey={voiceKey} />
         </View>
 
 
@@ -2355,6 +2354,8 @@ export default function Home() {
       ) : null}
       <Onboarding />
       <MonthSummaryModal ym={sumYm ?? autoSum} onClose={() => (sumYm ? setSumYm(null) : closeAutoSum())} />
+      {/* Sesli giriş: ekranın altında ortada, alt menünün hemen üstünde */}
+      <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} startKey={voiceKey} />
     </SafeAreaView>
   );
 }
