@@ -19,7 +19,7 @@ import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../recei
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
 import { track } from '../analytics';
-import { Onboarding, AddToHomeBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
+import { Onboarding, AddToHomeBanner, BackupBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest, cashOnHand } from '../cards';
 import { monthBudget, spendBase } from '../budget';
@@ -102,11 +102,11 @@ export default function Home() {
   // Tekrarlanan gelir/giderlerin ve kredi taksitlerinin hatırlatmalarını güncel tut.
   // Sadece kredi taksitleri değişince yeniden kurulur (her gider girişinde değil)
   const loanKey = data.txs
-    .filter((x) => LOAN_CATS.includes(x.cat ?? '') && x.inst)
-    .map((x) => `${x.id}:${x.date}:${x.amount}:${x.late ?? 0}`)
-    .join('|');
+    .filter((x) => (LOAN_CATS.includes(x.cat ?? '') && x.inst) || x.debtId)
+    .map((x) => `${x.id}:${x.date}:${x.amount}:${x.late ?? 0}:${x.paid ?? ''}`)
+    .join('|') + data.cards.map((c) => `${c.id}:${c.cutDay ?? ''}:${c.dueDay ?? ''}`).join('|');
   useEffect(() => {
-    if (loaded) syncReminders(data.recs, data.txs, lang, data.currency);
+    if (loaded) syncReminders(data.recs, data.txs, data.cards, lang, data.currency);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, data.recs, loanKey, lang, data.currency]);
 
@@ -1299,6 +1299,7 @@ export default function Home() {
         </View>
 
         <AddToHomeBanner lang={lang} />
+        <BackupBanner lang={lang} />
         {off === -1 && items.some((x) => !x.fromPlan) ? (
           <TouchableOpacity style={s.sumBtn} onPress={() => setSumYm(target)}>
             <Text style={s.sumBtnT}>🗓 {L(`${monthName(target)} özetini gör`, `See ${monthName(target)} in review`)}</Text>

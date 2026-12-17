@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { money, monthAdd, occurrence, today } from './store';
-import type { Rec, Tx } from './store';
+import type { Card, Rec, Tx } from './store';
 
 // Web'de zamanlanmış bildirim yok
 export const REMINDERS = Platform.OS !== 'web';
@@ -53,7 +53,13 @@ function content(e: Entry, lang: string, currency: string) {
       : { tr: 'Ödeme günü', en: 'Payment due' };
   return {
     title: (TITLES[e.cat] ?? fallback)[l],
-    body: [e.tag, money(e.amount, currency)].filter(Boolean).join(' · '),
+    body: [
+      [e.tag, e.amount ? money(e.amount, currency) : ''].filter(Boolean).join(' · '),
+      // Maaş günü: bütçe ancak kart ekstreleri ve ödemeler girilince doğru çıkar
+      e.type === 'income' && e.cat === 'salary' ? (l === 'tr' ? 'Kart ekstrelerini ve bu ayın ödemelerini de gir.' : 'Also enter your card statements and this month\'s payments.') : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
   };
 }
 
@@ -117,7 +123,43 @@ export function upcomingLoans(txs: Tx[]) {
     .map((x) => ({ tx: x, date: x.date }));
 }
 
-async function sync(recs: Rec[], txs: Tx[], lang: string, currency: string) {
+// Alacak/verecek vadesi (Cüzdan'da ödeme günü girilen borçlar): ödenene kadar
+export function upcomingDebts(txs: Tx[]) {
+  return txs.filter((x) => x.debtId && x.paid !== true && at(x.date).getTime() > Date.now()).map((x) => ({ tx: x, date: x.date }));
+}
+
+// Kredi kartı son ödeme günleri: önümüzdeki 3 ay (tutar ekstreye göre değişir, bildirimde yazılmaz)
+export function upcomingCardDues(cards: Card[]) {
+  const cur = today().slice(0, 7);
+  const out: { card: Card; date: string }[] = [];
+  for (const c of cards) {
+    if (c.kind !== 'credit' || !c.cutDay) continue;
+    const dueDay = c.dueDay ?? c.cutDay;
+    for (let i = -1; i < 3; i++) {
+      const cutYm = monthAdd(cur, i);
+      const date = dueDay > c.cutDay ? occurrence(cutYm, dueDay) : occurrence(monthAdd(cutYm, 1), dueDay);
+      if (at(date).getTime() > Date.now() && date < occurrence(monthAdd(cur, 3), 1)) out.push({ card: c, date });
+    }
+  }
+  return out;
+}
+
+// Ayda bir: yedeği kendine mail at (ayın 1'i, saat 09:00)
+function backupReminder(lang: string) {
+  const tr = lang.startsWith('tr');
+  const next = occurrence(monthAdd(today().slice(0, 7), 1), 1);
+  return {
+    identifier: `${PREFIX}backup-${next}`,
+    content: {
+      title: tr ? 'Yedeğini kendine mail at' : 'Email yourself a backup',
+      body: tr ? 'Verilerin sadece bu telefonda. Ayarlar > Yedeği mail at ile bir kopyasını sakla.' : 'Your data lives only on this phone. Keep a copy: Settings > Email backup.',
+      data: { url: '/settings' },
+    },
+    trigger: trigger(at(next)),
+  };
+}
+
+async function sync(recs: Rec[], txs: Tx[], cards: Card[], lang: string, currency: string) {
   if (!REMINDERS) return;
   try {
     const old = await Notifications.getAllScheduledNotificationsAsync();
@@ -132,10 +174,22 @@ async function sync(recs: Rec[], txs: Tx[], lang: string, currency: string) {
         e: { type: 'expense' as const, cat: tx.cat ?? 'debt', tag: `${tx.tag ?? ''}${tx.inst ? ` ${tx.inst.i}/${tx.inst.n}` : ''}${tx.late ? (lang === 'tr' ? ` · ${tx.late} taksit gecikmede, bunu da ödedin mi?` : ` · ${tx.late} overdue`) : ''}`.trim(), amount: tx.amount },
         date,
       })),
+      ...upcomingDebts(txs).map(({ tx, date }) => ({
+        id: `debt-${tx.id}`,
+        e: { type: tx.type, cat: tx.cat ?? '', tag: tx.title || tx.tag || '', amount: tx.amount } as Entry,
+        date,
+      })),
+      ...upcomingCardDues(cards).map(({ card, date }) => ({
+        id: `card-${card.id}-${date}`,
+        e: { type: 'expense' as const, cat: 'card', tag: [card.bank, card.name].filter(Boolean).join(' '), amount: 0 },
+        date,
+      })),
     ]
       .sort((a, b) => a.date.localeCompare(b.date))
+      // iOS 64 sınırı: bir yer yedek hatırlatmasına
       .slice(0, MAX_RECURRING);
-    if (!list.length || !(await ready())) return;
+    if (!(await ready())) return;
+    await Notifications.scheduleNotificationAsync(backupReminder(lang));
     for (const { id, e, date } of list) {
       await Notifications.scheduleNotificationAsync({
         identifier: `${PREFIX}${id}`,
@@ -150,7 +204,7 @@ async function sync(recs: Rec[], txs: Tx[], lang: string, currency: string) {
 
 // Art arda gelen değişiklikler birbirine karışmasın diye sırayla çalışır
 let queue: Promise<void> = Promise.resolve();
-export function syncReminders(recs: Rec[], txs: Tx[], lang: string, currency: string) {
-  queue = queue.then(() => sync(recs, txs, lang, currency));
+export function syncReminders(recs: Rec[], txs: Tx[], cards: Card[], lang: string, currency: string) {
+  queue = queue.then(() => sync(recs, txs, cards, lang, currency));
   return queue;
 }
