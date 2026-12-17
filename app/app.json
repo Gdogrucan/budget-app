@@ -53,6 +53,17 @@
           "cameraPermission": false,
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow $(PRODUCT_NAME) to use the microphone so you can add entries by voice.",
+          "speechRecognitionPermission": "Allow $(PRODUCT_NAME) to turn your voice into an entry. Recognition runs on this phone.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.as"
+          ]
+        }
       ]
     ],
     "experiments": {

@@ -19,6 +19,8 @@ import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../recei
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
 import { track } from '../analytics';
+import { VoiceButton } from '../VoiceButton';
+import type { VoiceResult } from '../voice';
 import { Onboarding, AddToHomeBanner, BackupBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
 import { cardStat, cardInterest, cashOnHand } from '../cards';
@@ -338,6 +340,19 @@ export default function Home() {
     setRepeat(false);
     setErr('');
     setModal(item.type);
+  }
+
+  // Sesli giriş: anlaşılan tutar, kategori, ödeme ve gün dolu form açılır; kayıt kullanıcı Kaydet'e basınca olur
+  function openVoice(r: VoiceResult) {
+    const d = new Date();
+    d.setDate(d.getDate() + r.dayOffset);
+    const p = (n: number) => String(n).padStart(2, '0');
+    setDate(off === 0 ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` : occurrenceOf(target, Number(today().slice(8, 10))));
+    if (r.amount) setAmount(numText(r.amount, lang));
+    if (r.cat) setCat(r.cat);
+    if (r.pay !== null && (r.pay === '' || data.cards.some((c) => c.id === r.pay))) setPay(r.pay);
+    if (r.note && !r.cat) setTag(r.note.charAt(0).toLocaleUpperCase('tr-TR') + r.note.slice(1));
+    setModal(r.type);
   }
 
   // Geçen ay ya da gelecek ay sekmesindeyken yeni kayıt o ayın tarihiyle açılır
@@ -1371,6 +1386,7 @@ export default function Home() {
           <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => openNew('expense')}>
             <Text style={s.addText}>{t('home.addExpense')}</Text>
           </TouchableOpacity>
+          <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} />
         </View>
 
 
