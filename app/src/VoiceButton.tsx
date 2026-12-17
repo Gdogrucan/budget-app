@@ -10,7 +10,7 @@ import type { Card } from './store';
 // sağlayıcısına (Safari'de Apple, Chrome'da Google) gider; ekranda bu yazar.
 // Sonuç doğrudan kaydedilmez: dolu form açılır, kullanıcı Kaydet'e basar.
 const WEB = Platform.OS === 'web';
-export const VOICE_ON = !WEB || ExpoSpeechRecognitionModule.isRecognitionAvailable();
+export const VOICE_ON = !WEB || (typeof globalThis !== 'undefined' && !!((globalThis as any).webkitSpeechRecognition || (globalThis as any).SpeechRecognition));
 
 export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr' | 'en'; cards: Card[]; onResult: (r: VoiceResult, text: string) => void; startKey?: number }) {
   const [open, setOpen] = useState(false);
@@ -60,12 +60,65 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startKey]);
 
+  // Web: tarayıcının SpeechRecognition'ı doğrudan, dokunuşun içinde (Safari await sonrası başlatmaya izin vermiyor)
+  const webRec = useRef<any>(null);
+  function webStart() {
+    const W = globalThis as any;
+    const Cls = W.webkitSpeechRecognition ?? W.SpeechRecognition;
+    if (!Cls) {
+      setErr(L('Bu tarayıcı konuşma tanımayı desteklemiyor.', 'This browser does not support speech recognition.'));
+      return;
+    }
+    const rec = new Cls();
+    webRec.current = rec;
+    rec.lang = lang === 'tr' ? 'tr-TR' : 'en-US';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e: any) => {
+      let t = '';
+      let fin = false;
+      for (let i = 0; i < e.results.length; i++) {
+        t += e.results[i][0]?.transcript ?? '';
+        if (e.results[i].isFinal) fin = true;
+      }
+      setText(t);
+      last.current = t;
+      if (fin) finish(t);
+    };
+    rec.onerror = (e: any) => {
+      setListening(false);
+      if (e.error === 'aborted') return;
+      setErr(
+        e.error === 'not-allowed' || e.error === 'service-not-allowed'
+          ? L('Mikrofon ya da konuşma tanıma izni verilmedi. iPhone: Ayarlar > Safari > Mikrofon ve Ayarlar > Gizlilik > Konuşma Tanıma.', 'Microphone or speech permission denied.')
+          : e.error === 'no-speech'
+            ? L('Ses gelmedi, tekrar dene.', 'No speech heard, try again.')
+            : L(`Ses tanınamadı (${e.error}), tekrar dene.`, `Speech error (${e.error}), try again.`),
+      );
+    };
+    rec.onend = () => {
+      setListening(false);
+      finish(last.current);
+    };
+    try {
+      rec.start();
+      setListening(true);
+    } catch (e) {
+      setErr(L('Dinleme başlatılamadı, tekrar dene.', 'Could not start listening.'));
+    }
+  }
+
   async function start() {
     setErr('');
     setText('');
     last.current = '';
     done.current = false;
     setOpen(true);
+    if (WEB) {
+      webStart();
+      return;
+    }
     if (!WEB && !ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
       setErr(L('Bu telefon cihaz içi konuşma tanımayı desteklemiyor. Gizlilik için sesin dışarı gönderilmiyor; kaydı elle girebilirsin.', 'This phone has no on-device speech recognition. For privacy your voice is never sent out; please type the entry.'));
       return;
@@ -88,7 +141,8 @@ export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr
 
   function stop() {
     done.current = true; // kapatınca duyulan yarım cümleyle form açılmasın
-    ExpoSpeechRecognitionModule.abort();
+    if (WEB) webRec.current?.abort?.();
+    else ExpoSpeechRecognitionModule.abort();
     setListening(false);
     setOpen(false);
   }
