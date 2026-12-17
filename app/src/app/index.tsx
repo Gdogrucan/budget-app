@@ -20,6 +20,7 @@ import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
 import { track } from '../analytics';
 import { VoiceButton } from '../VoiceButton';
+import { updateWidget } from '../widget/update';
 import type { VoiceResult } from '../voice';
 import { Onboarding, AddToHomeBanner, BackupBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
@@ -45,6 +46,7 @@ export default function Home() {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
   const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
   const [suggest, setSuggest] = useState(false);
+  const [voiceKey, setVoiceKey] = useState(0); // widget'taki 'Sesle' dinlemeyi başlatır
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [listCat, setListCat] = useState<string | null>(null); // bütçe kartının 'Tümünü gör' listesi
   const [modal, setModal] = useState<null | 'income' | 'expense'>(null);
@@ -122,6 +124,14 @@ export default function Home() {
   // Öneri kapalıysa onaylanmış bütçe kartları da görünmez (kayıtlar silinmez, açınca geri gelir)
   // Kartların ödenmemiş ekstreleri bu ayın ödenecekleri arasında (ertelendiyse ertelendiği ayda); 'Öde' deyince kart ödemesi olur
   const mb = monthBudget(data, target, lang);
+  // Android ana ekran widget'ı: bu ayın Kalan'ı (veri değişince yenilenir)
+  useEffect(() => {
+    if (!loaded || Platform.OS !== 'android') return;
+    const ym = today().slice(0, 7);
+    const b = monthBudget(data, ym, lang);
+    const f = (n: number) => money(Math.round(n), data.currency);
+    updateWidget({ ym, month: MONTHS[lang][Number(ym.slice(5, 7)) - 1], left: f(b.remaining), income: f(b.income), expense: f(b.expense), negative: b.remaining < 0, lang, at: Date.now() });
+  }, [loaded, data, lang]);
   // Harcama önerisi sınırı: kart ödemeleri düşülür, Kalan bütçeyi aşmaz (ekside öneri yok)
   const sugLimit = spendBase(mb, data.plan, amtOf(data)).base;
   const cardDues: Item[] = mb.dues;
@@ -277,6 +287,13 @@ export default function Home() {
   const params = useLocalSearchParams<{ add?: string }>();
   useEffect(() => {
     if (!loaded || !params.add) return;
+    // Widget'tan: sesle ekle ya da hızlı gider (ana sayfada kalır)
+    if (params.add === 'voice' || params.add === 'quick') {
+      if (params.add === 'voice') setVoiceKey((k) => k + 1);
+      else openNew('expense');
+      router.setParams({ add: '' });
+      return;
+    }
     // Bütçe sayfasındaki 'Başka ödeme ekle': boş gider formu, kapanınca Bütçe'ye döner
     if (params.add === 'expense') {
       openNew('expense');
@@ -1386,7 +1403,7 @@ export default function Home() {
           <TouchableOpacity style={[s.addBtn, { backgroundColor: '#c0392b' }]} onPress={() => openNew('expense')}>
             <Text style={s.addText}>{t('home.addExpense')}</Text>
           </TouchableOpacity>
-          <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} />
+          <VoiceButton lang={lang} cards={data.cards} onResult={openVoice} startKey={voiceKey} />
         </View>
 
 

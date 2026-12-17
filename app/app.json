@@ -51,7 +51,7 @@
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to access your photos so you can attach receipts and bills.",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "Allow $(PRODUCT_NAME) to use the microphone so you can add entries by voice."
         }
       ],
       [
@@ -62,6 +62,24 @@
           "androidSpeechServicePackages": [
             "com.google.android.googlequicksearchbox",
             "com.google.android.as"
+          ]
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "Budget",
+              "label": "FamBudget",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "description": "Bu ayın kalanı, hızlı gider ve sesle ekleme",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
           ]
         }
       ]

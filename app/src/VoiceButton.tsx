@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Platform, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { parseVoice } from './voice';
@@ -9,7 +9,7 @@ import type { Card } from './store';
 // Ses ve metin telefondan çıkmaz (requiresOnDeviceRecognition). Sonuç doğrudan kaydedilmez: dolu form açılır, kullanıcı Kaydet'e basar.
 export const VOICE_ON = Platform.OS !== 'web';
 
-export function VoiceButton({ lang, cards, onResult }: { lang: 'tr' | 'en'; cards: Card[]; onResult: (r: VoiceResult, text: string) => void }) {
+export function VoiceButton({ lang, cards, onResult, startKey = 0 }: { lang: 'tr' | 'en'; cards: Card[]; onResult: (r: VoiceResult, text: string) => void; startKey?: number }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [err, setErr] = useState('');
@@ -39,6 +39,12 @@ export function VoiceButton({ lang, cards, onResult }: { lang: 'tr' | 'en'; card
           : L('Ses tanınamadı, tekrar dene.', 'Could not recognise speech, try again.'),
     );
   });
+
+  // Widget'taki 'Sesle' kısayolu: açılınca dinlemeye başla
+  useEffect(() => {
+    if (startKey > 0 && VOICE_ON) start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startKey]);
 
   async function start() {
     setErr('');
