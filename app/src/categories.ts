@@ -14,10 +14,10 @@ export const INCOME_CATS: CatDef[] = [
 export type Group = { key: string; tr: string; en: string; color: string; subs: string[]; subRequired?: boolean };
 export const GROUPS: Group[] = [
   { key: 'fixed', tr: 'Sabit', en: 'Fixed', color: '#8e44ad', subs: ['housing', 'debt', 'advance', 'finance', 'gun', 'bills', 'subs', 'bes', 'education', 'loan_fee'], subRequired: true },
-  { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'bazaar', 'fuel', 'transport', 'health', 'clothing', 'electronics', 'car'] },
+  { key: 'life', tr: 'Yaşam', en: 'Living', color: '#e67e22', subs: ['grocery', 'bazaar', 'fuel', 'transport', 'health', 'care', 'clothing', 'electronics', 'car'] },
   { key: 'joy', tr: 'Keyif', en: 'Leisure', color: '#e84393', subs: ['travel', 'leisure', 'fun', 'dining'] },
   { key: 'save', tr: 'Yatırım', en: 'Saving & investing', color: '#1e8449', subs: [] },
-  { key: 'other', tr: 'Diğer', en: 'Other', color: '#95a5a6', subs: [] },
+  { key: 'other', tr: 'Diğer', en: 'Other', color: '#95a5a6', subs: ['send'] },
 ];
 
 // Bütün gider anahtarları (alt türler + ana kalemler); etiket bulmak ve eski kayıtlar için
@@ -42,7 +42,9 @@ export const EXPENSE_CATS: CatDef[] = [
   { key: 'fuel', en: 'Fuel', tr: 'Akaryakıt' },
   { key: 'transport', en: 'Transport', tr: 'Ulaşım' },
   { key: 'health', en: 'Health', tr: 'Sağlık' },
+  { key: 'care', en: 'Personal care', tr: 'Kişisel bakım' },
   { key: 'clothing', en: 'Clothing', tr: 'Giyim' },
+  { key: 'send', en: 'Money sent', tr: 'Para gönderme' }, // havale / EFT: eşe, aileye, herhangi birine
   { key: 'electronics', en: 'Home & electronics', tr: 'Ev & Elektronik' },
   { key: 'car', en: 'Car upkeep', tr: 'Araç bakım' },
   { key: 'travel', en: 'Holiday', tr: 'Tatil' },
@@ -89,6 +91,11 @@ export function catLabel(key: string | undefined, lang: string): string {
 }
 // Abonelikler kaleminde hazır servis adları (etiket elle yazılmasın). İlk 8'i hemen görünür, gerisi "Daha fazla" ile.
 // Fiyat bilerek yok: sık zamlanıyor, kullanıcı ödediği tutarı girer.
+// Ek gelirde hazır etiketler (dokununca etiket olur)
+export const SIDE_PRESETS = {
+  tr: ['Prim', 'Bonus', 'İkramiye', 'Kira geliri', 'Faiz / temettü', 'Vergi iadesi', 'Satış (2. el)', 'Serbest iş'],
+  en: ['Commission', 'Bonus', '13th month', 'Rent income', 'Interest / dividend', 'Tax refund', 'Second-hand sale', 'Freelance'],
+};
 export const SUBS_PRESETS = [
   'Netflix', 'YouTube', 'Spotify', 'Disney+', 'Amazon Prime', 'HBO Max', 'ChatGPT', 'iCloud+',
   'Exxen', 'TOD (beIN Sports)', 'S Sport Plus', 'TV+', 'Gain', 'Apple Music', 'Claude', 'Gemini',
@@ -107,7 +114,7 @@ const INCOME_COLORS: Record<string, string> = {
 };
 const SUB_COLORS: Record<string, string> = {
   housing: '#8e44ad', debt: '#5b2c6f', advance: '#7d3c98', finance: '#6c3483', gun: '#b7950b', card_old: '#7f8c8d', adjust: '#95a5a6', gun_in: '#d4ac0d', bills: '#a569bd', subs: '#00a8c6', bes: '#2471a3', education: '#6c5ce7', loan_fee: '#4a235a',
-  grocery: '#e67e22', fuel: '#d35400', transport: '#f5b041', health: '#ca6f1e', clothing: '#eb984e', electronics: '#a04000', car: '#784212',
+  grocery: '#e67e22', care: '#f0b27a', send: '#7f8c8d', fuel: '#d35400', transport: '#f5b041', health: '#ca6f1e', clothing: '#eb984e', electronics: '#a04000', car: '#784212',
   travel: '#e84393', leisure: '#f1948a', fun: '#c0392b', dining: '#ff7675',
   savings: '#1e8449', invest: '#27ae60',
 };

@@ -2,14 +2,17 @@ import type { Asset, AssetKind } from './store';
 
 type Choice = { code: string; tr: string; en: string };
 
+// Yatırım sayfasındaki grup sırası da bu sıra (S&P 500 / Nasdaq ayrı grup değil, Hisse ya da Fon altında)
 export const KINDS: { key: AssetKind; tr: string; en: string; color: string }[] = [
-  { key: 'cash', tr: 'Nakit birikim', en: 'Cash savings', color: '#16a085' },
-  { key: 'deposit', tr: 'Mevduat', en: 'Deposit', color: '#1e8449' },
-  { key: 'gold', tr: 'Altın', en: 'Gold', color: '#d4a017' },
-  { key: 'fx', tr: 'Döviz', en: 'Currency', color: '#2e9e5b' },
-  { key: 'crypto', tr: 'Kripto', en: 'Crypto', color: '#f7931a' },
+  { key: 'crypto', tr: 'Dijital varlık / kripto', en: 'Crypto', color: '#f7931a' },
   { key: 'stock', tr: 'Hisse', en: 'Stock', color: '#2980b9' },
   { key: 'fund', tr: 'Fon', en: 'Fund', color: '#8e44ad' },
+  { key: 'gold', tr: 'Altın', en: 'Gold', color: '#d4a017' },
+  { key: 'fx', tr: 'Döviz', en: 'Currency', color: '#2e9e5b' },
+  { key: 'deposit', tr: 'Mevduat', en: 'Deposit', color: '#1e8449' },
+  { key: 'cash', tr: 'Nakit birikim', en: 'Cash savings', color: '#16a085' },
+  { key: 'bond', tr: 'Eurobond / tahvil', en: 'Bonds', color: '#34495e' },
+  { key: 'bes', tr: 'BES', en: 'Pension (BES)', color: '#2471a3' },
   { key: 'other', tr: 'Diğer', en: 'Other', color: '#7f8c8d' },
 ];
 

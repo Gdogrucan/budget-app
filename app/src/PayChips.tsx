@@ -13,6 +13,7 @@ export default function PayChips({
   lang,
   cashLabel,
   cashLast,
+  first,
 }: {
   cards: Card[]; // gösterilecek kartlar/hesaplar
   all: Card[]; // ad kısaltması için bütün kartlar
@@ -21,10 +22,12 @@ export default function PayChips({
   lang: 'tr' | 'en';
   cashLabel?: string | null; // null: Nakit seçeneği yok
   cashLast?: boolean;
+  first?: string; // favori ödeme yolu: kendi grubunda başta
 }) {
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const debits = cards.filter((c) => c.kind === 'debit');
-  const credits = cards.filter((c) => c.kind === 'credit');
+  const fav = (a: Card, b: Card) => (a.id === first ? -1 : b.id === first ? 1 : 0);
+  const debits = cards.filter((c) => c.kind === 'debit').sort(fav);
+  const credits = cards.filter((c) => c.kind === 'credit').sort(fav);
   const both = debits.length > 0 && credits.length > 0;
   const chip = (c: Card) => {
     const on = value === c.id;
@@ -42,25 +45,37 @@ export default function PayChips({
         <Text style={[s.chipText, value === '' && s.chipTextOn]}>💵 {cashLabel ?? L('Nakit', 'Cash')}</Text>
       </TouchableOpacity>
     );
+  // Favori kredi kartıysa kartlar grubu üstte (seçili olan önde, diğerleri altta)
+  const cardsFirst = both && credits.some((c) => c.id === first);
+  const debitSec = (
+    <View key="d">
+      <Text style={s.cap}>{L('Banka hesapları', 'Bank accounts')}</Text>
+      <View style={s.chips}>{debits.map(chip)}</View>
+    </View>
+  );
+  const creditSec = (
+    <View key="c">
+      <Text style={s.cap}>{L('Kredi kartları', 'Credit cards')}</Text>
+      <View style={s.chips}>
+        {credits.map(chip)}
+        {cashLast && !cardsFirst ? cash : null}
+      </View>
+    </View>
+  );
   return (
     <View>
       {both && !cashLast && cash ? <View style={[s.chips, { marginBottom: 2 }]}>{cash}</View> : null}
-      {both ? <Text style={s.cap}>{L('Banka hesapları', 'Bank accounts')}</Text> : null}
-      <View style={s.chips}>
-        {!cashLast && !both ? cash : null}
-        {debits.map(chip)}
-        {!both ? credits.map(chip) : null}
-        {cashLast && !both ? cash : null}
-      </View>
       {both ? (
-        <>
-          <Text style={s.cap}>{L('Kredi kartları', 'Credit cards')}</Text>
-          <View style={s.chips}>
-            {credits.map(chip)}
-            {cashLast ? cash : null}
-          </View>
-        </>
-      ) : null}
+        cardsFirst ? [creditSec, debitSec] : [debitSec, creditSec]
+      ) : (
+        <View style={s.chips}>
+          {!cashLast ? cash : null}
+          {debits.map(chip)}
+          {credits.map(chip)}
+          {cashLast ? cash : null}
+        </View>
+      )}
+      {both && cashLast && cardsFirst ? <View style={[s.chips, { marginTop: 6 }]}>{cash}</View> : null}
     </View>
   );
 }

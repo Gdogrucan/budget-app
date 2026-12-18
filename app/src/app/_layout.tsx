@@ -6,6 +6,7 @@ import { track } from '../analytics';
 import { View, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StoreProvider } from '../store';
+import { ToastHost } from '../toast';
 import { MoneyIcon, DocIcon, ChartIcon, GearIcon, CardIcon, BudgetIcon } from '../TabIcons';
 
 export default function RootLayout() {
@@ -31,6 +32,7 @@ export default function RootLayout() {
         <Tabs.Screen name="invest" options={{ title: t('tabs.invest'), tabBarIcon: ({ color }) => <ChartIcon color={color} /> }} />
         <Tabs.Screen name="settings" options={{ title: t('tabs.settings'), tabBarIcon: ({ color }) => <GearIcon color={color} /> }} />
       </Tabs>
+      <ToastHost />
       </View>
     </StoreProvider>
   );

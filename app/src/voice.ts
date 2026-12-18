@@ -19,6 +19,8 @@ const EXPENSE_WORDS: [string, string[]][] = [
   ['fuel', ['benzin', 'mazot', 'motorin', 'akaryakıt', 'yakıt', 'lpg', 'shell', 'opet', 'petrol', 'fuel', 'gas station']],
   ['transport', ['taksi', 'otobüs', 'metro', 'dolmuş', 'ulaşım', 'köprü', 'otoyol', 'hgs', 'ogs', 'otopark', 'uber', 'grab', 'jeep', 'taxi', 'bus', 'transport']],
   ['health', ['eczane', 'ilaç', 'doktor', 'hastane', 'muayene', 'diş', 'sağlık', 'pharmacy', 'medicine', 'doctor', 'hospital']],
+  ['care', ['kuaför', 'berber', 'kozmetik', 'gratis', 'watsons', 'manikür', 'cilt bakım', 'haircut', 'barber']],
+  ['send', ['havale', 'eft', 'para gönderdim', 'para yolladım', 'gcash', 'transfer']],
   ['clothing', ['giyim', 'kıyafet', 'ayakkabı', 'pantolon', 'gömlek', 'elbise', 'mont', 'zara', 'lcw', 'clothes', 'shoes']],
   ['electronics', ['elektronik', 'telefon', 'bilgisayar', 'mobilya', 'ikea', 'koçtaş', 'teknosa', 'mediamarkt', 'electronics', 'furniture']],
   ['car', ['araba', 'araç', 'servis', 'lastik', 'muayene', 'kasko', 'oto yıkama', 'car wash', 'car']],

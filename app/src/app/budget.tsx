@@ -3,13 +3,14 @@ import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, today, numLocale, numText, parseNum } from '../store';
-import type { Item } from '../store';
+import { useStore, money, today, numLocale, numText, parseNum, monthAdd } from '../store';
 import { monthBudget, spendBase } from '../budget';
-import { computeSuggestion, amtOf } from '../Suggest';
+import { amtOf } from '../Suggest';
 import { cardStat, cardDueNow, approxInterest } from '../cards';
 import { cardLabel } from '../names';
 import { MONTHS } from '../DateField';
+import { GROUPS, groupOf, catLabel, subColor } from '../categories';
+import { pct } from '../pct';
 import BudgetBand from '../BudgetBand';
 
 // Bütçe sayfası: bu ayın gelir / gider / kalan bütçesi, harcama kaynağı, öneri ve bu ayki kart ödemeleri.
@@ -20,28 +21,26 @@ export default function Budget() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, setBudgetReady, setCardChoice, updateCard } = useStore();
-  const ym = today().slice(0, 7);
+  const { data, setBudgetReady, updateCard } = useStore();
+  const cur0 = today().slice(0, 7);
+  // İleriki aylar da gezilebilir (taksitler, sabit gelir/gider, kartla harcamalarla tahmini bütçe); en uzun taksit bitişine kadar
+  const lastYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) > m ? x.date.slice(0, 7) : m), monthAdd(cur0, 1));
+  const [ym, setYm] = useState(cur0);
+  const isCur = ym === cur0;
+  const future = ym > cur0;
   const mb = monthBudget(data, ym, lang);
+  const prev = monthBudget(data, monthAdd(ym, -1), lang);
   const cur = data.currency;
   const num = (n: number) => new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(n);
   const m = (n: number) => money(n, cur);
-  const ready = data.budgetReady?.[ym];
+  const ready = data.budgetReady?.[cur0];
 
-  // Öneri: sabit gelir − sabit gider (+ ek gelirin payı) − bu ay ödenen eski kart borçları − kart ödemeleri; Kalan bütçeyi aşmaz
-  const sb = spendBase(mb, data.plan, amtOf(data));
-  const sug = sb.sug;
+  // Öneri: sabit gelir − sabit gider (+ ek gelirin payı) − bu ay ödenen eski kart borçları; Kalan bütçeyi aşmaz
+  const sb = spendBase(monthBudget(data, cur0, lang), data.plan, amtOf(data));
   const base = sb.base;
-  // Kartlarda asgari ödenirse: hem öneri hesabı hem Kalan bütçe ona göre
-  const minInt = (r: (typeof mb.rows)[number]) => approxInterest(data, r.c, r.due, r.min);
-  const rawIfMin = sug.base - sb.cardOldPaid - mb.rows.reduce((n, r) => n + sb.part(r, r.min, minInt(r)), 0);
-  const leftIfMin = mb.left + mb.rows.reduce((n, r) => n + (r.due - r.min) - minInt(r), 0);
-  const baseIfMin = Math.min(rawIfMin, leftIfMin);
   const investPct = ready === 'none' ? INVEST_PCT.none : INVEST_PCT.entered;
   const invest = base > 0 ? (base * investPct) / 100 : 0;
   const spend = base - invest;
-  const life = data.plan.life ?? 60;
-  const joy = data.plan.joy ?? 20;
 
   // Tek ekstre giriş ekranı: borcu olan kartlar alt alta, tutar uygulamadaki rakamla dolu gelir
   const [stmtOpen, setStmtOpen] = useState(false);
@@ -61,74 +60,252 @@ export default function Budget() {
       const was = Math.round(cardDueNow(data, c) * 100) / 100;
       if (Math.abs(v - was) > 0.005) updateCard(c.id, { carry: Math.round(v * 100) / 100, carryAt: today() });
     }
-    setBudgetReady(ym, 'entered');
+    setBudgetReady(cur0, 'entered');
     setStmtOpen(false);
   }
 
-  const [otherIn, setOtherIn] = useState<Record<string, string>>({});
-  const monthName = MONTHS[lang][Number(ym.slice(5, 7)) - 1];
+  // Sonraki aya ertelenen kart ödemeleri (asgari sonrası kalan ya da Ertele denen ekstre): bütçeden tekrar düşmez, sadece bilgi
+  const deferred = data.cards
+    .filter((c) => c.kind === 'credit')
+    .map((c) => {
+      const st = cardStat(data, c);
+      const amt = st.carryLeft > 0.005 || (c.deferYm && c.deferYm > cur0) ? cardDueNow(data, c, st) : 0;
+      return { c, amt: Math.round(amt * 100) / 100, interest: approxInterest(data, c, amt, 0) };
+    })
+    .filter((x) => x.amt > 0.005);
+  const deferredSum = deferred.reduce((n, x) => n + x.amt, 0);
+  const [defOpen, setDefOpen] = useState(false);
+  const [srcOpen, setSrcOpen] = useState(false);
+
+  // Nereye gitti: ana kalemler (bu ay / geçen ay), çubuk = gelire oranı
+  const exps = (b: typeof mb) => b.items.filter((x) => x.type === 'expense' && !x.fromPlan);
+  const byGroup = (b: typeof mb) => {
+    const r: Record<string, number> = {};
+    for (const x of exps(b)) r[groupOf(x.cat)] = (r[groupOf(x.cat)] ?? 0) + x.amount;
+    return r;
+  };
+  const gNow = byGroup(mb);
+  const gPrev = byGroup(prev);
+  const incBase = mb.income > 0 ? mb.income : 0;
+  const pctOf = (v: number, base0: number) => (base0 > 0 ? (v / base0) * 100 : 0);
+  const pctTxt = (v: number) => (v > 0 && v < 1 ? pct('<1') : pct(Math.round(v)));
+  const barMax = Math.max(1, incBase, ...Object.values(gNow), ...Object.values(gPrev));
+  const [catOpen, setCatOpen] = useState<string | null>(null);
+
+  const monthName = (x: string) => MONTHS[lang][Number(x.slice(5, 7)) - 1] + (x.slice(0, 4) !== cur0.slice(0, 4) ? ` ${x.slice(0, 4)}` : '');
 
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-        <Text style={s.h1}>{L(`Bütçe · ${monthName}`, `Budget · ${monthName}`)}</Text>
-
-        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} />
-        <View style={s.box}>
-          <Text style={s.boxT}>{L('Gider nereden çıktı', 'Paid from')}</Text>
-          <View style={s.lineD}><Text style={s.dk}>💵 {L('Nakit', 'Cash')}</Text><Text style={s.dv}>{num(mb.bySource.cash)}</Text></View>
-          <View style={s.lineD}><Text style={s.dk}>🏦 {L('Banka', 'Bank')}</Text><Text style={s.dv}>{num(mb.bySource.bank)}</Text></View>
-          <View style={s.lineD}><Text style={s.dk}>💳 {L('Kart', 'Card')}</Text><Text style={s.dv}>{num(mb.bySource.card)}</Text></View>
-          {mb.bySource.unpaid > 0 ? (
-            <View style={s.lineD}><Text style={s.dk}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={s.dv}>{num(mb.bySource.unpaid)}</Text></View>
-          ) : null}
-          <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}</Text>
+        <View style={[s.row, { alignItems: 'center', marginBottom: 12 }]}>
+          <TouchableOpacity onPress={() => setYm(monthAdd(ym, -1))} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={s.navBtn}>
+            <Text style={s.navT}>‹</Text>
+          </TouchableOpacity>
+          <Text style={[s.h1, { flex: 1, marginBottom: 0, textAlign: 'center' }]} numberOfLines={1}>{L(`Bütçe · ${monthName(ym)}`, `Budget · ${monthName(ym)}`)}</Text>
+          <TouchableOpacity onPress={() => ym < lastYm && setYm(monthAdd(ym, 1))} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={[s.navBtn, ym >= lastYm && { opacity: 0.3 }]}>
+            <Text style={s.navT}>›</Text>
+          </TouchableOpacity>
         </View>
+        {!isCur ? (
+          <TouchableOpacity onPress={() => setYm(cur0)} style={{ alignSelf: 'center', marginTop: -6, marginBottom: 10 }}>
+            <Text style={s.link}>↩ {L('Bu aya dön', 'Back to this month')}</Text>
+          </TouchableOpacity>
+        ) : null}
 
-        {/* Öneri: kart ve ödeme girişleri tamamlanmadan verilmez (yoksa fazla bütçe önerilir) */}
-        <View style={s.box}>
-          <Text style={s.boxT}>💡 {L('Bu ay ne kadar harcayabilirim?', 'How much can I spend this month?')}</Text>
-          {!ready ? (
-            <>
-              <Text style={s.warn}>{L('Bütçe, kart ve ödeme girişlerini bekliyor.', 'Waiting for card and payment entries.')}</Text>
-              <Text style={s.note}>{L('Kart ekstrelerini ve bu ayki ödemelerini gir; öneri ondan sonra hesaplanır.', 'Enter card statements and this month’s payments first.')}</Text>
-              <View style={[s.row, { marginTop: 10 }]}>
-                <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={openStmt}>
-                  <Text style={[s.btnText, { color: 'white' }]}>{L('Ekstreleri gir', 'Enter statements')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[s.btn, { backgroundColor: '#e8f5ee' }]} onPress={() => setBudgetReady(ym, 'none')}>
-                  <Text style={[s.btnText, { color: '#1e8449' }]}>{L('Bu ay ek ödemem yok', 'No extra payments')}</Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          ) : base > 0 ? (
-            <>
-              <Text style={s.bigDark}>{m(base)}</Text>
-              <Text style={s.note}>
-                {L('Sabit gelir − sabit giderler; Kalan bütçeyi aşmaz', 'Fixed income − fixed costs; never above what is left')}
-                {sug.extraSpend > 0 ? L(` (+ ek gelirin %${sug.extraPct}'i)`, ` (+ ${sug.extraPct}% of extra income)`) : ''}
-              </Text>
-              <View style={s.lineD}><Text style={s.dk}>📈 {L(`Yatırım (%${investPct})`, `Invest (${investPct}%)`)}</Text><Text style={s.dv}>{num(invest)}</Text></View>
-              <View style={s.lineD}><Text style={s.dk}>🛒 {L('Yaşam', 'Living')}</Text><Text style={s.dv}>{num((spend * life) / Math.max(1, life + joy))}</Text></View>
-              <View style={s.lineD}><Text style={s.dk}>🎉 {L('Keyif', 'Leisure')}</Text><Text style={s.dv}>{num((spend * joy) / Math.max(1, life + joy))}</Text></View>
-              {ready === 'none' ? <Text style={s.note}>{L('Bu ay ek ödemen olmadığı için yatırım önerisi %30.', 'No extra payments this month, so 30% goes to investing.')}</Text> : null}
-            </>
-          ) : (
-            <>
-              <Text style={[s.bigDark, { color: '#c0392b' }]}>{L(`Bu ay ${num(-base)} açığın var`, `You are ${num(-base)} short this month`)}</Text>
-            </>
-          )}
-          {ready ? (
-            <TouchableOpacity onPress={() => setBudgetReady(ym, null)} style={{ marginTop: 10 }}>
-              <Text style={s.link}>{ready === 'none' ? L('✓ Bu ay ek ödeme yok · değiştir', '✓ No extra payments · change') : L('✓ Ekstreler girildi · değiştir', '✓ Statements entered · change')}</Text>
+        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur}>
+          {mb.carry < -0.5 ? (
+            <Text style={s.bandNote}>{L(`Geçen ay gider gelirden ${num(-mb.carry)} fazlaydı; açık bu aya devretti.`, `Last month you spent ${num(-mb.carry)} more than you earned; it carried over.`)}</Text>
+          ) : null}
+          {future ? <Text style={s.bandNote}>{L('Tahmini: her ay tekrarlananlar, taksitler ve bu aya girilen kayıtlar.', 'Estimate: repeating items, installments and entries for this month.')}</Text> : null}
+        </BudgetBand>
+
+        {/* Artı Kalan (YNAB mantığı): olduğu gibi sonraki aya devreder ya da birikime aktarılır */}
+        {isCur && mb.remaining > 0.5 ? (
+          <View style={[s.box, s.rowBetween]}>
+            <Text style={[s.note, { flex: 1, marginTop: 0 }]}>{L(`Artan ${num(mb.remaining)} ay sonunda kendiliğinden devreder.`, `${num(mb.remaining)} left carries over by itself.`)}</Text>
+            <TouchableOpacity style={s.pill} onPress={() => router.navigate(`/?add=save&amt=${Math.floor(mb.remaining)}`)}>
+              <Text style={s.pillT}>{L('Birikime aktar', 'Move to savings')}</Text>
             </TouchableOpacity>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
 
-        <TouchableOpacity style={[s.btn, { backgroundColor: '#eef0f6', marginTop: 12 }]} onPress={openStmt}>
-          <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Ekstreleri gir / güncelle', 'Enter / update statements')}</Text>
+        {/* Bu ay ne kadar harcayabilirim: tek cümle + iki düğme; sonra tek büyük rakam */}
+        {isCur ? (
+          <View style={s.box}>
+            {!ready ? (
+              <>
+                <Text style={s.boxT}>💡 {L('Bu ay ne kadar harcayabileceğini görmek için kart ekstrelerini gir.', 'Enter your card statements to see how much you can spend.')}</Text>
+                <View style={[s.row, { marginTop: 12 }]}>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#0B1F4B' }]} onPress={openStmt}>
+                    <Text style={[s.btnText, { color: 'white' }]}>{L('Ekstreleri gir', 'Enter statements')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#e8f5ee' }]} onPress={() => setBudgetReady(cur0, 'none')}>
+                    <Text style={[s.btnText, { color: '#1e8449' }]}>{L('Ek ödemem yok', 'No extra payments')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : base > 0 ? (
+              <>
+                <Text style={s.label2}>{L('Bu ay harcayabileceğin', 'You can spend this month')}</Text>
+                <Text style={s.bigDark}>{m(spend)}</Text>
+                <Text style={s.small}>{L(`Ayrıca ${num(invest)} (%${investPct}) yatırıma ayırmanı öneririm.`, `Also put ${num(invest)} (${investPct}%) aside to invest.`)}</Text>
+              </>
+            ) : (
+              <Text style={[s.bigDark, { color: '#c0392b' }]}>{L(`Bu ay ${num(-base)} açığın var`, `You are ${num(-base)} short this month`)}</Text>
+            )}
+            {ready ? (
+              <TouchableOpacity onPress={() => setBudgetReady(cur0, null)} style={{ marginTop: 10 }}>
+                <Text style={s.link}>{ready === 'none' ? L('✓ Ek ödeme yok · değiştir', '✓ No extra payments · change') : L('✓ Ekstreler girildi · güncelle', '✓ Statements entered · update')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Nereye gitti: ana kalemler, gelire oranı, geçen ayla karşılaştırma; dokununca alt kalemler */}
+        {GROUPS.some((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0) ? (
+          <View style={s.box}>
+            <Text style={s.boxT}>{L('Nereye gitti', 'Where it went')}</Text>
+            {GROUPS.filter((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0).map((g) => {
+              const v = gNow[g.key] ?? 0;
+              const pv = gPrev[g.key] ?? 0;
+              const diff = pv > 0 ? Math.round(((v - pv) / pv) * 100) : null;
+              return (
+                <TouchableOpacity key={g.key} style={s.catRow} onPress={() => setCatOpen(g.key)} activeOpacity={0.7}>
+                  <View style={s.rowBetween}>
+                    <Text style={s.dk}>{lang === 'tr' ? g.tr : g.en}</Text>
+                    <Text style={s.dv}>
+                      {num(v)} <Text style={s.pctT}>· {pctTxt(pctOf(v, incBase))}</Text> ›
+                    </Text>
+                  </View>
+                  <View style={s.barTrack}>
+                    <View style={[s.bar, { width: `${Math.max(0, Math.min(100, (v / barMax) * 100))}%`, backgroundColor: g.color }]} />
+                  </View>
+                  <View style={[s.barTrack, { height: 5, marginTop: 2 }]}>
+                    <View style={[s.bar, { width: `${Math.max(0, Math.min(100, (pv / barMax) * 100))}%`, backgroundColor: '#c8cedb' }]} />
+                  </View>
+                  <Text style={s.small}>
+                    {L(`Geçen ay ${num(pv)}`, `Last month ${num(pv)}`)}
+                    {diff !== null && diff !== 0 ? (diff > 0 ? ` · ▲ ${pct(diff)}` : ` · ▼ ${pct(-diff)}`) : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <Text style={s.hint2}>{L('Renkli çubuk bu ay, gri çubuk geçen ay. Yüzde: gelirin ne kadarı.', 'Colored bar this month, grey last month. Percent of income.')}</Text>
+          </View>
+        ) : null}
+
+        {/* Gider nereden çıktı: kapalı satır */}
+        {mb.expense > 0 ? (
+          <TouchableOpacity style={s.box} onPress={() => setSrcOpen(!srcOpen)} activeOpacity={0.7}>
+            <View style={s.rowBetween}>
+              <Text style={s.dk}>{L('Gider nereden çıktı', 'Paid from')}</Text>
+              <Text style={s.small}>{srcOpen ? '▴' : '▾'}</Text>
+            </View>
+            {srcOpen ? (
+              <>
+                <View style={s.lineD}><Text style={s.dk}>💵 {L('Nakit', 'Cash')}</Text><Text style={s.dv}>{num(mb.bySource.cash)}</Text></View>
+                <View style={s.lineD}><Text style={s.dk}>🏦 {L('Banka', 'Bank')}</Text><Text style={s.dv}>{num(mb.bySource.bank)}</Text></View>
+                <View style={s.lineD}><Text style={s.dk}>💳 {L('Kart', 'Card')}</Text><Text style={s.dv}>{num(mb.bySource.card)}</Text></View>
+                {mb.bySource.unpaid > 0 ? (
+                  <View style={s.lineD}><Text style={s.dk}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={s.dv}>{num(mb.bySource.unpaid)}</Text></View>
+                ) : null}
+                <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}</Text>
+              </>
+            ) : null}
+          </TouchableOpacity>
+        ) : null}
+
+        {/* Sonraki aya ertelenen kart ödemeleri: tek kapalı satır, dokununca kartlar */}
+        {isCur && deferredSum > 0 ? (
+          <TouchableOpacity style={s.box} onPress={() => setDefOpen(!defOpen)} activeOpacity={0.7}>
+            <View style={s.rowBetween}>
+              <Text style={[s.dk, { flex: 1 }]}>{L('Sonraki aya ertelenen kart ödemeleri', 'Card payments moved to next month')}</Text>
+              <Text style={s.dv}>{num(deferredSum)} {defOpen ? '▴' : '▾'}</Text>
+            </View>
+            {defOpen
+              ? deferred.map((x) => (
+                  <View key={x.c.id} style={s.lineD}>
+                    <Text style={s.dk}>{cardLabel(x.c, data.cards, lang)}</Text>
+                    <Text style={s.dv}>
+                      {num(x.amt)}
+                      {x.interest >= 1 ? <Text style={s.pctT}>{L(` · faiz ~${num(x.interest)}/ay`, ` · ~${num(x.interest)}/mo interest`)}</Text> : null}
+                    </Text>
+                  </View>
+                ))
+              : null}
+            {defOpen ? <Text style={s.hint2}>{L('Harcama zaten çekildiği ayda sayıldı; bu borç bütçeden tekrar düşmez, faizi işler.', 'Already counted when spent; it is not deducted again, interest applies.')}</Text> : null}
+          </TouchableOpacity>
+        ) : null}
+
+        <TouchableOpacity style={[s.box, s.rowBetween]} onPress={() => router.navigate('/invest')} activeOpacity={0.7}>
+          <Text style={s.dk}>📊 {L('Finansal durum', 'Net worth')}</Text>
+          <Text style={s.link}>→</Text>
         </TouchableOpacity>
+        {isCur && ready ? (
+          <TouchableOpacity style={{ marginTop: 14, alignSelf: 'center' }} onPress={openStmt}>
+            <Text style={s.link}>{L('Ekstreleri gir / güncelle', 'Enter / update statements')}</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
+
+      {/* Kategori detayı: tam sayfa, alt kalemler tutar + gelire oranı (küçük: giderdeki payı) */}
+      <Modal visible={catOpen !== null} animationType="slide" onRequestClose={() => setCatOpen(null)}>
+        <SafeAreaView style={s.screen}>
+          {catOpen
+            ? (() => {
+                const g = GROUPS.find((x) => x.key === catOpen)!;
+                const list = exps(mb).filter((x) => groupOf(x.cat) === catOpen);
+                const plist = exps(prev).filter((x) => groupOf(x.cat) === catOpen);
+                const subs: Record<string, number> = {};
+                const psubs: Record<string, number> = {};
+                for (const x of list) subs[x.cat ?? catOpen] = (subs[x.cat ?? catOpen] ?? 0) + x.amount;
+                for (const x of plist) psubs[x.cat ?? catOpen] = (psubs[x.cat ?? catOpen] ?? 0) + x.amount;
+                const keys = [...new Set([...Object.keys(subs), ...Object.keys(psubs)])].sort((a, b) => (subs[b] ?? 0) - (subs[a] ?? 0));
+                const total = gNow[catOpen] ?? 0;
+                const mx = Math.max(1, ...keys.map((k) => Math.max(subs[k] ?? 0, psubs[k] ?? 0)));
+                return (
+                  <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+                    <View style={[s.row, { alignItems: 'center' }]}>
+                      <Text style={[s.h1, { flex: 1, marginBottom: 0 }]}>{lang === 'tr' ? g.tr : g.en} · {monthName(ym)}</Text>
+                      <TouchableOpacity onPress={() => setCatOpen(null)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Text style={{ fontSize: 28, color: '#5b6785' }}>×</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={s.note}>
+                      {num(total)} · {L(`gelirin ${pctTxt(pctOf(total, incBase))}`, `${pctTxt(pctOf(total, incBase))} of income`)} · {L(`giderin ${pctTxt(pctOf(total, mb.expense))}`, `${pctTxt(pctOf(total, mb.expense))} of spending`)}
+                    </Text>
+                    <View style={s.box}>
+                      {keys.map((k) => {
+                        const v = subs[k] ?? 0;
+                        const pv = psubs[k] ?? 0;
+                        return (
+                          <View key={k} style={s.catRow}>
+                            <View style={s.rowBetween}>
+                              <Text style={s.dk}>{k === catOpen ? L('Diğer / genel', 'General') : catLabel(k, lang)}</Text>
+                              <Text style={s.dv}>
+                                {num(v)} <Text style={s.pctT}>· {pctTxt(pctOf(v, incBase))}</Text>
+                              </Text>
+                            </View>
+                            <View style={s.barTrack}>
+                              <View style={[s.bar, { width: `${Math.max(0, Math.min(100, (v / mx) * 100))}%`, backgroundColor: subColor(k) }]} />
+                            </View>
+                            <View style={[s.barTrack, { height: 5, marginTop: 2 }]}>
+                              <View style={[s.bar, { width: `${Math.max(0, Math.min(100, (pv / mx) * 100))}%`, backgroundColor: '#c8cedb' }]} />
+                            </View>
+                            <Text style={s.small}>
+                              {L(`giderin ${pctTxt(pctOf(v, mb.expense))}`, `${pctTxt(pctOf(v, mb.expense))} of spending`)} · {L(`geçen ay ${num(pv)}`, `last month ${num(pv)}`)}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                      {!keys.length ? <Text style={s.note}>—</Text> : null}
+                    </View>
+                  </ScrollView>
+                );
+              })()
+            : null}
+        </SafeAreaView>
+      </Modal>
 
       <Modal visible={stmtOpen} transparent animationType="fade" onRequestClose={() => setStmtOpen(false)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -201,4 +378,15 @@ const s = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
   pop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420, maxHeight: '90%' },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
+  navBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'white', alignItems: 'center', justifyContent: 'center' },
+  navT: { fontSize: 24, color: '#0B1F4B', fontWeight: '700', marginTop: -2 },
+  bandNote: { color: '#aab6d6', fontSize: 11, marginTop: 8 },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  pill: { backgroundColor: '#e8f5ee', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16 },
+  pillT: { color: '#1e8449', fontWeight: '700', fontSize: 13 },
+  label2: { color: '#5b6785', fontSize: 13 },
+  catRow: { marginTop: 12 },
+  pctT: { color: '#7a859f', fontSize: 12, fontWeight: '600' },
+  barTrack: { height: 9, backgroundColor: '#f0f2f7', borderRadius: 5, overflow: 'hidden', marginTop: 6 },
+  bar: { height: '100%', borderRadius: 5 },
 });
