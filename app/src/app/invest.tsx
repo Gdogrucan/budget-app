@@ -39,7 +39,7 @@ export default function Invest() {
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { data, loaded, updateAsset, addAssetWithTx, removeAssetAndTx, sellAsset, removeSold, depositPaid } = useStore();
+  const { data, loaded, updateAsset, addAssetWithTx, removeAssetAndTx, sellAsset, removeSold, depositPaid, saveFixedAsset, removeFixedAsset } = useStore();
   const { assets, currency } = data;
 
   const [prices, setPrices] = useState<Prices>({});
@@ -334,6 +334,7 @@ export default function Invest() {
   const bankCash = data.cards.filter((c) => c.kind === 'debit').reduce((n, c) => n + cardStat(data, c).balance, 0); // eksi bakiye (ek hesap) varlığı azaltır
   const inHand = cashOnHand(data); // Para çek ile çekilip harcanmamış nakit
   const assetsAll = total + gunCredit + bankCash + inHand + personOwed;
+  const fixedSum = data.fixedAssets.reduce((n, x) => n + x.value, 0); // duran varlıklar (ev, araç)
 
   // Arşiv: kâr/zarar satışın para biriminde
   const soldRows = data.sold.map((x) => {
@@ -345,6 +346,9 @@ export default function Invest() {
   });
   const realized = soldRows.reduce((n, r) => n + (r.profitHome ?? 0), 0);
   const [showSold, setShowSold] = useState(false);
+  const [sortBy, setSortBy] = useState<'value' | 'gain' | 'qty' | 'price'>('value');
+  const [openKinds, setOpenKinds] = useState<string[]>([]);
+  const [fx, setFx] = useState<null | { id?: string; kind: 'home' | 'car' | 'other'; name: string; value: string; err?: string }>(null);
 
   function pct(diff: number, base: number) {
     const p = numText(Math.abs(Math.round((diff / base) * 1000) / 10), lang);
@@ -375,127 +379,24 @@ export default function Invest() {
     assets.some((a) => a.usdRate && a.cur !== 'USD') ? { label: 'Exchange rates: Frankfurter (frankfurter.dev)', url: 'https://frankfurter.dev' } : null,
   ].filter((x) => x !== null);
 
-  return (
-    <SafeAreaView style={s.screen}>
-      <ScrollView
-        contentContainerStyle={{ padding: 16 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={busy}
-            onRefresh={async () => {
-              setBusy(true);
-              await refresh();
-              setBusy(false);
-            }}
-          />
-        }
-      >
-        <Text style={s.h1}>{L('Yatırımlar', 'Investments')}</Text>
-
-        <View style={s.card}>
-          <Text style={s.label}>{L('Güncel değer', 'Current value')}</Text>
-          <Text style={s.big}>{money(total, currency)}</Text>
-          {cost > 0 ? <Text style={[s.gain, { color: total < cost ? '#ff8a80' : '#7ee2a8' }]}>{gain(total, cost)}</Text> : null}
-          <Text style={s.label}>
-            {L('Maliyet: ', 'Cost: ')}
-            {money(cost, currency)}
-            {usdCost > 0 && currency !== 'USD'
-              ? L(`  ·  Dolar bazında ${spct(usdValue - usdCost, usdCost)}`, `  ·  In USD ${spct(usdValue - usdCost, usdCost)}`)
-              : ''}
-          </Text>
-          {byKind.length > 0 && total > 0 ? (
-            <>
-              <View style={s.mix}>
-                {byKind.map(({ k, v }) => (
-                  <View key={k.key} style={{ flex: v / total, backgroundColor: k.color }} />
-                ))}
-              </View>
-              <Text style={s.mixText}>{byKind.map(({ k, v }) => `${k[lang]} ${pct(v, total)}`).join('  ·  ')}</Text>
-              {tlLinked > 0 ? <Text style={s.mixText}>{L(`TL nakit ve mevduat: ${pct(tlLinked, total)}`, `TRY cash & deposits: ${pct(tlLinked, total)}`)}</Text> : null}
-            </>
-          ) : null}
-          {missing > 0 ? (
-            <Text style={s.warn}>{L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}</Text>
-          ) : null}
-          {debt > 0 || assetsAll > 0 ? (
-            // Finansal durum (bilanço): eldekiler − borçlar, ara toplamlar ayrı satırda
-            <View style={[s.net, { flexDirection: 'column', alignItems: 'stretch' }]}>
-              <Text style={s.label}>{L('Finansal durum', 'Balance sheet')}</Text>
-              {[
-                { h: L('Eldekiler', 'What you have'), sum: assetsAll, rows: [
-                  [L('Banka hesapları', 'Bank accounts'), bankCash],
-                  [L('Nakit', 'Cash'), inHand],
-                  [L('Yatırımlar', 'Investments'), total],
-                  [L('Alacaklar', 'Owed to you'), personOwed],
-                  [L('Günden alacak', 'Paluwagan'), gunCredit],
-                ] as [string, number][] },
-                { h: L('Borçlar', 'Debts'), sum: debt, rows: [
-                  [L('Kart borcu', 'Card debt'), cardDebt],
-                  [L('Krediler ve taksitler', 'Loans'), loanDebt],
-                  [L('Kişilere borç', 'Owed to people'), personOwe],
-                ] as [string, number][] },
-              ].map((g) => (
-                <View key={g.h} style={{ marginTop: 8 }}>
-                  {g.rows.filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => (
-                    <View key={k} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                      <Text style={s.netSub}>{k}</Text>
-                      <Text style={s.netSub}>{money(v, currency)}</Text>
-                    </View>
-                  ))}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.2)', marginTop: 2, paddingTop: 2 }}>
-                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{g.h}</Text>
-                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{money(g.sum, currency)}</Text>
-                  </View>
-                </View>
-              ))}
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
-                <Text style={[s.label, { marginTop: 0 }]}>{L('Net durum', 'Net worth')}</Text>
-                <Text style={[s.netV, assetsAll - debt < 0 && { color: '#ff8a80' }]}>{money(assetsAll - debt, currency)}</Text>
-              </View>
-            </View>
-          ) : null}
-        </View>
-
-        <TouchableOpacity style={s.addBtn} onPress={() => show(null)}>
-          <Text style={s.addText}>{L('+ Varlık ekle', '+ Add asset')}</Text>
-        </TouchableOpacity>
-
-        {failed ? (
-          <Text style={s.fail}>
-            {L('Bazı fiyatlar alınamadı. Varsa son bilinen fiyat gösteriliyor, yenilemek için aşağı çek.', 'Some prices could not be loaded. Last known prices are shown if available. Pull down to retry.')}
-          </Text>
-        ) : null}
-
-        {due.map((a) => (
-          <View key={'due' + a.id} style={s.due}>
-            <Text style={s.dueTitle}>🏦 {L(`${assetName(a, lang)} faizi geldi mi?`, `Did the ${assetName(a, lang)} interest arrive?`)}</Text>
-            <Text style={s.meta}>{L(`Tahmini tutar yazıldı; gelen net tutarla düzelt (${a.cur}):`, `Estimate filled in; correct it (${a.cur}):`)}</Text>
-            <TextInput style={s.input} value={depAmt[a.id] ?? numText(depositEstimate(a), lang)} onChangeText={(v) => setDepAmt({ ...depAmt, [a.id]: v })} keyboardType="decimal-pad" selectTextOnFocus />
-            <View style={[s.chips, { marginTop: 10 }]}>
-              <TouchableOpacity style={[s.dueBtn, { backgroundColor: GREEN }]} onPress={() => depositAnswer(a, 'income')}>
-                <Text style={s.dueBtnText}>{L('Hesabıma geçti → gelire yaz', 'Paid out → income')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#0B1F4B' }]} onPress={() => depositAnswer(a, 'principal')}>
-                <Text style={s.dueBtnText}>{L('Mevduatta kaldı → anaparaya ekle', 'Kept → add to principal')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#e8ecf6' }]} onPress={() => depositAnswer(a, 'skip')}>
-                <Text style={[s.dueBtnText, { color: '#0B1F4B' }]}>{L('Bu dönem gelmedi', 'Not this time')}</Text>
-              </TouchableOpacity>
-            </View>
-            {depErr ? <Text style={s.err}>{depErr}</Text> : null}
-          </View>
-        ))}
-
-        {rows.length === 0 ? (
-          <Text style={s.empty}>
-            {L(
-              'Henüz varlık yok. Altın, döviz ve kriptonun fiyatı otomatik gelir; hisse ve fonda elle yazarsın. Ana ekranda Yatırım gideri girince de buraya düşer.',
-              'No assets yet. Gold, currency and crypto prices load automatically. Investment expenses on Home also appear here.'
-            )}
-          </Text>
-        ) : null}
-
-        {rows.map(({ a, price, at, cost: c, value, costUsd, valueUsd }) => (
+  // Gruplar ve sıralama
+  const SORTS = [
+    { k: 'value', tr: 'Toplam değer', en: 'Value' },
+    { k: 'gain', tr: 'En çok kâr', en: 'Gain' },
+    { k: 'qty', tr: 'Adet', en: 'Quantity' },
+    { k: 'price', tr: 'Fiyat', en: 'Price' },
+  ] as const;
+  const sorter = (x: (typeof rows)[number], y: (typeof rows)[number]) => {
+    const f = (r: (typeof rows)[number]) =>
+      sortBy === 'gain' ? (r.value ?? 0) - (r.cost ?? 0) : sortBy === 'qty' ? r.a.qty : sortBy === 'price' ? r.price ?? 0 : r.value ?? 0;
+    return f(y) - f(x);
+  };
+  const FIX_KINDS = [
+    { k: 'home' as const, tr: 'Ev', en: 'Home' },
+    { k: 'car' as const, tr: 'Araç', en: 'Car' },
+    { k: 'other' as const, tr: 'Diğer', en: 'Other' },
+  ];
+  const assetRow = ({ a, price, at, cost: c, value, costUsd, valueUsd }: (typeof rows)[number]) => (
           <TouchableOpacity key={a.id} activeOpacity={0.7} onPress={() => show(a)} style={[s.item, { borderLeftColor: KINDS.find((k) => k.key === a.kind)?.color }]}>
             <View style={s.line}>
               <Text style={s.title} numberOfLines={1}>
@@ -545,6 +446,185 @@ export default function Invest() {
                 ) : null}
               </>
             )}
+          </TouchableOpacity>
+        );
+
+  return (
+    <SafeAreaView style={s.screen}>
+      <ScrollView
+        contentContainerStyle={{ padding: 16 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={busy}
+            onRefresh={async () => {
+              setBusy(true);
+              await refresh();
+              setBusy(false);
+            }}
+          />
+        }
+      >
+        <Text style={s.h1}>{L('Yatırımlar', 'Investments')}</Text>
+
+        <View style={s.card}>
+          <Text style={s.label}>{L('Güncel değer', 'Current value')}</Text>
+          <Text style={s.big}>{money(total, currency)}</Text>
+          {cost > 0 ? <Text style={[s.gain, { color: total < cost ? '#ff8a80' : '#7ee2a8' }]}>{gain(total, cost)}</Text> : null}
+          <Text style={s.label}>
+            {L('Maliyet: ', 'Cost: ')}
+            {money(cost, currency)}
+            {usdCost > 0 && currency !== 'USD'
+              ? L(`  ·  Dolar bazında ${spct(usdValue - usdCost, usdCost)}`, `  ·  In USD ${spct(usdValue - usdCost, usdCost)}`)
+              : ''}
+          </Text>
+          {byKind.length > 0 && total > 0 ? (
+            <>
+              <View style={s.mix}>
+                {byKind.map(({ k, v }) => (
+                  <View key={k.key} style={{ flex: v / total, backgroundColor: k.color }} />
+                ))}
+              </View>
+              <Text style={s.mixText}>{byKind.map(({ k, v }) => `${k[lang]} ${pct(v, total)}`).join('  ·  ')}</Text>
+              {tlLinked > 0 ? <Text style={s.mixText}>{L(`TL nakit ve mevduat: ${pct(tlLinked, total)}`, `TRY cash & deposits: ${pct(tlLinked, total)}`)}</Text> : null}
+            </>
+          ) : null}
+          {missing > 0 ? (
+            <Text style={s.warn}>{L(`${missing} varlığın güncel fiyatı yok, toplama dahil değil`, `${missing} without a current price, not in the total`)}</Text>
+          ) : null}
+          {debt > 0 || assetsAll > 0 || fixedSum > 0 ? (
+            // Finansal durum (bilanço): eldekiler − borçlar, ara toplamlar ayrı satırda
+            <View style={[s.net, { flexDirection: 'column', alignItems: 'stretch' }]}>
+              <Text style={s.label}>{L('Finansal durum', 'Balance sheet')}</Text>
+              {[
+                { h: L('Eldekiler', 'What you have'), sum: assetsAll, rows: [
+                  [L('Banka hesapları', 'Bank accounts'), bankCash],
+                  [L('Nakit', 'Cash'), inHand],
+                  [L('Yatırımlar', 'Investments'), total],
+                  [L('Alacaklar', 'Owed to you'), personOwed],
+                  [L('Günden alacak', 'Paluwagan'), gunCredit],
+                ] as [string, number][] },
+                ...(fixedSum > 0
+                  ? [{ h: L('Duran varlıklar', 'Property'), sum: fixedSum, rows: data.fixedAssets.map((x) => [x.name || (x.kind === 'home' ? L('Ev', 'Home') : x.kind === 'car' ? L('Araç', 'Car') : L('Diğer', 'Other')), x.value]) as [string, number][] }]
+                  : []),
+                { h: L('Borçlar', 'Debts'), sum: debt, rows: [
+                  [L('Kart borcu', 'Card debt'), cardDebt],
+                  [L('Krediler ve taksitler', 'Loans'), loanDebt],
+                  [L('Kişilere borç', 'Owed to people'), personOwe],
+                ] as [string, number][] },
+              ].map((g) => (
+                <View key={g.h} style={{ marginTop: 8 }}>
+                  {g.rows.filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => (
+                    <View key={k} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={s.netSub}>{k}</Text>
+                      <Text style={s.netSub}>{money(v, currency)}</Text>
+                    </View>
+                  ))}
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.2)', marginTop: 2, paddingTop: 2 }}>
+                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{g.h}</Text>
+                    <Text style={[s.netSub, { fontWeight: '800', color: 'white' }]}>{money(g.sum, currency)}</Text>
+                  </View>
+                </View>
+              ))}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
+                <Text style={[s.label, { marginTop: 0 }]}>{L('Net durum', 'Net worth')}{fixedSum > 0 ? L(' (eldekiler − borçlar + duran varlıklar)', ' (assets − debts + property)') : ''}</Text>
+                <Text style={[s.netV, assetsAll + fixedSum - debt < 0 && { color: '#ff8a80' }]}>{money(assetsAll + fixedSum - debt, currency)}</Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
+
+        <TouchableOpacity style={s.addBtn} onPress={() => show(null)}>
+          <Text style={s.addText}>{L('+ Varlık ekle', '+ Add asset')}</Text>
+        </TouchableOpacity>
+
+        {failed ? (
+          <Text style={s.fail}>
+            {L('Bazı fiyatlar alınamadı. Varsa son bilinen fiyat gösteriliyor, yenilemek için aşağı çek.', 'Some prices could not be loaded. Last known prices are shown if available. Pull down to retry.')}
+          </Text>
+        ) : null}
+
+        {due.map((a) => (
+          <View key={'due' + a.id} style={s.due}>
+            <Text style={s.dueTitle}>🏦 {L(`${assetName(a, lang)} faizi geldi mi?`, `Did the ${assetName(a, lang)} interest arrive?`)}</Text>
+            <Text style={s.meta}>{L(`Tahmini tutar yazıldı; gelen net tutarla düzelt (${a.cur}):`, `Estimate filled in; correct it (${a.cur}):`)}</Text>
+            <TextInput style={s.input} value={depAmt[a.id] ?? numText(depositEstimate(a), lang)} onChangeText={(v) => setDepAmt({ ...depAmt, [a.id]: v })} keyboardType="decimal-pad" selectTextOnFocus />
+            <View style={[s.chips, { marginTop: 10 }]}>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: GREEN }]} onPress={() => depositAnswer(a, 'income')}>
+                <Text style={s.dueBtnText}>{L('Hesabıma geçti → gelire yaz', 'Paid out → income')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#0B1F4B' }]} onPress={() => depositAnswer(a, 'principal')}>
+                <Text style={s.dueBtnText}>{L('Mevduatta kaldı → anaparaya ekle', 'Kept → add to principal')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.dueBtn, { backgroundColor: '#e8ecf6' }]} onPress={() => depositAnswer(a, 'skip')}>
+                <Text style={[s.dueBtnText, { color: '#0B1F4B' }]}>{L('Bu dönem gelmedi', 'Not this time')}</Text>
+              </TouchableOpacity>
+            </View>
+            {depErr ? <Text style={s.err}>{depErr}</Text> : null}
+          </View>
+        ))}
+
+        {rows.length === 0 ? (
+          <Text style={s.empty}>
+            {L(
+              'Henüz varlık yok. Altın, döviz ve kriptonun fiyatı otomatik gelir; hisse ve fonda elle yazarsın. Ana ekranda Yatırım gideri girince de buraya düşer.',
+              'No assets yet. Gold, currency and crypto prices load automatically. Investment expenses on Home also appear here.'
+            )}
+          </Text>
+        ) : null}
+
+        {/* Varlıklar türe göre kapalı gruplar: yanda toplam değer ve kâr/zarar; açılınca seçilen sıralamayla */}
+        {rows.length > 1 ? (
+          <View style={[s.chips, { marginTop: 4, marginBottom: 4 }]}>
+            <Text style={[s.meta, { alignSelf: 'center' }]}>{L('Sırala:', 'Sort:')}</Text>
+            {SORTS.map((o) => (
+              <TouchableOpacity key={o.k} style={[s.sortChip, sortBy === o.k && s.sortChipOn]} onPress={() => setSortBy(o.k)}>
+                <Text style={[s.sortT, sortBy === o.k && { color: 'white' }]}>{o[lang]}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
+        {KINDS.map((k) => {
+          const list = rows.filter((r) => r.a.kind === k.key).sort(sorter);
+          if (!list.length) return null;
+          const v = list.reduce((n, r) => n + (r.value ?? 0), 0);
+          const kc = list.filter((r) => r.value !== undefined && r.cost !== undefined);
+          const c0 = kc.reduce((n, r) => n + (r.cost ?? 0), 0);
+          const v0 = kc.reduce((n, r) => n + (r.value ?? 0), 0);
+          const isOpen = openKinds.includes(k.key) || new Set(rows.map((r) => r.a.kind)).size === 1;
+          return (
+            <View key={'k-' + k.key}>
+              <TouchableOpacity activeOpacity={0.7} onPress={() => setOpenKinds(isOpen ? openKinds.filter((x) => x !== k.key) : [...openKinds, k.key])} style={[s.item, s.groupHead, { borderLeftColor: k.color }]}>
+                <View style={s.line}>
+                  <Text style={s.title} numberOfLines={1}>
+                    {k[lang]} <Text style={s.meta}>({list.length})</Text>
+                  </Text>
+                  <Text style={s.value}>{money(v, currency)}</Text>
+                  <Text style={[s.meta, { marginLeft: 6 }]}>{isOpen ? '▴' : '▾'}</Text>
+                </View>
+                {c0 > 0 && !isMoney(k.key) ? <Text style={[s.itemGain, { color: v0 < c0 ? RED : GREEN, textAlign: 'right' }]}>{gain(v0, c0)}</Text> : null}
+              </TouchableOpacity>
+              {isOpen ? list.map(assetRow) : null}
+            </View>
+          );
+        })}
+
+        {/* Duran varlıklar: ev, araç (elle tahmini değer); Net durum'a eklenir */}
+        <View style={[s.line, { marginTop: 18 }]}>
+          <Text style={[s.archTitle, { flex: 1 }]}>{L('Duran varlıklar (ev, araç)', 'Property (home, car)')}</Text>
+          <TouchableOpacity onPress={() => setFx({ kind: 'home', name: '', value: '' })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={{ color: '#2563eb', fontWeight: '700' }}>{L('+ Ekle', '+ Add')}</Text>
+          </TouchableOpacity>
+        </View>
+        {data.fixedAssets.length === 0 ? (
+          <Text style={s.meta}>{L('Ev ya da araç varsa tahmini değerini gir; kredin varken Net durum eksi görünmesin.', 'Add your home or car with an estimated value so net worth is right.')}</Text>
+        ) : null}
+        {data.fixedAssets.map((x) => (
+          <TouchableOpacity key={x.id} style={[s.item, { borderLeftColor: '#6d4c41' }]} onPress={() => setFx({ id: x.id, kind: x.kind, name: x.name, value: numText(x.value, lang) })} activeOpacity={0.7}>
+            <View style={s.line}>
+              <Text style={s.title} numberOfLines={1}>{x.kind === 'home' ? '🏠' : x.kind === 'car' ? '🚗' : '📦'} {x.name || FIX_KINDS.find((k) => k.k === x.kind)![lang]}</Text>
+              <Text style={s.value}>{money(x.value, currency)}</Text>
+            </View>
+            <Text style={s.meta}>{L(`Tahmini değer · ${showDate(x.date)}`, `Estimated · ${showDate(x.date)}`)}</Text>
           </TouchableOpacity>
         ))}
 
@@ -887,6 +967,54 @@ export default function Invest() {
       </Modal>
 
       {/* Satış */}
+      <Modal visible={fx !== null} animationType="slide" transparent onRequestClose={() => setFx(null)}>
+        <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={s.sheet}>
+            {fx ? (
+              <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
+                <Text style={s.sheetTitle}>{L('Duran varlık', 'Property')}</Text>
+                <View style={s.chips}>
+                  {FIX_KINDS.map((k) => (
+                    <TouchableOpacity key={k.k} style={[s.chip, fx.kind === k.k && s.chipOn]} onPress={() => setFx({ ...fx, kind: k.k })}>
+                      <Text style={[s.chipText, fx.kind === k.k && s.chipTextOn]}>{k[lang]}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={s.fieldLabel}>{L('Ad (isteğe bağlı)', 'Name (optional)')}</Text>
+                <TextInput style={s.input} value={fx.name} onChangeText={(v) => setFx({ ...fx, name: v })} placeholder={L('ör. Ev, Corolla', 'e.g. Home, Corolla')} placeholderTextColor="#aab3c5" />
+                <Text style={s.fieldLabel}>{L(`Tahmini bugünkü değeri (${currency})`, `Estimated value today (${currency})`)}</Text>
+                <TextInput style={s.input} value={fx.value} onChangeText={(v) => setFx({ ...fx, value: v, err: '' })} keyboardType="decimal-pad" selectTextOnFocus />
+                <Text style={s.note}>{L('Fiyatı kendin güncellersin; otomatik çekilmez. Sigorta, yakıt, bakım giderleri ana ekranda girilir.', 'You update the value yourself.')}</Text>
+                {fx.err ? <Text style={s.err}>{fx.err}</Text> : null}
+                <View style={[s.btnRow, { marginTop: 16 }]}>
+                  {fx.id ? (
+                    <TouchableOpacity
+                      style={[s.btn, { backgroundColor: '#fdecea' }]}
+                      onPress={() => confirmAction({ title: L('Silinsin mi?', 'Delete?'), yes: L('Sil', 'Delete'), no: L('Vazgeç', 'Cancel'), onYes: () => { removeFixedAsset(fx.id!); setFx(null); } })}
+                    >
+                      <Text style={[s.btnText, { color: '#c0392b' }]}>{L('Sil', 'Delete')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setFx(null)}>
+                    <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Vazgeç', 'Cancel')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.btn, { backgroundColor: '#FFD60A' }]}
+                    onPress={() => {
+                      const v = parseNum(fx.value, lang);
+                      if (!(v > 0)) return setFx({ ...fx, err: L('Tahmini değeri yaz', 'Enter the value') });
+                      saveFixedAsset({ id: fx.id, kind: fx.kind, name: fx.name.trim(), value: Math.round(v * 100) / 100, date: today() });
+                      setFx(null);
+                    }}
+                  >
+                    <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kaydet', 'Save')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
       <Modal visible={selling !== null} animationType="slide" transparent onRequestClose={() => setSelling(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.sheet}>
@@ -967,6 +1095,10 @@ export default function Invest() {
 }
 
 const s = StyleSheet.create({
+  sortChip: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, backgroundColor: '#e8ecf6' },
+  sortChipOn: { backgroundColor: '#0B1F4B' },
+  sortT: { color: '#0B1F4B', fontSize: 12, fontWeight: '600' },
+  groupHead: { paddingVertical: 12 },
   screen: { flex: 1, backgroundColor: '#f4f6fb' },
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 16 },

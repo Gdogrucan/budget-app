@@ -48,6 +48,7 @@ export type Tx = {
   paidTs?: number; // 'Öde' ile onaylandığı an (bakiye mutabakatı için)
   recon?: boolean; // mutabakatla girilen kayıt (sonraki farka katılmaz)
   gunGold?: { code: string; qty: number }; // gün altınla dönüyorsa: tür ve adet
+  refundOf?: string; // iade: hangi giderin iadesi (tutar eksi; aynı kalemde gideri azaltır, gelir sayılmaz)
   amount: number;
   date: string;
   by: string;
@@ -65,7 +66,9 @@ export type Rec = {
   by: string;
   pay?: string; // kartla ödenen tekrar (ör. abonelik)
 };
-export type AssetKind = 'cash' | 'deposit' | 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'other';
+export type AssetKind = 'cash' | 'deposit' | 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'bond' | 'bes' | 'other';
+// Duran varlık: ev, araç gibi elle girilen tahmini değer (Net durum = eldekiler − borçlar + duran varlıklar)
+export type FixedAsset = { id: string; kind: 'home' | 'car' | 'other'; name: string; value: number; date: string };
 export type Asset = {
   id: string;
   kind: AssetKind;
@@ -116,7 +119,7 @@ export type LooseDoc = { id: string; kind: DocKind; subject?: 'home' | 'car'; ti
 export type Transfer = { id: string; from: string; amount: number; date: string; ts: number };
 // Bütçe sayfası: bu ayki kart ödemesi seçimi (Tamamı / Asgari / Başka tutar)
 export type CardChoice = { ym: string; mode: 'full' | 'min' | 'other'; amt?: number };
-export type Data = { transfers: Transfer[]; budgetReady: Record<string, 'entered' | 'none'>; cardChoice: Record<string, CardChoice>; cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
+export type Data = { fixedAssets: FixedAsset[]; transfers: Transfer[]; budgetReady: Record<string, 'entered' | 'none'>; cardChoice: Record<string, CardChoice>; cards: Card[]; cardPays: CardPay[]; looseDocs: LooseDoc[]; lang: string; currency: string; me: string; txs: Tx[]; recs: Rec[]; assets: Asset[]; sold: Sold[]; debts: Debt[]; recon?: { ts: number; total: number }; plan: Plan; chart: ChartKind; autoPlan: boolean | null; suggestOn: boolean; planMode: PlanMode; planAmt: Plan }; // planMode 'amt': kalemlere yüzde yerine sabit tutar (planAmt)
 export type PlanMode = 'pct' | 'amt';
 // Kişiler arası alacak / verecek: TL ya da altın (gram, çeyrek...) cinsinden; altında değer güncel fiyattan
 export type Debt = { id: string; person: string; dir: 'owe' | 'owed'; unit: string; qty: number; note: string; date: string; by: string; due?: string }; // due: ödeme günü (o gün Ödenecek'te görünür) // autoPlan null: kullanıcı henüz seçmedi
@@ -165,6 +168,8 @@ type Ctx = {
   setRecon: (r: { ts: number; total: number }) => void;
   addTransfer: (t: Omit<Transfer, 'id' | 'ts'>) => void;
   removeTransfer: (id: string) => void;
+  saveFixedAsset: (x: Omit<FixedAsset, 'id'> & { id?: string }) => void;
+  removeFixedAsset: (id: string) => void;
   // Bütçe sayfası: bu ayın kart/ödeme girişleri tamam ('entered') ya da 'Bu ay ek ödemem yok' ('none')
   setBudgetReady: (ym: string, v: 'entered' | 'none' | null) => void;
   setCardChoice: (cardId: string, c: CardChoice | null) => void;
@@ -224,6 +229,7 @@ function normalize(d: any): Data {
     cards: d.cards ?? [],
     cardPays: d.cardPays ?? [],
     transfers: Array.isArray(d.transfers) ? d.transfers : [],
+    fixedAssets: Array.isArray(d.fixedAssets) ? d.fixedAssets : [],
     budgetReady: d.budgetReady && typeof d.budgetReady === 'object' ? d.budgetReady : {},
     cardChoice: d.cardChoice && typeof d.cardChoice === 'object' ? d.cardChoice : {},
     plan: cleanPlan(d.plan),
@@ -430,6 +436,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     cards: [],
     cardPays: [],
     transfers: [],
+    fixedAssets: [],
     budgetReady: {},
     cardChoice: {},
     plan: { ...DEFAULT_PLAN },
@@ -635,6 +642,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setRecon: (r) => setData((d) => ({ ...d, recon: r })),
     addTransfer: (t) => setData((d) => ({ ...d, transfers: [...d.transfers, { ...t, id: newId(), ts: Date.now() }] })),
     removeTransfer: (id) => setData((d) => ({ ...d, transfers: d.transfers.filter((x) => x.id !== id) })),
+    saveFixedAsset: (x) =>
+      setData((d) => ({
+        ...d,
+        fixedAssets: x.id && d.fixedAssets.some((y) => y.id === x.id) ? d.fixedAssets.map((y) => (y.id === x.id ? { ...y, ...x, id: y.id } : y)) : [...d.fixedAssets, { ...x, id: newId() }],
+      })),
+    removeFixedAsset: (id) => setData((d) => ({ ...d, fixedAssets: d.fixedAssets.filter((x) => x.id !== id) })),
     setBudgetReady: (ym, v) =>
       setData((d) => {
         const r = { ...d.budgetReady };

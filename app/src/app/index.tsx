@@ -11,7 +11,7 @@ import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction, notify } from '../confirm';
 import { REMINDERS, remindOnce, syncReminders } from '../reminders';
-import { INCOME_CATS, GROUPS, SUBS_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, EXTRA_INCOME_CATS, OPENING_CAT, catLabel, catColor, groupOf } from '../categories';
+import { INCOME_CATS, GROUPS, SUBS_PRESETS, SIDE_PRESETS, FIXED_CATS, LOAN_CATS, FINANCE_PRESETS, EXTRA_INCOME_CATS, OPENING_CAT, catLabel, catColor, groupOf } from '../categories';
 import { SuggestPanel, computeSuggestion, planLines, amtOf } from '../Suggest';
 import { AnalysisView } from '../Analysis';
 import type { PlanLine } from '../Suggest';
@@ -24,10 +24,11 @@ import { updateWidget } from '../widget/update';
 import type { VoiceResult } from '../voice';
 import { Onboarding, AddToHomeBanner, BackupBanner, MonthSummaryModal, useAutoSummary } from '../FirstRun';
 import { KINDS, choices, isLive, isMoney } from '../assets';
-import { cardStat, cardInterest, cashOnHand } from '../cards';
+import { cardStat, cardInterest, cashOnHand, approxInterest } from '../cards';
 import { monthBudget, spendBase } from '../budget';
 import { cardLabel, loanName, LOAN_KINDS } from '../names';
 import PayChips from '../PayChips';
+import { showToast } from '../toast';
 import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
 import type { AssetKind, Asset, Tx } from '../store';
@@ -84,7 +85,9 @@ export default function Home() {
   const [subsOther, setSubsOther] = useState(false); // listede olmayan abonelik: elle yaz
   const [paidNow, setPaidNow] = useState(true); // geçmiş tarihli gider: ödendi mi? (hayırsa gecikmiş ödenecek olur)
   const [repayTouched, setRepayTouched] = useState(false); // kredi: toplam geri ödeme elle değiştirildi mi
-  const [toast, setToast] = useState(''); // kayıttan sonra kısa bildirim
+  // Kayıttan sonra kısa bildirim: ortak alt şerit (src/toast.tsx)
+  const setToast = (m: string) => { if (m) showToast(m); };
+  const [refundAmt, setRefundAmt] = useState<string | null>(null); // iade: açıkken tutar
   const [flash, setFlash] = useState<{ id: string; cat: string; type: string } | null>(null); // yeni kaydın grubu açık gelsin
 
   // Zaten ekli abonelikler (tekrar girilemesin): her ay tekrarlananlar + bu ayın tek seferlikleri; düzenlenen kayıt hariç
@@ -225,12 +228,27 @@ export default function Home() {
   useEffect(() => {
     if (hidePrev && off === -1) setOff(0);
   }, [hidePrev, off]);
-  const tabs = [
-    // Ay adları (Kasım / Aralık / Ocak). İngilizcede kısaltma: uzun adlar dar ekranda Analiz düğmesini taşırıyordu
-    ...(hidePrev ? [] : [{ off: -1, label: lang === 'tr' ? monthName(monthAdd(cur, -1)) : monthName(monthAdd(cur, -1)).slice(0, 3) }]),
-    { off: 0, label: lang === 'tr' ? monthName(cur) : monthName(cur).slice(0, 3) },
-    { off: 1, label: lang === 'tr' ? monthName(monthAdd(cur, 1)) : monthName(monthAdd(cur, 1)).slice(0, 3) },
-  ];
+  // Ay sekmeleri: önceki / bu / sonraki ay; sağa kaydırınca ileri aylar en uzun taksit / kredi bitişine kadar
+  const lastYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) > m ? x.date.slice(0, 7) : m), cur);
+  const maxOff = (() => {
+    const [y1, m1] = cur.split('-').map(Number);
+    const [y2, m2] = lastYm.split('-').map(Number);
+    return Math.min(120, Math.max(1, (y2 - y1) * 12 + (m2 - m1)));
+  })();
+  const tabs = Array.from({ length: maxOff + 2 }, (_, i) => i - 1)
+    .filter((o) => !(hidePrev && o === -1))
+    .map((o) => {
+      const ym = monthAdd(cur, o);
+      const nm = lang === 'tr' ? monthName(ym) : monthName(ym).slice(0, 3);
+      // Başka yıldaki aylarda yıl da yazılır (Ocak 2028)
+      return { off: o, label: ym.slice(0, 4) !== cur.slice(0, 4) && o > 1 ? `${nm} ’${ym.slice(2, 4)}` : nm };
+    });
+  const offOf = (ym: string) => {
+    const [y1, m1] = cur.split('-').map(Number);
+    const [y2, m2] = ym.split('-').map(Number);
+    const k = (y2 - y1) * 12 + (m2 - m1);
+    return k >= -1 && k <= maxOff + 1 ? k : undefined;
+  };
 
   // Gider: önce ana kalem (Sabit, Yaşam, Keyif, Yatırım, Diğer), sonra altında tür
   const mainGroup = modal === 'expense' && cat ? GROUPS.find((g) => g.key === groupOf(cat)) : undefined;
@@ -245,15 +263,32 @@ export default function Home() {
     if (prev || first) setPay((prev || first)!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal, cat]);
-  // Gider: hesap seçilmemişse maaşın yattığı hesap öneri olarak seçili gelir (son maaş gelirinin hesabı); kullanıcı değiştirebilir
+  // Favori ödeme yolu (15 Ara kararı): günlük harcamada en çok kullanılan kredi kartı (kayıt sayısına göre) seçili gelir;
+  // sabit ödeme, havale/para gönderme ve kirada maaşın yattığı hesap. Kullanıcı seçimi değiştirdiyse dokunulmaz.
+  const [payTouched, setPayTouched] = useState(false);
+  const debit0 = (id?: string) => !!id && data.cards.some((c) => c.id === id && c.kind === 'debit');
+  const salaryAcc =
+    data.txs.filter((x) => x.type === 'income' && x.cat === 'salary' && debit0(x.pay)).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.pay ||
+    data.recs.find((r) => r.type === 'income' && r.cat === 'salary' && debit0(r.pay))?.pay ||
+    // Maaş hesabı bilinmiyorsa en çok kullanılan banka hesabı
+    Object.entries(data.txs.reduce<Record<string, number>>((m, x) => (debit0(x.pay) ? { ...m, [x.pay!]: (m[x.pay!] ?? 0) + 1 } : m), {})).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+    '';
+  const favCard = (() => {
+    const count: Record<string, number> = {};
+    for (const x of data.txs) {
+      if (x.type !== 'expense' || !x.pay || x.inst || x.rid || x.fromPlan || groupOf(x.cat) === 'fixed') continue;
+      if (!data.cards.some((c) => c.id === x.pay && c.kind === 'credit')) continue;
+      count[x.pay] = (count[x.pay] ?? 0) + 1;
+    }
+    return Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  })();
+  const isRoutineCat = (c: string) => !c || !(groupOf(c) === 'fixed' || c === 'send');
+  const favPay = modal === 'expense' && isRoutineCat(cat) && favCard ? favCard : salaryAcc;
   useEffect(() => {
-    if (modal !== 'expense' || edit || pay || loanMode) return;
-    const debit = (id?: string) => !!id && data.cards.some((c) => c.id === id && c.kind === 'debit');
-    const lastSalary = data.txs.filter((x) => x.type === 'income' && x.cat === 'salary' && debit(x.pay)).sort((a, b) => (a.date < b.date ? 1 : -1))[0]?.pay;
-    const recSalary = data.recs.find((r) => r.type === 'income' && r.cat === 'salary' && debit(r.pay))?.pay;
-    if (lastSalary || recSalary) setPay((lastSalary || recSalary)!);
+    if (modal !== 'expense' || edit || loanMode || payTouched || invMode) return;
+    if (favPay && favPay !== pay) setPay(favPay);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modal]);
+  }, [modal, cat]);
   const recentTags: string[] = [];
   if (modal && cat) {
     for (const x of data.txs) {
@@ -284,13 +319,31 @@ export default function Home() {
   const dedicated = loanMode && backTo !== '';
 
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
-  const params = useLocalSearchParams<{ add?: string }>();
+  const params = useLocalSearchParams<{ add?: string; amt?: string }>();
   useEffect(() => {
     if (!loaded || !params.add) return;
     // Widget'tan: sesle ekle ya da hızlı gider (ana sayfada kalır)
     if (params.add === 'voice' || params.add === 'quick') {
       if (params.add === 'voice') setVoiceKey((k) => k + 1);
       else openNew('expense');
+      router.setParams({ add: '' });
+      return;
+    }
+    // Cüzdan > Para gönder: havale / EFT gideri (kime, açıklama), maaş hesabından; kapanınca Cüzdan'a döner
+    if (params.add === 'send') {
+      openNew('expense');
+      setCat('send');
+      setBackTo('/cards');
+      router.setParams({ add: '' });
+      return;
+    }
+    // Bütçe sayfası 'Birikime aktar': Yatırım > Birikim, tutar bu ayın artı Kalan'ı
+    if (params.add === 'save') {
+      openNew('expense');
+      setCat('save');
+      const a = Number((params as { amt?: string }).amt);
+      if (a > 0) setAmount(numText(Math.round(a * 100) / 100, lang));
+      setBackTo('/budget');
       router.setParams({ add: '' });
       return;
     }
@@ -367,7 +420,10 @@ export default function Home() {
     setDate(off === 0 ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` : occurrenceOf(target, Number(today().slice(8, 10))));
     if (r.amount) setAmount(numText(r.amount, lang));
     if (r.cat) setCat(r.cat);
-    if (r.pay !== null && (r.pay === '' || data.cards.some((c) => c.id === r.pay))) setPay(r.pay);
+    if (r.pay !== null && (r.pay === '' || data.cards.some((c) => c.id === r.pay))) {
+      setPay(r.pay);
+      setPayTouched(true);
+    }
     if (r.note && (!r.cat || r.cat === 'other')) setTag(r.note.charAt(0).toLocaleUpperCase('tr-TR') + r.note.slice(1));
     setModal(r.type);
   }
@@ -421,6 +477,8 @@ export default function Home() {
     setInstText('');
     setPaidNow(true);
     setRepayTouched(false);
+    setPayTouched(false);
+    setRefundAmt(null);
   }
 
   // Vazgeçince kaydedilmemiş yeni fotoğraf telefonda kalmasın
@@ -487,9 +545,11 @@ export default function Home() {
     setErr('');
     if (!modal) return;
     // Başlangıç bakiyesi eksi ya da sıfır olabilir ("-77.639,74" gibi; binlik ayraçlı eksi de okunur)
-    const neg = cat === OPENING_CAT && amount.trim().startsWith('-');
-    const n = neg ? -parseNum(amount.trim().slice(1), lang) : parseNum(amount, lang);
-    if (!isFinite(n) || (n <= 0 && cat !== OPENING_CAT)) {
+    const isRefund = !!edit?.refundOf; // iade kaydı eksi tutarla durur
+    const neg = (cat === OPENING_CAT || isRefund) && amount.trim().startsWith('-');
+    const n0 = neg ? -parseNum(amount.trim().slice(1), lang) : parseNum(amount, lang);
+    const n = isRefund ? -Math.abs(n0) : n0;
+    if (!isFinite(n) || (n <= 0 && cat !== OPENING_CAT && !isRefund) || (isRefund && n === 0)) {
       setErr(L('Geçerli bir tutar yaz', 'Enter a valid amount'));
       return;
     }
@@ -596,7 +656,7 @@ export default function Home() {
           );
         }
         track('entry_added', { type: 'loan' });
-        const k0 = [-1, 0, 1].find((i) => monthAdd(cur, i) === date.slice(0, 7));
+        const k0 = offOf(date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
         return;
@@ -625,7 +685,7 @@ export default function Home() {
       }
       if (!edit) track('entry_added', { type: modal });
       const ym = date.slice(0, 7);
-      const k = [-1, 0, 1].find((i) => monthAdd(cur, i) === ym);
+      const k = offOf(ym);
       if (k !== undefined && !(k === -1 && hidePrev && !data.txs.some((x) => x.date.startsWith(ym)))) setOff(k);
       // Kısa bildirim: hangi kaleme ve (başka aysa) hangi aya yazıldı; kalemin grup kutusu açık gelir
       if (!edit) {
@@ -780,6 +840,31 @@ export default function Home() {
     else removeTx(item.id);
   }
 
+  // İade (15 Ara kuralı): girildiği gün, aynı kalemde eksi gider olarak yazılır; gelir sayılmaz.
+  // Karta iadeyse o an açık olan ekstreden düşer (aynı kart), hesaba iadeyse bakiyeye eklenir.
+  // Taksitli alışverişte kalan taksitler silinir, ödenmiş/çekilmiş taksitler eksi olarak döner.
+  const canRefund = (x: Item | null) => !!x && x.type === 'expense' && !x.virtual && !x.fromPlan && !x.refundOf && x.amount > 0 && !x.cardDue && x.cat !== 'card_old' && !LOAN_CATS.includes(x.cat ?? '') && !x.assetId && x.cat !== OPENING_CAT;
+  function saveRefund(x: Item) {
+    const t = today();
+    const base = { type: 'expense' as const, title: x.title, cat: x.cat, pay: x.pay, refundOf: x.id, date: t, paid: true };
+    const nm = x.tag || catLabel(x.cat ?? '', lang);
+    if (x.inst) {
+      const grp = data.txs.filter((y) => y.inst?.g === x.inst!.g);
+      const past = grp.filter((y) => y.date <= t);
+      for (const y of grp.filter((y) => y.date > t)) removeTx(y.id);
+      const back = Math.round(past.reduce((n, y) => n + y.amount, 0) * 100) / 100;
+      if (back > 0) addTx({ ...base, tag: `${nm} · ${L('iade', 'refund')}`, amount: -back });
+      setToast(L(`↩ İade kaydedildi · kalan taksitler iptal`, '↩ Refund saved · remaining installments cancelled'));
+    } else {
+      const v = parseNum(refundAmt ?? '', lang);
+      if (!(v > 0) || v > x.amount + 0.005) return setErr(L(`İade tutarı 0 ile ${num(x.amount)} arasında olmalı`, `Refund must be between 0 and ${num(x.amount)}`));
+      addTx({ ...base, tag: `${nm} · ${L('iade', 'refund')}`, amount: -Math.round(v * 100) / 100 });
+      setToast(L(`↩ ${num(v)} iade kaydedildi`, `↩ ${num(v)} refund saved`));
+    }
+    setTimeout(() => setToast(''), 3500);
+    close();
+  }
+
   // Onay sorarak silme (taksit ve yatırım giderinde remove kendi sorusunu sorar)
   function askRemove(item: Item) {
     if (item.inst || item.assetId || item.virtual || item.fromPlan || (item.rid && data.recs.some((r) => r.id === item.rid))) return void remove(item);
@@ -802,8 +887,59 @@ export default function Home() {
 
   function catSubs(cat?: string) {
     return expItems
-      .filter((x) => !x.fromPlan && (x.cat === cat || groupOf(x.cat) === cat))
+      .filter((x) => !x.fromPlan && !x.cardDue && (x.cat === cat || (groupOf(x.cat) === cat && x.cat !== 'card_old' && (cat !== 'fixed' || x.cat !== 'subs'))))
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
+
+  // Ödendi kutusu (Lyn notu): bütçesi olmayan ana kalem her ay aynı tek kutu. Solda harcanan ve gelirin yüzdesi,
+  // sağda son 3 kayıt + 'Tümü ›'. İleri tarihli / ödenecek kayıtlar soluk ve 'planlandı'; ekstresi kesilmemiş kart harcaması 💳
+  function groupBox(g: (typeof GROUPS)[number]) {
+    const all = catSubs(g.key);
+    if (!all.length) return null;
+    const done = all.filter((x) => !isPending(x));
+    const spent = done.reduce((n, x) => n + x.amount, 0);
+    const planned = all.filter(isPending).reduce((n, x) => n + x.amount, 0);
+    const pct = income > 0 ? (spent / income) * 100 : 0;
+    const subs = all.slice(0, 3);
+    return (
+      <View key={'gb-' + g.key} style={[s.cItem, { borderLeftColor: g.color }]}>
+        <View style={s.cHead}>
+          <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
+        </View>
+        <View style={s.split}>
+          <TouchableOpacity style={s.splitL} onPress={() => setListCat(g.key)} activeOpacity={0.7}>
+            <Text style={s.splitLbl}>{L('Harcanan', 'Spent')}</Text>
+            <Text style={s.splitNum}>{num(spent)}</Text>
+            {pct > 0 ? <Text style={[s.splitLbl, { marginTop: 4 }]}>{L(`gelirin ${fmtPct(pct < 1 ? '<1' : String(Math.round(pct)))}`, `${fmtPct(pct < 1 ? '<1' : String(Math.round(pct)))} of income`)}</Text> : null}
+            {planned > 0 ? <Text style={[s.splitLbl, { marginTop: 4, color: '#8a94ad' }]}>{L(`+ ${num(planned)} planlandı`, `+ ${num(planned)} planned`)}</Text> : null}
+          </TouchableOpacity>
+          <View style={s.splitR}>
+            <Text style={s.splitLbl}>{L('Son kayıtlar', 'Latest')}</Text>
+            {subs.map((x) => (
+              <TouchableOpacity key={x.id} onPress={() => openEdit(x)} activeOpacity={0.6} style={[s.subRow, isPending(x) && s.planned]}>
+                <View style={s.subLine}>
+                  <Text style={s.subDate}>
+                    {x.virtual ? '🔁' : ''}
+                    {x.date.slice(8)}.{x.date.slice(5, 7)}
+                    {x.cutOn && x.cutOn > tdy ? ' 💳' : ''}
+                  </Text>
+                  <Text style={s.subAmt}>{num(x.amount)}</Text>
+                </View>
+                <Text style={s.subTag} numberOfLines={1}>
+                  {[isPending(x) ? L('planlandı', 'planned') : '', x.cat !== g.key ? catLabel(x.cat, lang) : '', LOAN_CATS.includes(x.cat ?? '') && x.tag ? loanName(x.tag, lang) : x.tag, x.inst ? `${x.inst.i}/${x.inst.n}` : ''].filter(Boolean).join(' · ')}
+                  {x.photo ? ' 📎' : ''}
+                </Text>
+              </TouchableOpacity>
+            ))}
+            {all.length > 3 ? (
+              <TouchableOpacity onPress={() => setListCat(g.key)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                <Text style={s.seeAll} numberOfLines={1}>{L(`Tümü (${all.length}) ›`, `All (${all.length}) ›`)}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    );
   }
 
   // Onaylanmış öneri kartı: solda öneri ve kalan, sağda o kalemde gerçekleşen harcamalar (tarih, tutar, etiket)
@@ -839,20 +975,21 @@ export default function Home() {
             <Text style={s.splitLbl}>{L('Gerçekleşen', 'Actual')}</Text>
             {subs.length === 0 ? <Text style={s.subNone}>—</Text> : null}
             {subs.map((x) => (
-              <TouchableOpacity key={x.id} onPress={() => openEdit(x)} activeOpacity={0.6} style={s.subRow}>
+              <TouchableOpacity key={x.id} onPress={() => openEdit(x)} activeOpacity={0.6} style={[s.subRow, isPending(x) && s.planned]}>
                 <View style={s.subLine}>
                   <Text style={s.subDate}>
                     {x.virtual ? '🔁' : ''}
                     {x.date.slice(8)}.{x.date.slice(5, 7)}
+                    {x.cutOn && x.cutOn > tdy ? ' 💳' : ''}
                   </Text>
                   <Text style={s.subAmt}>{num(x.amount)}</Text>
                   <TouchableOpacity onPress={() => remove(x)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                     <Text style={s.subX}>×</Text>
                   </TouchableOpacity>
                 </View>
-                {x.tag || x.photo || x.cat !== item.cat ? (
+                {x.tag || x.photo || x.cat !== item.cat || isPending(x) ? (
                   <Text style={s.subTag} numberOfLines={1}>
-                    {[x.cat !== item.cat ? catLabel(x.cat, lang) : '', x.tag].filter(Boolean).join(' · ')}
+                    {[isPending(x) ? L('planlandı', 'planned') : '', x.cat !== item.cat ? catLabel(x.cat, lang) : '', x.tag].filter(Boolean).join(' · ')}
                     {x.photo ? ' 📎' : ''}
                   </Text>
                 ) : null}
@@ -1319,17 +1456,24 @@ export default function Home() {
         <Text style={s.h1} numberOfLines={1}>
           {data.me.trim() ? L(`Merhaba, ${data.me.trim()}`, `Hi, ${data.me.trim()}`) : L('Aile Bütçem', 'Family Budget')}
         </Text>
-        <View style={[s.row, { marginBottom: 12 }]}>
-          {tabs.map((x) => (
-            <TouchableOpacity key={x.off} style={[s.tab, off === x.off && s.tabOn]} onPress={() => setOff(x.off)}>
-              <Text style={[s.tabText, off === x.off && s.tabTextOn]}>{x.label}</Text>
-            </TouchableOpacity>
-          ))}
+        <View style={[s.row, { marginBottom: off === 0 ? 12 : 6, alignItems: 'center' }]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+            {tabs.map((x) => (
+              <TouchableOpacity key={x.off} style={[s.tab, { flexShrink: 0, flexGrow: 0 }, off === x.off && s.tabOn]} onPress={() => setOff(x.off)}>
+                <Text style={[s.tabText, off === x.off && s.tabTextOn]} numberOfLines={1}>{x.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
           <TouchableOpacity style={s.analysisBtn} onPress={() => setShowAnalysis(true)}>
             <Text style={s.analysisText}>📊 {L('Analiz', 'Analysis')}</Text>
           </TouchableOpacity>
         </View>
 
+        {off !== 0 ? (
+          <TouchableOpacity onPress={() => setOff(0)} style={{ alignSelf: 'flex-start', marginBottom: 10 }} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+            <Text style={{ color: '#2563eb', fontWeight: '700', fontSize: 13 }}>↩ {L('Bu aya dön', 'Back to this month')}</Text>
+          </TouchableOpacity>
+        ) : null}
         <AddToHomeBanner lang={lang} />
         <BackupBanner lang={lang} />
         {off === -1 && items.some((x) => !x.fromPlan) ? (
@@ -1463,31 +1607,13 @@ export default function Home() {
               </>
             ) : null}
             {latePaid.map(card)}
-            {/* Ödendi: önce bütçe kartları ve kart ödemeleri, sonra ana kalemlere göre kapalı gruplar (dokununca açılır) */}
-            {paidExpCards.filter((x) => x.fromPlan || x.id === 'group-cardpay').map(card)}
+            {/* Ödendi: her ana kalem her ay aynı tek kutu (bütçesi varsa bütçe kutusu), sonra abonelikler ve kart ödemeleri */}
             {GROUPS.map((g) => {
-              const list = paidExpCards.filter((x) => !x.fromPlan && x.id !== 'group-cardpay' && groupOf(x.cat) === g.key);
-              // Kartla harcanıp ekstresi kesilmemişler de kendi kaleminde görünür (toplama ekstre kesilince girer)
-              const onCard: Item[] = [];
-              if (!list.length && !onCard.length) return null;
-              const total = list.reduce((n, x) => n + (x.id === 'group-subs' ? subsItems.filter((y) => !isPending(y)).reduce((m, y) => m + y.amount, 0) : x.amount), 0);
-              const open = paidOpen.includes(g.key);
-              return (
-                <View key={'pg-' + g.key}>
-                  <TouchableOpacity activeOpacity={0.7} onPress={() => setPaidOpen(open ? paidOpen.filter((k) => k !== g.key) : [...paidOpen, g.key])} style={[s.cItem, { borderLeftColor: g.color }]}>
-                    <View style={s.cLine}>
-                      <Text style={s.cTitle} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
-                      <Text style={[s.cAmt, { color: PAID_GREY }]} numberOfLines={1}>{list.length ? `✓ ${moneyShort(total, data.currency)}` : `💳 ${moneyShort(onCard.reduce((n, x) => n + x.amount, 0), data.currency)}`}</Text>
-                    </View>
-                    <Text style={s.cMeta}>
-                      {L(`${list.length + onCard.length} kayıt`, `${list.length + onCard.length} entries`)}
-                      {onCard.length ? L(` · 💳 ${num(onCard.reduce((n, x) => n + x.amount, 0))} ekstreye gidecek`, ` · 💳 ${num(onCard.reduce((n, x) => n + x.amount, 0))} to statement`) : ''} {open ? '▴' : '▾'}
-                    </Text>
-                  </TouchableOpacity>
-                  {open ? [...grouped(list).map(card), ...onCard.map(card)] : null}
-                </View>
-              );
+              const plan = paidExpCards.find((x) => x.fromPlan && x.cat === g.key);
+              return plan ? planCard(plan) : groupBox(g);
             })}
+            {paidExpCards.filter((x) => x.id === 'group-subs').map(card)}
+            {paidExpCards.filter((x) => x.id === 'group-cardpay').map(card)}
           </View>
         </View>
       </ScrollView>
@@ -1623,6 +1749,18 @@ export default function Home() {
                     <Text style={s.fieldLabel}>{L('Ödediğin tutar (kısmi olabilir)', 'Amount paid (can be partial)')}</Text>
                     <TextInput style={s.input} value={payAmt} onChangeText={setPayAmt} keyboardType="decimal-pad" selectTextOnFocus />
                     <Text style={s.note}>{L('Kalanı ödenecekte kalır; istersen sonra ertelersin.', 'The rest stays due; you can defer it later.')}</Text>
+                    {(() => {
+                      // Faiz ayrı gider yazılmaz (ekstreyle çift sayılır); eksik ödemede sadece uyarı
+                      const v = parseNum(payAmt, lang);
+                      const c = data.cards.find((k) => k.id === payItem.cardDue);
+                      if (!c || !(v >= 0) || v >= payItem.amount - 0.005) return null;
+                      const fi = approxInterest(data, c, payItem.amount, v);
+                      return fi >= 1 ? (
+                        <Text style={[s.note, { color: '#b7791f', fontWeight: '700' }]}>
+                          {L(`⚠ Tamamı ödenmezse sonraki ekstre tahmini ${money(fi, data.currency)} faiz içerebilir, ekstreni kontrol et.`, `⚠ If not paid in full, the next statement may include about ${money(fi, data.currency)} interest. Check it.`)}
+                        </Text>
+                      ) : null;
+                    })()}
                   </>
                 ) : null}
                 {/* Gelirde de sorulur: 'Geldi' deyince para seçilen hesabın bakiyesine girsin (alacak tahsili vb.) */}
@@ -2058,16 +2196,17 @@ export default function Home() {
               ) : null}
               {loanMode || (cat === 'subs' && !subsOther && !(tag && !SUBS_PRESETS.includes(tag))) ? null : (
               <>
-              <Text style={s.fieldLabel}>{cat === 'subs' ? L('Servisin adı', 'Service name') : L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
+              <Text style={s.fieldLabel}>{cat === 'subs' ? L('Servisin adı', 'Service name') : cat === 'send' ? L('Kime / açıklama', 'Recipient / note') : L('Etiket (isteğe bağlı)', 'Tag (optional)')}</Text>
               <TextInput placeholderTextColor="#aab3c5"
                 style={s.input}
-                placeholder={modal === 'income' ? L('İstersen yaz: şirket ya da kişi adı', 'Optional: employer or person') : L('İstersen yaz: mağaza, yer ya da kişi', 'Optional: store, place or person')}
+                placeholder={modal === 'income' ? L('İstersen yaz: şirket ya da kişi adı', 'Optional: employer or person') : cat === 'send' ? L('Kime, ne için (ör. Lyn · market parası)', 'To whom, what for') : L('İstersen yaz: mağaza, yer ya da kişi', 'Optional: store, place or person')}
                 value={tag}
                 onChangeText={setTag}
               />
-              {recentTags.length > 0 && cat !== 'subs' && (
+              {(recentTags.length > 0 || (modal === 'income' && cat === 'side')) && cat !== 'subs' && (
                 <View style={[s.chips, { marginTop: 8 }]}>
-                  {recentTags.map((x) => (
+                  {/* Ek gelirde hazır etiketler: Prim, Bonus, İkramiye... (önce son kullanılanlar) */}
+                  {[...recentTags, ...(modal === 'income' && cat === 'side' ? SIDE_PRESETS[lang].filter((x) => !recentTags.includes(x)) : [])].map((x) => (
                     <TouchableOpacity key={x} style={[s.chip, tag === x && s.chipOn]} onPress={() => setTag(x)}>
                       <Text style={[s.chipText, tag === x && s.chipTextOn]}>{x}</Text>
                     </TouchableOpacity>
@@ -2093,7 +2232,8 @@ export default function Home() {
                     onChange={setDate}
                     lang={lang}
                     extra={
-                      loanMode ? null : (
+                      // Başka ay sekmesinde Dün/Bugün kısayolu yok: tarih o ayın içinden seçilir
+                      loanMode || off !== 0 ? null : (
                         <>
                           <TouchableOpacity style={[s.chip, date === ago(1) && s.chipOn]} onPress={() => setDate(ago(1))}>
                             <Text style={[s.chipText, date === ago(1) && s.chipTextOn]}>{L('Dün', 'Yest.')}</Text>
@@ -2152,8 +2292,10 @@ export default function Home() {
                         all={data.cards}
                         value={pay}
                         lang={lang}
+                        first={modal === 'expense' ? favPay : undefined}
                         onPick={(id) => {
                           setPay(id);
+                          setPayTouched(true);
                           setInst(1);
                         }}
                       />
@@ -2270,6 +2412,32 @@ export default function Home() {
                   <Text style={s.stopText}>{L('Tekrarı durdur', 'Stop repeating')}</Text>
                 </TouchableOpacity>
               ) : null}
+              {canRefund(edit) ? (
+                refundAmt === null ? (
+                  <TouchableOpacity style={[s.stopBtn, { borderColor: '#2563eb' }]} onPress={() => setRefundAmt(numText(edit!.amount, lang))}>
+                    <Text style={[s.stopText, { color: '#2563eb' }]}>↩ {L('İade aldım', 'I got a refund')}</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={[s.recBox, { marginTop: 14 }]}>
+                    <Text style={s.recBoxT}>
+                      {edit!.inst
+                        ? L(`Taksitli alışveriş iadesi: kalan taksitler silinir, bugüne kadar çekilen ${num(data.txs.filter((y) => y.inst?.g === edit!.inst!.g && y.date <= today()).reduce((n, y) => n + y.amount, 0))} eksi olarak geri yazılır.`, 'Installment refund: remaining installments are removed, charged ones come back as a minus entry.')
+                        : L('İade bugünün tarihiyle bu kalemde eksi olarak yazılır (gelir sayılmaz). Kartla ödendiyse açık ekstreden, hesaptan ödendiyse bakiyeye döner.', 'The refund is written today as a minus in this category (not income).')}
+                    </Text>
+                    {!edit!.inst ? (
+                      <TextInput style={s.input} value={refundAmt} onChangeText={setRefundAmt} keyboardType="decimal-pad" selectTextOnFocus />
+                    ) : null}
+                    <View style={[s.row, { marginTop: 10 }]}>
+                      <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6' }]} onPress={() => setRefundAmt(null)}>
+                        <Text style={[s.btnText, { color: '#0B1F4B' }]}>{t('form.cancel')}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={[s.btn, { backgroundColor: '#2563eb' }]} onPress={() => saveRefund(edit!)}>
+                        <Text style={[s.btnText, { color: 'white' }]}>{L('İadeyi kaydet', 'Save refund')}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )
+              ) : null}
               {edit && !edit.virtual && !editRec ? (
                 <TouchableOpacity
                   style={s.stopBtn}
@@ -2308,7 +2476,7 @@ export default function Home() {
                 ? catSubs(listCat).map((x) => (
                     <TouchableOpacity
                       key={x.id}
-                      style={s.listRow}
+                      style={[s.listRow, isPending(x) && s.planned]}
                       onPress={() => {
                         setListCat(null);
                         openEdit(x);
@@ -2319,7 +2487,9 @@ export default function Home() {
                         {x.date.split('-').reverse().join('.')}
                       </Text>
                       <Text style={s.listTag} numberOfLines={1}>
-                        {x.tag}
+                        {isPending(x) ? L('planlandı · ', 'planned · ') : ''}
+                        {x.cutOn && x.cutOn > tdy ? '💳 ' : ''}
+                        {x.tag || (x.cat !== listCat ? catLabel(x.cat, lang) : '')}
                         {x.photo ? ' 📎' : ''}
                       </Text>
                       <Text style={s.listAmt}>{money(x.amount, data.currency)}</Text>
@@ -2347,11 +2517,7 @@ export default function Home() {
           <Text style={s.viewerClose}>{L('Kapatmak için dokun', 'Tap to close')}</Text>
         </TouchableOpacity>
       </Modal>
-      {toast ? (
-        <View style={s.toast} pointerEvents="none">
-          <Text style={s.toastT}>{toast}</Text>
-        </View>
-      ) : null}
+
       <Onboarding />
       <MonthSummaryModal ym={sumYm ?? autoSum} onClose={() => (sumYm ? setSumYm(null) : closeAutoSum())} />
       {/* Sesli giriş: ekranın altında ortada, alt menünün hemen üstünde */}
@@ -2489,6 +2655,7 @@ const s = StyleSheet.create({
   monthNote: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, backgroundColor: '#fff8db', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
   monthNoteT: { flex: 1, fontSize: 13, color: '#7a5b00', fontWeight: '600' },
   monthNoteL: { fontSize: 13, color: '#0B1F4B', fontWeight: '800', textDecorationLine: 'underline' },
+  planned: { opacity: 0.45 },
   toast: { position: 'absolute', left: 16, right: 16, bottom: 16, backgroundColor: '#0B1F4B', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, elevation: 4 },
   toastT: { color: 'white', fontWeight: '700', fontSize: 14 },
   flashRow: { backgroundColor: '#fff3b0', borderRadius: 4 },

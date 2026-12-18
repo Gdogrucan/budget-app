@@ -19,6 +19,7 @@ import type { Prices } from '../prices';
 import type { Debt } from '../store';
 import { catLabel, LOAN_CATS } from '../categories';
 import { confirmAction, notify } from '../confirm';
+import { showToast } from '../toast';
 
 // Kartlar: kredi kartları (limit, ekstre, son ödeme) ve banka kartları (bakiye).
 // Kartla yapılan harcama gider sayılır; ekstre ödemesi gider değil, borç kapatmadır.
@@ -227,6 +228,7 @@ export default function Cards() {
     const st = cardStat(data, open);
     if (action === 'pay') {
       addCardPay({ cardId: open.id, amount: n, date: today(), from: from || undefined });
+      showToast(L(`${money(n, cur)} kart ödemesi kaydedildi`, `${money(n, cur)} card payment saved`));
     } else if (action === 'diff') {
       // Ekstrede olup uygulamaya girilmemiş harcamalar: fark gider olarak eklenir
       // Bu dönem: bugüne yazılır (ekstre kesilince bütçeye düşer); son ekstre: kesim gününe yazılır
@@ -235,7 +237,11 @@ export default function Cards() {
       if (diff <= 0) return setErr(L('Girdiğin tutar uygulamadaki harcamalardan büyük değil; eklenecek fark yok.', 'Not larger than recorded spending; nothing to add.'));
       const date = diffPer === 'open' ? today() : st.lastCut;
       addTx({ type: 'expense', title: catLabel('other', lang), cat: 'other', tag: diffPer === 'open' ? L('Kayıtsız harcama (bu dönem)', 'Unrecorded spending (this period)') : L('Kayıtsız harcama (ekstre farkı)', 'Unrecorded spending (statement difference)'), amount: diff, date, pay: open.id });
-      notify(L('✓ Eklendi', '✓ Added'), L(`${money(diff, cur)} kartla harcama, ${showDate(date)} tarihine yazıldı.`, `${money(diff, cur)} card spending recorded on ${showDate(date)}.`));
+      // Onay alttaki şeritte; kart penceresi kendiliğinden kapanır
+      showToast(L(`${money(diff, cur)} kartla harcama eklendi`, `${money(diff, cur)} card spending added`), L(`${showDate(date)} tarihine, ${cardLabel(open, data.cards, lang)}`, `On ${showDate(date)}, ${cardLabel(open, data.cards, lang)}`));
+      setAction(null);
+      setOpenId(null);
+      return;
     } else {
       updateCard(open.id, { balance: n, balanceAt: Date.now() });
     }
@@ -420,6 +426,10 @@ export default function Cards() {
             {/* Para çek: hesaptan nakde; gider değil, nakit harcanınca gider olur */}
             <TouchableOpacity style={[s.loan, { borderLeftColor: '#2e9e5b', alignItems: 'center' }]} onPress={() => setDraw({ from: data.cards.find((c) => c.kind === 'debit')?.id ?? '', amt: '', err: '' })}>
               <Text style={[s.loanBank, { color: '#1e8449' }]}>💵 {L('Para çek', 'Withdraw cash')}</Text>
+            </TouchableOpacity>
+            {/* Para gönder: havale / EFT (eşe, aileye, herkese); kime + açıklama ile gider olarak yazılır */}
+            <TouchableOpacity style={[s.loan, { borderLeftColor: '#2563eb', alignItems: 'center' }]} onPress={() => router.navigate('/?add=send')}>
+              <Text style={[s.loanBank, { color: '#2563eb' }]}>📤 {L('Para gönder (havale / EFT)', 'Send money (transfer)')}</Text>
             </TouchableOpacity>
             {data.transfers.slice(-3).reverse().map((t) => {
               const c = data.cards.find((k) => k.id === t.from);
