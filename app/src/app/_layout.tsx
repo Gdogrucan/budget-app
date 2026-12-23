@@ -1,13 +1,18 @@
 import { DOCS_ON } from '../features';
 import '../i18n';
 import { Tabs, usePathname } from 'expo-router';
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import { track } from '../analytics';
 import { View, Platform } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { StoreProvider } from '../store';
 import { ToastHost } from '../toast';
 import { MoneyIcon, DocIcon, ChartIcon, GearIcon, CardIcon, BudgetIcon } from '../TabIcons';
+
+// Expo Router web'de güvenli boşlukları hep 0 verir; iPhone'da ana ekrandan açılınca alt menü yazıları yuvarlak köşede kesiliyordu.
+// Telefonda (native) Expo Router'ın kendi sağlayıcısı yeterli.
+const Insets = Platform.OS === 'web' ? SafeAreaProvider : Fragment;
 
 export default function RootLayout() {
   const { t } = useTranslation();
@@ -21,6 +26,7 @@ export default function RootLayout() {
     track('screen_viewed', { screen: name });
   }, [path]);
   return (
+    <Insets>
     <StoreProvider>
       {/* Web'de bilgisayar ekranında her şey tüm genişliğe yayılmasın: telefon genişliğinde ortala */}
       <View style={Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#f4f6fb' } : { flex: 1 }}>
@@ -35,5 +41,6 @@ export default function RootLayout() {
       <ToastHost />
       </View>
     </StoreProvider>
+    </Insets>
   );
 }

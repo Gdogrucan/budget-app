@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, RefreshControl, Linking } from 'react-native';
 import { webNarrow } from '../web';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, today, showDate, parseNum, numText } from '../store';
@@ -36,6 +36,7 @@ function depositEstimate(a: Pick<Asset, 'qty' | 'rate' | 'term'>) {
 }
 
 export default function Invest() {
+  const insets = useSafeAreaInsets();
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
@@ -450,7 +451,7 @@ export default function Invest() {
         );
 
   return (
-    <SafeAreaView style={s.screen}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.screen}>
       <ScrollView
         contentContainerStyle={{ padding: 16 }}
         refreshControl={
@@ -710,7 +711,7 @@ export default function Invest() {
       {/* Ekle / düzenle */}
       <Modal visible={open} animationType="slide" transparent onRequestClose={() => setOpen(false)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <Text style={s.sheetTitle}>{edit ? L('Varlığı düzenle', 'Edit asset') : L('Varlık ekle', 'Add asset')}</Text>
 
@@ -969,7 +970,7 @@ export default function Invest() {
       {/* Satış */}
       <Modal visible={fx !== null} animationType="slide" transparent onRequestClose={() => setFx(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             {fx ? (
               <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
                 <Text style={s.sheetTitle}>{L('Duran varlık', 'Property')}</Text>
@@ -1017,7 +1018,7 @@ export default function Invest() {
       </Modal>
       <Modal visible={selling !== null} animationType="slide" transparent onRequestClose={() => setSelling(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               {selling ? (
                 <>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pct as fmtPct } from './pct';
 import { webNarrow } from './web';
 import { money, numLocale } from './store';
@@ -171,10 +172,11 @@ function PlanEditor({
   onClose: () => void;
   onSave: (c: PlanCfg) => void;
 }) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.sheet}>
+        <View style={[s.sheet, { paddingBottom: Math.max(36, insets.bottom + 12) }]}>
           <ScrollView keyboardShouldPersistTaps="handled">
             {visible ? <PlanForm cfg={cfg} base={base} currency={currency} lang={lang} onSave={onSave} onCancel={onClose} /> : null}
           </ScrollView>

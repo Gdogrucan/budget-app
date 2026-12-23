@@ -7,7 +7,7 @@ import { useStore, monthItems, today, showDate } from '../store';
 import { PlanForm, computeSuggestion, amtOf } from '../Suggest';
 import type { PlanCfg } from '../Suggest';
 import { catLabel, PLAN_CATS } from '../categories';
-import { exportBackup, mailBackup, pickBackup, shareFile } from '../backup';
+import { exportBackup, pickBackup, shareFile } from '../backup';
 import { exportExcel } from '../excel';
 import { statsAvailable } from '../analytics';
 import { setFlags, useFlags } from '../flags';
@@ -58,7 +58,7 @@ export default function Settings() {
     okTimer.current = setTimeout(() => setOkShown(false), 1500);
   };
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>{t('settings.title')}</Text>
         <Text style={[s.dataNote, { marginBottom: 10 }]}>
@@ -78,12 +78,12 @@ export default function Settings() {
           <TouchableOpacity
             style={[s.chip, { flex: 1, alignItems: 'center' }]}
             onPress={() =>
-              mailBackup(data, lang)
-                .then((r) => setBmsg(r === 'cancelled' ? '' : r === 'sent' ? L('Yedek maili hazır ✓', 'Backup email ready ✓') : L('Yedek dosyası hazırlandı ✓', 'Backup file ready ✓')))
+              exportBackup(data)
+                .then(() => setBmsg(L('Yedek dosyası hazırlandı ✓', 'Backup file ready ✓')))
                 .catch(() => setBmsg(L('Yedek alınamadı', 'Backup failed')))
             }
           >
-            <Text style={s.chipText}>✉️ {L('Yedeği mail at', 'Email backup')}</Text>
+            <Text style={s.chipText}>📤 {L('Yedeği paylaş', 'Share backup')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[s.chip, { flex: 1, alignItems: 'center' }]}

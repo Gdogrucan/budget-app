@@ -144,15 +144,15 @@ export function upcomingCardDues(cards: Card[]) {
   return out;
 }
 
-// Ayda bir: yedeği kendine mail at (ayın 1'i, saat 09:00)
+// Ayda bir: yedeği kendine gönder (ayın 1'i, saat 09:00)
 function backupReminder(lang: string) {
   const tr = lang.startsWith('tr');
   const next = occurrence(monthAdd(today().slice(0, 7), 1), 1);
   return {
     identifier: `${PREFIX}backup-${next}`,
     content: {
-      title: tr ? 'Yedeğini kendine mail at' : 'Email yourself a backup',
-      body: tr ? 'Verilerin sadece bu telefonda. Ayarlar > Yedeği mail at ile bir kopyasını sakla.' : 'Your data lives only on this phone. Keep a copy: Settings > Email backup.',
+      title: tr ? 'Yedeğini paylaş' : 'Share your backup',
+      body: tr ? 'Verilerin sadece bu telefonda. Ayarlar > Yedeği paylaş ile bir kopyasını sakla.' : 'Your data lives only on this phone. Keep a copy: Settings > Share backup.',
       data: { url: '/settings' },
     },
     trigger: trigger(at(next)),

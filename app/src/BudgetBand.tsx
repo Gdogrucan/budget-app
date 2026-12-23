@@ -5,7 +5,7 @@ import type { MonthBudget } from './budget';
 import { MONTHS } from './DateField';
 
 // Üst bant (Ana sayfa ve Bütçe sayfası aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
-// geçen aydan devir gelirin altında küçük (gelire katılmaz), altında Kalan = gelir + devir − gider,
+// geçen aydan devir gelirin altında, gelirden küçük (gelire katılmaz), altında Kalan = gelir + devir − gider,
 // hemen altında bu ay kartla harcanan: sonraki ayın ekstresiyle ödenecek (kullanıcı kendini zengin sanmasın).
 function short(n: number, cur: string) {
   try {
@@ -41,6 +41,9 @@ export default function BudgetBand({
   const sz = (t: string) => Math.max(15, Math.min(24, Math.floor(130 / (t.length * 0.6))));
   const incT = short(mb.income, currency);
   const expT = short(mb.expense, currency);
+  // Devir gelirden hep küçük kalır; artıysa yeşil, eksiyse kırmızı
+  const devirT = `${devir > 0 ? '+' : ''}${short(devir, currency)}`;
+  const devirSize = Math.min(16, Math.min(sz(incT), sz(expT)) - 3);
   const DevirWrap = onDevir ? TouchableOpacity : View;
   return (
     <View style={s.card}>
@@ -50,9 +53,8 @@ export default function BudgetBand({
           <Text style={[s.num, { color: '#7ee2a8', fontSize: Math.min(sz(incT), sz(expT)) }]} numberOfLines={1}>{incT}</Text>
           {devir !== 0 || onDevir ? (
             <DevirWrap onPress={onDevir} activeOpacity={0.7}>
-              <Text style={[s.devir, devir < 0 && { color: '#ff9b8f' }]} numberOfLines={1}>
-                {L('Geçen aydan devir', 'Carried over')} {devir > 0 ? '+' : ''}{short(devir, currency)}{onDevir ? (devirOpen ? ' ▾' : ' ▸') : ''}
-              </Text>
+              <Text style={s.devir} numberOfLines={1}>{L('Geçen aydan devir', 'Carried over')}{onDevir ? (devirOpen ? ' ▾' : ' ▸') : ''}</Text>
+              <Text style={[s.devirNum, { fontSize: devirSize }, devir > 0 && { color: '#7ee2a8' }, devir < 0 && { color: '#ff9b8f' }]} numberOfLines={1}>{devirT}</Text>
             </DevirWrap>
           ) : null}
         </View>
@@ -81,7 +83,8 @@ const s = StyleSheet.create({
   half: { flex: 1, minWidth: 0 },
   label: { color: '#aab6d6', fontSize: 12 },
   num: { fontWeight: '800', marginTop: 2 },
-  devir: { color: '#aab6d6', fontSize: 11, marginTop: 4 },
+  devir: { color: '#aab6d6', fontSize: 12, marginTop: 8 },
+  devirNum: { color: '#aab6d6', fontWeight: '700', marginTop: 1 },
   sep: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 12 },
   big: { color: 'white', fontWeight: '800', marginTop: 2 },
   cardNext: { color: '#FFD60A', fontSize: 12, marginTop: 6 },
