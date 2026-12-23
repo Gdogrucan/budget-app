@@ -28,7 +28,8 @@ JSON
 node - "$OUT" <<'JS'
 const fs = require('fs'), f = process.argv[2] + '/index.html';
 const tags = `<meta name="robots" content="noindex"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Family Budget"><link rel="apple-touch-icon" href="/budget-app/icon.png"><link rel="manifest" href="/budget-app/manifest.webmanifest"><meta name="theme-color" content="#0B1F4B">`;
-const html = fs.readFileSync(f, 'utf8').replace('</head>', tags + '</head>').replace(/<title>.*?<\/title>/, '<title>Family Budget</title>');
+// viewport-fit=cover: iPhone alttaki güvenli boşluğu bildirsin; yoksa alt menü yazıları yuvarlak köşede kesilir
+const html = fs.readFileSync(f, 'utf8').replace(/(<meta name="viewport" content="[^"]*)"/, '$1, viewport-fit=cover"').replace('</head>', tags + '</head>').replace(/<title>.*?<\/title>/, '<title>Family Budget</title>');
 fs.writeFileSync(f, html);
 JS
 cp "$OUT/index.html" "$OUT/404.html" # alt sayfa yenilenince de uygulama açılsın

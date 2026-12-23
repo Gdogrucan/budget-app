@@ -12,6 +12,7 @@ import { MONTHS } from '../DateField';
 import { GROUPS, groupOf, catLabel, subColor } from '../categories';
 import { pct } from '../pct';
 import BudgetBand from '../BudgetBand';
+import MonthTabs from '../MonthTabs';
 
 // Bütçe sayfası: bu ayın gelir / gider / kalan bütçesi, harcama kaynağı, öneri ve bu ayki kart ödemeleri.
 // Ana sayfa günlük kayıt içindir; burada "bu ay ne kadar harcayabilirim" sorusu cevaplanır.
@@ -25,6 +26,8 @@ export default function Budget() {
   const cur0 = today().slice(0, 7);
   // İleriki aylar da gezilebilir (taksitler, sabit gelir/gider, kartla harcamalarla tahmini bütçe); en uzun taksit bitişine kadar
   const lastYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) > m ? x.date.slice(0, 7) : m), monthAdd(cur0, 1));
+  // Geriye: ilk kaydın ayına kadar (en az geçen ay)
+  const firstYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) < m ? x.date.slice(0, 7) : m), monthAdd(cur0, -1));
   const [ym, setYm] = useState(cur0);
   const isCur = ym === cur0;
   const future = ym > cur0;
@@ -75,9 +78,9 @@ export default function Budget() {
     .filter((x) => x.amt > 0.005);
   const deferredSum = deferred.reduce((n, x) => n + x.amt, 0);
   const [defOpen, setDefOpen] = useState(false);
-  const [srcOpen, setSrcOpen] = useState(false);
+  const [srcOpen, setSrcOpen] = useState(true);
 
-  // Nereye gitti: ana kalemler (bu ay / geçen ay), çubuk = gelire oranı
+  // Harcama detayı: ana kalemler (bu ay / geçen ay), çubuk = gelire oranı
   const exps = (b: typeof mb) => b.items.filter((x) => x.type === 'expense' && !x.fromPlan);
   const byGroup = (b: typeof mb) => {
     const r: Record<string, number> = {};
@@ -95,19 +98,14 @@ export default function Budget() {
   const monthName = (x: string) => MONTHS[lang][Number(x.slice(5, 7)) - 1] + (x.slice(0, 4) !== cur0.slice(0, 4) ? ` ${x.slice(0, 4)}` : '');
 
   return (
-    <SafeAreaView style={s.screen}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.screen}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-        <View style={[s.row, { alignItems: 'center', marginBottom: 12 }]}>
-          <TouchableOpacity onPress={() => setYm(monthAdd(ym, -1))} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={s.navBtn}>
-            <Text style={s.navT}>‹</Text>
-          </TouchableOpacity>
-          <Text style={[s.h1, { flex: 1, marginBottom: 0, textAlign: 'center' }]} numberOfLines={1}>{L(`Bütçe · ${monthName(ym)}`, `Budget · ${monthName(ym)}`)}</Text>
-          <TouchableOpacity onPress={() => ym < lastYm && setYm(monthAdd(ym, 1))} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={[s.navBtn, ym >= lastYm && { opacity: 0.3 }]}>
-            <Text style={s.navT}>›</Text>
-          </TouchableOpacity>
+        <Text style={s.h1} numberOfLines={1}>{L('Bütçe', 'Budget')}</Text>
+        <View style={[s.row, { marginBottom: 12 }]}>
+          <MonthTabs from={firstYm} to={lastYm} value={ym} onPick={setYm} lang={lang} />
         </View>
         {!isCur ? (
-          <TouchableOpacity onPress={() => setYm(cur0)} style={{ alignSelf: 'center', marginTop: -6, marginBottom: 10 }}>
+          <TouchableOpacity onPress={() => setYm(cur0)} style={{ alignSelf: 'flex-start', marginTop: -4, marginBottom: 10 }}>
             <Text style={s.link}>↩ {L('Bu aya dön', 'Back to this month')}</Text>
           </TouchableOpacity>
         ) : null}
@@ -161,10 +159,10 @@ export default function Budget() {
           </View>
         ) : null}
 
-        {/* Nereye gitti: ana kalemler, gelire oranı, geçen ayla karşılaştırma; dokununca alt kalemler */}
+        {/* Harcama detayı: ana kalemler, gelire oranı, geçen ayla karşılaştırma; dokununca alt kalemler */}
         {GROUPS.some((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0) ? (
           <View style={s.box}>
-            <Text style={s.boxT}>{L('Nereye gitti', 'Where it went')}</Text>
+            <Text style={s.boxT}>{L('Harcama detayı', 'Spending details')}</Text>
             {GROUPS.filter((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0).map((g) => {
               const v = gNow[g.key] ?? 0;
               const pv = gPrev[g.key] ?? 0;
@@ -172,10 +170,11 @@ export default function Budget() {
               return (
                 <TouchableOpacity key={g.key} style={s.catRow} onPress={() => setCatOpen(g.key)} activeOpacity={0.7}>
                   <View style={s.rowBetween}>
-                    <Text style={s.dk}>{lang === 'tr' ? g.tr : g.en}</Text>
+                    <Text style={[s.dk, { flex: 1 }]} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
                     <Text style={s.dv}>
-                      {num(v)} <Text style={s.pctT}>· {pctTxt(pctOf(v, incBase))}</Text> ›
+                      {num(v)} <Text style={s.pctT}>· {pctTxt(pctOf(v, incBase))}</Text>
                     </Text>
+                    <Text style={s.detail}>{L('Detay ›', 'Details ›')}</Text>
                   </View>
                   <View style={s.barTrack}>
                     <View style={[s.bar, { width: `${Math.max(0, Math.min(100, (v / barMax) * 100))}%`, backgroundColor: g.color }]} />
@@ -194,20 +193,20 @@ export default function Budget() {
           </View>
         ) : null}
 
-        {/* Gider nereden çıktı: kapalı satır */}
+        {/* Ödeme nasıl yapıldı: açık gelir, başlığa dokununca kapanır */}
         {mb.expense > 0 ? (
           <TouchableOpacity style={s.box} onPress={() => setSrcOpen(!srcOpen)} activeOpacity={0.7}>
             <View style={s.rowBetween}>
-              <Text style={s.dk}>{L('Gider nereden çıktı', 'Paid from')}</Text>
-              <Text style={s.small}>{srcOpen ? '▴' : '▾'}</Text>
+              <Text style={s.boxT}>{L('Ödeme nasıl yapıldı', 'How it was paid')}</Text>
+              <Text style={[s.dk, { fontWeight: '700' }]}>{srcOpen ? '▴' : '▾'}</Text>
             </View>
             {srcOpen ? (
               <>
-                <View style={s.lineD}><Text style={s.dk}>💵 {L('Nakit', 'Cash')}</Text><Text style={s.dv}>{num(mb.bySource.cash)}</Text></View>
-                <View style={s.lineD}><Text style={s.dk}>🏦 {L('Banka', 'Bank')}</Text><Text style={s.dv}>{num(mb.bySource.bank)}</Text></View>
-                <View style={s.lineD}><Text style={s.dk}>💳 {L('Kart', 'Card')}</Text><Text style={s.dv}>{num(mb.bySource.card)}</Text></View>
+                <View style={[s.lineD, { marginTop: 10 }]}><Text style={[s.dk, { fontSize: 15 }]}>💵 {L('Nakit', 'Cash')}</Text><Text style={[s.dv, { fontSize: 15 }]}>{num(mb.bySource.cash)}</Text></View>
+                <View style={[s.lineD, { marginTop: 10 }]}><Text style={[s.dk, { fontSize: 15 }]}>🏦 {L('Banka', 'Bank')}</Text><Text style={[s.dv, { fontSize: 15 }]}>{num(mb.bySource.bank)}</Text></View>
+                <View style={[s.lineD, { marginTop: 10 }]}><Text style={[s.dk, { fontSize: 15 }]}>💳 {L('Kart', 'Card')}</Text><Text style={[s.dv, { fontSize: 15 }]}>{num(mb.bySource.card)}</Text></View>
                 {mb.bySource.unpaid > 0 ? (
-                  <View style={s.lineD}><Text style={s.dk}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={s.dv}>{num(mb.bySource.unpaid)}</Text></View>
+                  <View style={[s.lineD, { marginTop: 10 }]}><Text style={[s.dk, { fontSize: 15 }]}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={[s.dv, { fontSize: 15 }]}>{num(mb.bySource.unpaid)}</Text></View>
                 ) : null}
                 <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}</Text>
               </>
@@ -378,8 +377,7 @@ const s = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
   pop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420, maxHeight: '90%' },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
-  navBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'white', alignItems: 'center', justifyContent: 'center' },
-  navT: { fontSize: 24, color: '#0B1F4B', fontWeight: '700', marginTop: -2 },
+  detail: { fontSize: 12, color: '#6c4fd8', fontWeight: '700', backgroundColor: '#f3efff', borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8, overflow: 'hidden' },
   bandNote: { color: '#aab6d6', fontSize: 11, marginTop: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   pill: { backgroundColor: '#e8f5ee', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16 },

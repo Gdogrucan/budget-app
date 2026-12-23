@@ -6,7 +6,7 @@ import { setFlags, useFlags } from './flags';
 import { MONTHS } from './DateField';
 import { pct } from './pct';
 import { cardLabel } from './names';
-import { backupDue, mailBackup } from './backup';
+import { backupDue, exportBackup } from './backup';
 
 const LANGS = [
   { code: 'tr', name: 'Türkçe' },
@@ -279,7 +279,7 @@ export function AddToHomeBanner({ lang }: { lang: 'tr' | 'en' }) {
   );
 }
 
-// ---------- Aylık yedek uyarısı: veriler sadece bu telefonda, ayda bir kendine mail at ----------
+// ---------- Aylık yedek uyarısı: veriler sadece bu telefonda, ayda bir yedeğini paylaş ----------
 export function BackupBanner({ lang }: { lang: 'tr' | 'en' }) {
   const flags = useFlags();
   const { data } = useStore();
@@ -291,11 +291,11 @@ export function BackupBanner({ lang }: { lang: 'tr' | 'en' }) {
   if (!backupDue(flags.lastBackup, first)) return null;
   return (
     <View style={s.banner}>
-      <Text style={s.bannerTitle}>✉️ {L('Yedeğini kendine mail at', 'Email yourself a backup')}</Text>
+      <Text style={s.bannerTitle}>📤 {L('Yedeğini paylaş', 'Share your backup')}</Text>
       <Text style={s.bannerText}>
         {flags.lastBackup
           ? L('Son yedeğin üzerinden bir ay geçti. Kayıtların sadece bu telefonda; telefon kaybolursa yedekle geri gelir.', 'A month since your last backup. Your records live only on this phone.')
-          : L('Kayıtların sadece bu telefonda. Ayda bir yedeği kendine mail at; telefon değişirse ya da kaybolursa onunla geri yüklersin.', 'Your records live only on this phone. Email yourself a backup once a month.')}
+          : L('Kayıtların sadece bu telefonda. Ayda bir yedeği kendine gönder (mail, WhatsApp...); telefon değişirse ya da kaybolursa onunla geri yüklersin.', 'Your records live only on this phone. Send yourself a backup once a month (mail, WhatsApp...).')}
       </Text>
       <View style={s.bannerRow}>
         <TouchableOpacity
@@ -303,11 +303,11 @@ export function BackupBanner({ lang }: { lang: 'tr' | 'en' }) {
           disabled={busy}
           onPress={async () => {
             setBusy(true);
-            await mailBackup(data, lang).catch(() => null);
+            await exportBackup(data).catch(() => null);
             setBusy(false);
           }}
         >
-          <Text style={s.bannerAddText}>{L('Mail at', 'Email it')}</Text>
+          <Text style={s.bannerAddText}>{L('Paylaş', 'Share')}</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => setFlags({ backupSnooze: Date.now() + 7 * 86400000 })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={s.bannerBtn}>{L('Sonra', 'Later')}</Text>

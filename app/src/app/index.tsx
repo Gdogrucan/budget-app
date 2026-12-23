@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { webNarrow } from '../web';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
 import BudgetBand from '../BudgetBand';
+import MonthTabs, { monthDiff } from '../MonthTabs';
 import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
@@ -42,6 +43,7 @@ function moneyShort(n: number, cur: string) {
 }
 
 export default function Home() {
+  const insets = useSafeAreaInsets();
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
@@ -230,23 +232,9 @@ export default function Home() {
   }, [hidePrev, off]);
   // Ay sekmeleri: önceki / bu / sonraki ay; sağa kaydırınca ileri aylar en uzun taksit / kredi bitişine kadar
   const lastYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) > m ? x.date.slice(0, 7) : m), cur);
-  const maxOff = (() => {
-    const [y1, m1] = cur.split('-').map(Number);
-    const [y2, m2] = lastYm.split('-').map(Number);
-    return Math.min(120, Math.max(1, (y2 - y1) * 12 + (m2 - m1)));
-  })();
-  const tabs = Array.from({ length: maxOff + 2 }, (_, i) => i - 1)
-    .filter((o) => !(hidePrev && o === -1))
-    .map((o) => {
-      const ym = monthAdd(cur, o);
-      const nm = lang === 'tr' ? monthName(ym) : monthName(ym).slice(0, 3);
-      // Başka yıldaki aylarda yıl da yazılır (Ocak 2028)
-      return { off: o, label: ym.slice(0, 4) !== cur.slice(0, 4) && o > 1 ? `${nm} ’${ym.slice(2, 4)}` : nm };
-    });
+  const maxOff = Math.min(120, Math.max(1, monthDiff(cur, lastYm)));
   const offOf = (ym: string) => {
-    const [y1, m1] = cur.split('-').map(Number);
-    const [y2, m2] = ym.split('-').map(Number);
-    const k = (y2 - y1) * 12 + (m2 - m1);
+    const k = monthDiff(cur, ym);
     return k >= -1 && k <= maxOff + 1 ? k : undefined;
   };
 
@@ -903,9 +891,10 @@ export default function Home() {
     const subs = all.slice(0, 3);
     return (
       <View key={'gb-' + g.key} style={[s.cItem, { borderLeftColor: g.color }]}>
-        <View style={s.cHead}>
+        <TouchableOpacity style={s.cHead} onPress={() => setListCat(g.key)} activeOpacity={0.7}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={1}>{lang === 'tr' ? g.tr : g.en}</Text>
-        </View>
+          <Text style={s.detail}>{L('Detay ›', 'Details ›')}</Text>
+        </TouchableOpacity>
         <View style={s.split}>
           <TouchableOpacity style={s.splitL} onPress={() => setListCat(g.key)} activeOpacity={0.7}>
             <Text style={s.splitLbl}>{L('Harcanan', 'Spent')}</Text>
@@ -959,6 +948,11 @@ export default function Home() {
               {catLabel(item.cat, lang)}
             </Text>
           </TouchableOpacity>
+          {all.length ? (
+            <TouchableOpacity onPress={() => setListCat(item.cat ?? null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}>
+              <Text style={s.detail}>{L('Detay ›', 'Details ›')}</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={s.cX}>×</Text>
           </TouchableOpacity>
@@ -1451,19 +1445,13 @@ export default function Home() {
     );
   }
   return (
-    <SafeAreaView style={s.screen}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.screen}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }}>
         <Text style={s.h1} numberOfLines={1}>
           {data.me.trim() ? L(`Merhaba, ${data.me.trim()}`, `Hi, ${data.me.trim()}`) : L('Aile Bütçem', 'Family Budget')}
         </Text>
         <View style={[s.row, { marginBottom: off === 0 ? 12 : 6, alignItems: 'center' }]}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
-            {tabs.map((x) => (
-              <TouchableOpacity key={x.off} style={[s.tab, { flexShrink: 0, flexGrow: 0 }, off === x.off && s.tabOn]} onPress={() => setOff(x.off)}>
-                <Text style={[s.tabText, off === x.off && s.tabTextOn]} numberOfLines={1}>{x.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <MonthTabs from={monthAdd(cur, hidePrev ? 0 : -1)} to={monthAdd(cur, maxOff)} value={target} onPick={(ym) => setOff(monthDiff(cur, ym))} lang={lang} />
           <TouchableOpacity style={s.analysisBtn} onPress={() => setShowAnalysis(true)}>
             <Text style={s.analysisText}>📊 {L('Analiz', 'Analysis')}</Text>
           </TouchableOpacity>
@@ -1797,7 +1785,7 @@ export default function Home() {
 
       <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={discard}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
                 <Text style={[s.sheetTitle, { flex: 1 }]}>
@@ -2469,7 +2457,7 @@ export default function Home() {
 
       <Modal visible={listCat !== null} transparent animationType="slide" onRequestClose={() => setListCat(null)}>
         <View style={s.backdrop}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <Text style={s.sheetTitle}>{listCat ? catLabel(listCat, lang) : ''}</Text>
             <ScrollView>
               {listCat
@@ -2500,7 +2488,7 @@ export default function Home() {
                   ))
                 : null}
             </ScrollView>
-            <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6', marginTop: 16, flex: 0 }]} onPress={() => setListCat(null)}>
+            <TouchableOpacity style={[s.btn, { backgroundColor: '#e8ecf6', marginTop: 16, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }]} onPress={() => setListCat(null)}>
               <Text style={[s.btnText, { color: '#0B1F4B' }]}>{L('Kapat', 'Close')}</Text>
             </TouchableOpacity>
           </View>
@@ -2534,13 +2522,9 @@ const s = StyleSheet.create({
   formX: { fontSize: 28, lineHeight: 28, color: '#7a859f', fontWeight: '600', paddingLeft: 12 },
   screen: { flex: 1, backgroundColor: '#f4f6fb' },
   h1: { fontSize: 28, fontWeight: '700', color: '#0B1F4B', marginBottom: 12 },
-  tab: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'white', borderWidth: 1.5, borderColor: '#0B1F4B' },
-  tabOn: { backgroundColor: '#0B1F4B' },
   mainChip: { paddingVertical: 10, paddingHorizontal: 16 },
   analysisBtn: { marginLeft: 'auto', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 18, backgroundColor: '#6c4fd8' },
   analysisText: { color: 'white', fontWeight: '700', fontSize: 14 },
-  tabText: { color: '#0B1F4B', fontSize: 14, fontWeight: '700' },
-  tabTextOn: { color: 'white' },
   card: { backgroundColor: '#0B1F4B', borderRadius: 16, padding: 18 },
   label: { color: '#aab6d6', fontSize: 12 },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
@@ -2585,6 +2569,7 @@ const s = StyleSheet.create({
   subsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
   subsName: { flex: 1, fontSize: 12, color: '#5b6785' },
   subsAmt: { fontSize: 12, fontWeight: '700', color: '#0B1F4B' },
+  detail: { fontSize: 11, color: '#6c4fd8', fontWeight: '700', backgroundColor: '#f3efff', borderRadius: 8, paddingVertical: 2, paddingHorizontal: 7, overflow: 'hidden' },
   seeAll: { fontSize: 11, color: '#6c4fd8', fontWeight: '700', marginTop: 2 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#eef0f6' },
   listDate: { fontSize: 13, color: '#7a859f', width: 84 },

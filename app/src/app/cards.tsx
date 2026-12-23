@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { webNarrow } from '../web';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate, numLocale } from '../store';
 import type { Card, CardKind } from '../store';
@@ -27,6 +27,7 @@ type Form = { kind: CardKind; bank: string; name: string; limit: string; cutDay:
 const emptyForm: Form = { kind: 'credit', bank: '', name: '', limit: '', cutDay: '', dueDay: '', balance: '', used: '', carry: '', rate: '' };
 
 export default function Cards() {
+  const insets = useSafeAreaInsets();
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
@@ -57,6 +58,7 @@ export default function Cards() {
   const [action, setAction] = useState<null | 'pay' | 'diff' | 'balance'>(null);
   // Ekstre farkı: 'open' = bu dönem (henüz kesilmedi, bugüne yazılır), 'last' = son kesilen ekstre
   const [diffPer, setDiffPer] = useState<'open' | 'last'>('open');
+  const [debtMode, setDebtMode] = useState<'' | 'same' | 'more'>('');
   const [amount, setAmount] = useState('');
   const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
   const [err, setErr] = useState('');
@@ -213,12 +215,21 @@ export default function Cards() {
     setForm(null);
   }
 
+  // Kart için girilen toplam borç bankadan alındıysa bu dönemin harcamasını zaten içerir; fark bir de üstüne eklenirse
+  // borç iki kez sayılır. Uygulama bunu bilemez: açılış borcu olan kartta bankadaki toplam sorulur.
+  const diffAdd = (() => {
+    if (action !== 'diff' || !open || !((open.opening ?? 0) > 0.005)) return 0;
+    const st = cardStat(data, open);
+    const d = Math.round((parseNum(amount, lang) - (diffPer === 'open' ? st.openPeriod : st.lastStatement)) * 100) / 100;
+    return d > 0 ? d : 0;
+  })();
   function startAction(a: 'pay' | 'diff' | 'balance', c: Card) {
     const st = cardStat(data, c);
     setAction(a);
     setErr('');
     setFrom('');
     setDiffPer('open');
+    setDebtMode('');
     setAmount(a === 'pay' && st.toPay > 0 ? String(Math.round(st.toPay * 100) / 100) : a === 'balance' ? String(Math.round(st.balance * 100) / 100) : '');
   }
   function doAction() {
@@ -235,6 +246,9 @@ export default function Cards() {
       const rec = diffPer === 'open' ? st.openPeriod : st.lastStatement;
       const diff = Math.round((n - rec) * 100) / 100;
       if (diff <= 0) return setErr(L('Girdiğin tutar uygulamadaki harcamalardan büyük değil; eklenecek fark yok.', 'Not larger than recorded spending; nothing to add.'));
+      if (diffAdd && !debtMode) return setErr(L('Bankadaki toplam kart borcunu seç', 'Pick the total balance your bank shows'));
+      // Toplam aynı kalacaksa fark, kayıtsız eski borçtan (opening) harcamaya taşınır
+      if (diffAdd && debtMode === 'same') updateCard(open.id, { opening: Math.round(((open.opening ?? 0) - diff) * 100) / 100 });
       const date = diffPer === 'open' ? today() : st.lastCut;
       addTx({ type: 'expense', title: catLabel('other', lang), cat: 'other', tag: diffPer === 'open' ? L('Kayıtsız harcama (bu dönem)', 'Unrecorded spending (this period)') : L('Kayıtsız harcama (ekstre farkı)', 'Unrecorded spending (statement difference)'), amount: diff, date, pay: open.id });
       // Onay alttaki şeritte; kart penceresi kendiliğinden kapanır
@@ -347,7 +361,7 @@ export default function Cards() {
   const st = open ? cardStat(data, open) : null;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <View style={s.headRow}>
           <Text style={s.h1}>{L('Cüzdan', 'Wallet')}</Text>
@@ -882,7 +896,7 @@ export default function Cards() {
       {/* Alacak / verecek */}
       <Modal visible={debtForm !== null} transparent animationType="slide" onRequestClose={() => setDebtForm(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               {debtForm && settle ? (
                 // Kapatırken para el değiştirdiyse gelir (alacak) ya da gider (verecek) yazılır, seçilen hesabın bakiyesi güncellenir
@@ -1045,7 +1059,7 @@ export default function Cards() {
       {/* Kart ekle / düzenle */}
       <Modal visible={form !== null} transparent animationType="slide" onRequestClose={() => setForm(null)}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <Text style={s.sheetTitle}>{editId ? (form?.kind === 'debit' ? L('Banka hesabını düzenle', 'Edit bank account') : L('Kartı düzenle', 'Edit card')) : L('Kart ekle', 'Add card')}</Text>
               {form ? (
@@ -1215,6 +1229,19 @@ export default function Cards() {
                         </View>
                       ) : null}
                       <TextInput style={s.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" selectTextOnFocus autoFocus />
+                      {diffAdd ? (
+                        <>
+                          <Text style={s.label}>{L('Bankada bu kartın toplam borcu hangisi? (taksitler dahil)', 'Which total balance does your bank show? (incl. installments)')}</Text>
+                          <View style={s.chips}>
+                            {(['same', 'more'] as const).map((k) => (
+                              <TouchableOpacity key={k} style={[s.chip, debtMode === k && s.chipOn]} onPress={() => setDebtMode(k)}>
+                                <Text style={[s.chipText, debtMode === k && { color: 'white' }]}>{money(st.used + (k === 'more' ? diffAdd : 0), cur)}</Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                          <Text style={s.small2}>{L('Küçük olan: bu harcama girdiğin toplam borcun içinde. Büyük olan: borcun üstüne eklenecek yeni harcama.', 'Lower: this spending is already in the total you entered. Higher: it is new and adds to the balance.')}</Text>
+                        </>
+                      ) : null}
                       {action === 'pay' && debits.length ? (
                         <>
                           <Text style={s.label}>{L('Hangi hesaptan?', 'Paid from')}</Text>

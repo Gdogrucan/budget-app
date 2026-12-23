@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Modal, Image, KeyboardAvoidingView, Platform } from 'react-native';
 import { webNarrow } from '../web';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money } from '../store';
 import type { DocKind } from '../store';
@@ -46,6 +46,7 @@ function parseDate(s: string) {
 const show = (iso: string) => iso.split('-').reverse().join('.');
 
 export default function Documents() {
+  const insets = useSafeAreaInsets();
   const { i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
@@ -162,7 +163,7 @@ export default function Documents() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <View style={s.headRow}>
           <Text style={s.h1}>{L('Belgeler', 'Documents')}</Text>
@@ -230,7 +231,7 @@ export default function Documents() {
 
       <Modal visible={adding} transparent animationType="slide" onRequestClose={cancelAdd}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, { paddingBottom: Math.max(36, insets.bottom + 12) }]}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={s.sheetTitle}>{L('Belge ekle', 'Add document')}</Text>
               <Text style={s.hint}>
