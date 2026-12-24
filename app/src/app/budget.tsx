@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { useStore, money, today, numLocale, numText, parseNum, monthAdd } from '../store';
 import { monthBudget, spendBase } from '../budget';
 import { amtOf } from '../Suggest';
-import { cardStat, cardDueNow, approxInterest } from '../cards';
+import { cardStat, approxInterest } from '../cards';
+import { cardDues, carryInfo, cashMonth } from '../cashflow';
 import { cardLabel } from '../names';
 import { MONTHS } from '../DateField';
 import { GROUPS, groupOf, catLabel, subColor } from '../categories';
@@ -48,20 +49,20 @@ export default function Budget() {
   // Tek ekstre giriş ekranı: borcu olan kartlar alt alta, tutar uygulamadaki rakamla dolu gelir
   const [stmtOpen, setStmtOpen] = useState(false);
   const [stmtIn, setStmtIn] = useState<Record<string, string>>({});
-  const debtCards = data.cards.filter((c) => c.kind === 'credit').filter((c) => {
-    const st = cardStat(data, c);
-    return st.used > 0.005 || cardDueNow(data, c, st) > 0.005;
-  });
+  // Kartın sıradaki ödemesi (kesilmiş ekstre + dönem harcaması): ana sayfadaki ilk ödenecek satırıyla aynı rakam
+  const dueList = cardDues(data, monthAdd(cur0, 1), lang);
+  const dueOf = (id: string) => dueList.filter((x) => x.cardDue === id).sort((a, b) => (a.date < b.date ? -1 : 1))[0]?.amount ?? 0;
+  const debtCards = data.cards.filter((c) => c.kind === 'credit' && (cardStat(data, c).used > 0.005 || dueOf(c.id) > 0.005));
   function openStmt() {
-    setStmtIn(Object.fromEntries(debtCards.map((c) => [c.id, numText(Math.round(cardDueNow(data, c) * 100) / 100, lang)])));
+    setStmtIn(Object.fromEntries(debtCards.map((c) => [c.id, numText(dueOf(c.id), lang)])));
     setStmtOpen(true);
   }
   function saveStmt() {
     for (const c of debtCards) {
       const v = parseNum(stmtIn[c.id] ?? '', lang);
       if (!isFinite(v) || v < 0) continue;
-      const was = Math.round(cardDueNow(data, c) * 100) / 100;
-      if (Math.abs(v - was) > 0.005) updateCard(c.id, { carry: Math.round(v * 100) / 100, carryAt: today() });
+      // Yeni ekstre girilince eski erteleme biter; ödeme ayı kartın son ödeme gününden gelir
+      if (Math.abs(v - dueOf(c.id)) > 0.005) updateCard(c.id, { carry: Math.round(v * 100) / 100, carryAt: today(), deferYm: undefined });
     }
     setBudgetReady(cur0, 'entered');
     setStmtOpen(false);
@@ -72,7 +73,8 @@ export default function Budget() {
     .filter((c) => c.kind === 'credit')
     .map((c) => {
       const st = cardStat(data, c);
-      const amt = st.carryLeft > 0.005 || (c.deferYm && c.deferYm > cur0) ? cardDueNow(data, c, st) : 0;
+      // Sadece önceki ekstreden ödenmeyip kalan borç; yeni girilen ekstre ertelenmiş sayılmaz
+      const amt = carryInfo(data, c)?.rest ? st.carryLeft : 0;
       return { c, amt: Math.round(amt * 100) / 100, interest: approxInterest(data, c, amt, 0) };
     })
     .filter((x) => x.amt > 0.005);
@@ -110,9 +112,11 @@ export default function Budget() {
           </TouchableOpacity>
         ) : null}
 
-        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur}>
+        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} leftLabel={L('Kalan bütçe', 'Budget left')} nextCard={cashMonth(data, ym, lang).nextCard}>
           {mb.carry < -0.5 ? (
-            <Text style={s.bandNote}>{L(`Geçen ay gider gelirden ${num(-mb.carry)} fazlaydı; açık bu aya devretti.`, `Last month you spent ${num(-mb.carry)} more than you earned; it carried over.`)}</Text>
+            <Text style={s.bandNote}>{prev.card > 0.5
+                ? L(`Devrin içi: geçen ay kartla harcanan −${num(prev.card)}, kart dışında ${mb.carry + prev.card >= 0 ? 'artan +' : 'açık −'}${num(Math.abs(mb.carry + prev.card))}.`, `Carried over: card spending last month −${num(prev.card)}, everything else ${mb.carry + prev.card >= 0 ? '+' : '−'}${num(Math.abs(mb.carry + prev.card))}.`)
+                : L(`Önceki aylardan ${num(-mb.carry)} açık bu aya devretti.`, `A shortfall of ${num(-mb.carry)} carried over from earlier months.`)}</Text>
           ) : null}
           {future ? <Text style={s.bandNote}>{L('Tahmini: her ay tekrarlananlar, taksitler ve bu aya girilen kayıtlar.', 'Estimate: repeating items, installments and entries for this month.')}</Text> : null}
         </BudgetBand>

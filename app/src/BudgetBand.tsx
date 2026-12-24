@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { numLocale, monthAdd } from './store';
-import type { MonthBudget } from './budget';
 import { MONTHS } from './DateField';
 
-// Üst bant (Ana sayfa ve Bütçe sayfası aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
+// Üst bant (Ana sayfa: nakit akışı, Bütçe sayfası: bütçe; düzen aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
 // geçen aydan devir gelirin altında, gelirden küçük (gelire katılmaz), altında Kalan = gelir + devir − gider,
-// hemen altında bu ay kartla harcanan: sonraki ayın ekstresiyle ödenecek (kullanıcı kendini zengin sanmasın).
+// hemen altında gelecek ay ödenecek kart borcu (kullanıcı kendini zengin sanmasın).
 function short(n: number, cur: string) {
   try {
     return new Intl.NumberFormat(numLocale(), { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n);
@@ -20,14 +19,18 @@ export default function BudgetBand({
   ym,
   lang,
   currency,
+  leftLabel,
+  nextCard,
   onDevir,
   devirOpen,
   children,
 }: {
-  mb: MonthBudget;
+  mb: { income: number; expense: number; carry: number; opening: number; remaining: number };
   ym: string;
   lang: 'tr' | 'en';
   currency: string;
+  leftLabel: string;
+  nextCard: number;
   onDevir?: () => void;
   devirOpen?: boolean;
   children?: ReactNode;
@@ -65,12 +68,12 @@ export default function BudgetBand({
       </View>
       {children ? <View>{children}</View> : null}
       <View style={s.sep} />
-      <Text style={s.label}>{L('Kalan', 'Left')}</Text>
+      <Text style={s.label}>{leftLabel}</Text>
       <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{leftText}</Text>
-      {mb.card > 0.005 ? (
+      {nextCard > 0.005 ? (
         <Text style={s.cardNext} numberOfLines={2}>
           💳 {L(`${next} ayında ödenecek kart borcu: `, `Card bill due in ${next}: `)}
-          <Text style={{ fontWeight: '800' }}>{new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(mb.card)}</Text>
+          <Text style={{ fontWeight: '800' }}>{new Intl.NumberFormat(numLocale(), { maximumFractionDigits: 0 }).format(nextCard)}</Text>
         </Text>
       ) : null}
     </View>

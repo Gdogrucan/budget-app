@@ -10,6 +10,7 @@ function deviceCurrency() {
   const c = l?.currencyCode ?? (l?.regionCode === 'TR' ? 'TRY' : l?.regionCode === 'PH' ? 'PHP' : l?.languageCode === 'tr' ? 'TRY' : 'USD');
   return ['TRY', 'USD', 'EUR', 'GBP', 'PHP'].includes(c) ? c : 'USD';
 }
+import { oldDebtPart } from './cashflow';
 import { catLabel, DEFAULT_PLAN, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
 
 export type Tx = {
@@ -53,7 +54,7 @@ export type Tx = {
   date: string;
   by: string;
 };
-export type Item = Tx & { cutOn?: string; virtual?: boolean; spent?: number; cardDue?: string; cardStmt?: boolean }; // cardStmt: kart ekstresi uygulamadaki harcamalardan (gider toplamına girmez) // cardDue: kartın ödenmemiş ekstresi (sanal kalem) // spent: öneri giderinde o kalemdeki gerçek harcama
+export type Item = Tx & { cutOn?: string; virtual?: boolean; spent?: number; cardDue?: string; cardUpto?: string; cardOwed?: number }; // cardDue: kartın ödenecek ekstresi (sanal kalem); cardUpto: içindeki son harcama günü; cardOwed: kesilmiş kısmı // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -162,7 +163,8 @@ type Ctx = {
   addCard: (c: Omit<Card, 'id'>) => void;
   updateCard: (id: string, p: Partial<Omit<Card, 'id'>>) => void;
   removeCard: (id: string) => void;
-  addCardPay: (p: Omit<CardPay, 'id' | 'ts'>) => void;
+  // upto: ödenen ekstrenin içerdiği son harcama günü (verilmezse bugün)
+  addCardPay: (p: Omit<CardPay, 'id' | 'ts'>, upto?: string) => void;
   addTxs: (list: Omit<Tx, 'id' | 'by'>[]) => void;
   // Bakiye mutabakatı: hesap bakiyeleri güncellendiği an ve toplamı
   setRecon: (r: { ts: number; total: number }) => void;
@@ -369,14 +371,17 @@ export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budg
 
 // Geçen aylardan devreden para: ilk kayıtlı aydan başlayarak her ayın (gelir + devreden − gerçek gider) farkı bir sonraki aya geçer.
 // Onaylanmış bütçeler gider sayılmaz. Eksiye düşen ay da eksi olarak devreder.
-export function carryFor(d: Data, ym: string) {
+export function firstMonth(d: Data): string | undefined {
   const starts = [...d.txs.map((x) => x.date.slice(0, 7)), ...d.recs.map((r) => r.from)].filter(Boolean).sort();
   // Uygulamayı kullanmaya başlamadan önceki aylara sonradan girilen kayıtlar devir yapmaz
   // (gelir girilmemiş geçmiş aya kartla gider girilince bu ay eksi devir çıkıyordu)
   const tss = d.txs.map((x) => x.ts).filter((t): t is number => typeof t === 'number' && t > 0);
   const p2 = (n: number) => String(n).padStart(2, '0');
   const used0 = tss.length ? (() => { const t = new Date(Math.min(...tss)); return `${t.getFullYear()}-${p2(t.getMonth() + 1)}`; })() : '';
-  const first = used0 && used0 > (starts[0] ?? '') ? used0 : starts[0];
+  return used0 && used0 > (starts[0] ?? '') ? used0 : starts[0];
+}
+export function carryFor(d: Data, ym: string) {
+  const first = firstMonth(d);
   if (!first || first >= ym) return 0;
   let carry = 0;
   for (let m = first; m < ym; m = monthAdd(m, 1)) {
@@ -617,14 +622,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         txs: d.txs.map((x) => (x.pay === id ? { ...x, pay: undefined } : x)),
         recs: d.recs.map((r) => (r.pay === id ? { ...r, pay: undefined } : r)),
       })),
-    // Kart ödemesi gider değildir; ama kartın uygulama öncesi (açılış) borcuna giden kısmı o harcamalar hiç girilmediği için ödendiği ay gider sayılır
-    addCardPay: (p) =>
+    // Kart ödemesi gider değildir; ama kartın uygulama öncesi (açılış) borcuna giden kısmı o harcamalar hiç girilmediği için ödendiği ay gider sayılır.
+    // Ödeme önce uygulamaya girilmiş harcamaları kapatır; yoksa çekildiği ay düşen harcama ödenince bir daha düşer
+    addCardPay: (p, upto) =>
       setData((d) => {
         const id = newId();
         const card = d.cards.find((c) => c.id === p.cardId);
-        const covered = d.txs.filter((x) => x.oldDebtOf === p.cardId).reduce((n, x) => n + x.amount, 0);
-        const left = Math.max(0, (card?.opening ?? 0) - covered);
-        const old = Math.round(Math.min(left, p.amount) * 100) / 100;
+        const old = card ? oldDebtPart(d, card, p.amount, upto ?? today()) : 0;
         const tx: Tx[] =
           card && old > 0
             ? [{ id: id + 'o', type: 'expense', title: catLabel('card_old', i18n.language.startsWith('tr') ? 'tr' : 'en'), cat: 'card_old', tag: card.bank + (card.name ? ` ${card.name}` : ''), amount: old, date: p.date, by: d.me, ts: Date.now(), oldDebtOf: card.id, payId: id }]
