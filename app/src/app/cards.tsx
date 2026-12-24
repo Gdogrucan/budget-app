@@ -196,7 +196,7 @@ export default function Cards() {
         cutDay,
         dueDay,
         ...(usedN !== undefined ? { opening: Math.round((usedN - base) * 100) / 100 } : {}),
-        ...(Math.abs(carryN - oldCarry) > 0.005 ? { carry: carryN, carryAt: today() } : {}),
+        ...(Math.abs(carryN - oldCarry) > 0.005 ? { carry: carryN, carryAt: today(), deferYm: undefined } : {}),
         rate: rateN,
       };
       if (editId) updateCard(editId, c);
