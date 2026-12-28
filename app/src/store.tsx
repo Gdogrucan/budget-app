@@ -11,7 +11,7 @@ function deviceCurrency() {
   return ['TRY', 'USD', 'EUR', 'GBP', 'PHP'].includes(c) ? c : 'USD';
 }
 import { oldDebtPart } from './cashflow';
-import { catLabel, DEFAULT_PLAN, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
+import { catLabel, DEFAULT_PLAN, OPENING_CAT, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
 
 export type Tx = {
   id: string;
@@ -378,6 +378,26 @@ export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budg
   );
   const asc = ym > today().slice(0, 7);
   return all.sort((a, b) => (a.date === b.date ? 0 : (a.date < b.date ? -1 : 1) * (asc ? 1 : -1)));
+}
+
+// Ödenecek / beklenen mi: tarihi gelmemiş ya da (taksit, tekrar) tarihi geçip 'Öde' / 'Geldi' denmemiş kayıt.
+// Kredi kartıyla ödenenler ve abonelikler kendiliğinden ödenir, onay istemez.
+export function pendingCheck(d: Data) {
+  const t = today();
+  const prevYm = monthAdd(t.slice(0, 7), -1);
+  const credit = new Set(d.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
+  return (x: Item) =>
+    !!x.cardDue ||
+    (!x.fromPlan && !x.paid && !(x.pay && credit.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > t || x.paid === false || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
+}
+
+// Ayın Kalan'ı tahmini mi (28 Ara kararı): o ayın beklenen gelirlerinin hepsine 'Geldi' denene kadar. Ödenmemiş giderler
+// yazıyı tutmaz (çoğu sabit; değişirse rakam zaten değişir). Hiç geliri olmayan gelecek ay da tahminidir, geçmiş ay hiç değildir.
+export function isEstimate(d: Data, ym: string) {
+  const cur = today().slice(0, 7);
+  if (ym < cur) return false;
+  const inc = monthItems(d, ym).filter((x) => x.type === 'income' && x.cat !== OPENING_CAT);
+  return inc.length ? inc.some(pendingCheck(d)) : ym > cur;
 }
 
 // Geçen aylardan devreden para: ilk kayıtlı aydan başlayarak her ayın (gelir + devreden − gerçek gider) farkı bir sonraki aya geçer.

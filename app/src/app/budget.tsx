@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, today, numLocale, numText, parseNum, monthAdd, showDate } from '../store';
+import { useStore, money, today, numLocale, numText, parseNum, monthAdd, showDate, isEstimate } from '../store';
 import { monthBudget, spendBase } from '../budget';
 import { amtOf } from '../Suggest';
 import { cardStat, approxInterest } from '../cards';
@@ -31,7 +31,7 @@ export default function Budget() {
   const firstYm = data.txs.reduce((m, x) => (x.date.slice(0, 7) < m ? x.date.slice(0, 7) : m), monthAdd(cur0, -1));
   const [ym, setYm] = useState(cur0);
   const isCur = ym === cur0;
-  const future = ym > cur0;
+  const est = isEstimate(data, ym); // beklenen gelirler gelene kadar rakamlar tahmini
   const mb = monthBudget(data, ym, lang);
   const prev = monthBudget(data, monthAdd(ym, -1), lang);
   const cur = data.currency;
@@ -123,13 +123,13 @@ export default function Budget() {
           </TouchableOpacity>
         ) : null}
 
-        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} leftLabel={L('Kalan bütçe', 'Budget left')} nextCard={cash.nextCard}>
+        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} leftLabel={L('Kalan bütçe', 'Budget left')} nextCard={cash.nextCard} est={est}>
           {mb.carry < -0.5 ? (
             <Text style={s.bandNote}>{prev.card > 0.5
                 ? L(`Devrin içi: geçen ay kartla harcanan −${num(prev.card)}, kart dışında ${mb.carry + prev.card >= 0 ? 'artan +' : 'açık −'}${num(Math.abs(mb.carry + prev.card))}.`, `Carried over: card spending last month −${num(prev.card)}, everything else ${mb.carry + prev.card >= 0 ? '+' : '−'}${num(Math.abs(mb.carry + prev.card))}.`)
                 : L(`Önceki aylardan ${num(-mb.carry)} açık bu aya devretti.`, `A shortfall of ${num(-mb.carry)} carried over from earlier months.`)}</Text>
           ) : null}
-          {future ? <Text style={s.bandNote}>{L('Tahmini: her ay tekrarlananlar, taksitler ve bu aya girilen kayıtlar.', 'Estimate: repeating items, installments and entries for this month.')}</Text> : null}
+          {est ? <Text style={s.bandNote}>{L('Tahmini: bu ayın beklenen gelirlerinin hepsine Geldi deyince bu yazı kalkar.', 'Estimate: this label goes away once all expected income is marked Received.')}</Text> : null}
         </BudgetBand>
         <Text style={s.diffNote}>
           {L(
@@ -231,7 +231,7 @@ export default function Budget() {
                 ) : null}
               </>
             ) : null}
-            <View style={s.lineD}><Text style={[s.dk, { fontWeight: '800' }]}>{L('Kalan bütçe', 'Budget left')}{future ? L(' (tahmini)', ' (estimate)') : ''}</Text><Text style={[s.dv, { fontWeight: '800' }, mb.remaining < 0 && { color: '#c0392b' }]}>{sgn(mb.remaining)}</Text></View>
+            <View style={s.lineD}><Text style={[s.dk, { fontWeight: '800' }]}>{L('Kalan bütçe', 'Budget left')}{est ? L(' (tahmini)', ' (estimate)') : ''}</Text><Text style={[s.dv, { fontWeight: '800' }, mb.remaining < 0 && { color: '#c0392b' }]}>{sgn(mb.remaining)}</Text></View>
           </View>
         ) : null}
 
