@@ -30,6 +30,7 @@ const chargesOf = (d: Data, c: Card) => d.txs.filter((x) => x.type === 'expense'
 export function carryInfo(d: Data, c: Card): { cover: string; due: string; rest: boolean } | null {
   if (c.carry === undefined || !c.carryAt) return null;
   const at = c.carryAt;
+  if (c.carryCover && c.carryDue) return { cover: c.carryCover, due: c.carryDue, rest: !!c.carryRest };
   const cut = lastCutAt(c, at);
   const due0 = dueOfCut(c, cut);
   if (at <= due0) return { cover: cut, due: due0, rest: false };
@@ -69,10 +70,11 @@ export function cardDues(d: Data, upTo: string, lang: 'tr' | 'en'): Item[] {
       excess = Math.max(0, sum(pays.filter((p) => p.date > st.lastCut).map((p) => ({ amount: inAppPart(d, p) }))) - st.lastStatement);
     }
     const lastIn = info && info.cover > st.lastCut ? info.cover : st.lastCut;
-    const rows: Record<string, { amount: number; owed: number; upto: string; openCut?: string; late?: boolean }> = {};
+    const rows: Record<string, { amount: number; owed: number; upto: string; raw?: string; openCut?: string; late?: boolean }> = {};
     if (owed > 0.005) {
+      const raw = due;
       if (c.deferYm && c.deferYm >= cur && c.deferYm > due.slice(0, 7)) due = occurrence(c.deferYm, dueDay(c));
-      rows[due] = { amount: owed, owed, upto: lastIn, late: due < t };
+      rows[due] = { amount: owed, owed, upto: lastIn, raw, late: due < t };
     }
     const open: Record<string, number> = {};
     for (const x of charges) {
@@ -86,7 +88,7 @@ export function cardDues(d: Data, upTo: string, lang: 'tr' | 'en'): Item[] {
       const amt = open[cut] - used;
       const k = dueOfCut(c, cut);
       const r = rows[k];
-      rows[k] = { amount: (r?.amount ?? 0) + amt, owed: r?.owed ?? 0, upto: cut, openCut: cut, late: r?.late };
+      rows[k] = { amount: (r?.amount ?? 0) + amt, owed: r?.owed ?? 0, upto: cut, raw: r?.raw, openCut: cut, late: r?.late };
     }
     for (const [k, r] of Object.entries(rows)) {
       if (r.amount <= 0.005) continue;
@@ -103,12 +105,53 @@ export function cardDues(d: Data, upTo: string, lang: 'tr' | 'en'): Item[] {
         cardDue: c.id,
         cardUpto: r.upto,
         cardOwed: r2(r.owed),
+        cardDueOn: r.openCut ? k : r.raw ?? k,
         ...(r.openCut ? { cutOn: r.openCut } : {}),
         ...(r.late ? { late: 1 } : {}),
       });
     }
   }
   return out;
+}
+
+// Kartın sıradaki ekstresi: ödeneceklerdeki ilk satırı; hiç borcu yoksa tutarı 0 olan boş satır
+export function nextDue(d: Data, c: Card, lang: 'tr' | 'en'): Item {
+  const t = today();
+  const row = cardDues(d, monthAdd(t.slice(0, 7), 1), lang)
+    .filter((x) => x.cardDue === c.id)
+    .sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+  if (row) return row;
+  const st = cardStat(d, c);
+  const closed = t <= st.due; // son kesilen ekstrenin ödemesi geçmedi; geçtiyse sıradaki kesim
+  const due = closed ? st.due : dueOfCut(c, st.nextCut);
+  const tag = cardLabel(c, d.cards, lang);
+  return { id: `carddue-${c.id}-${due}`, type: 'expense', title: tag, cat: 'card_old', tag, amount: 0, date: due, by: '', cardDue: c.id, cardUpto: closed ? st.lastCut : st.nextCut, cardOwed: 0, cardDueOn: due, ...(closed ? {} : { cutOn: st.nextCut }) };
+}
+
+// Satırın tutarı düzeltilince karta yazılacaklar ('Ekstreleri gir' de aynı kaydı kullanır). Yazılan, satırda görünen tutardır:
+// bugün yapılmış ödeme ve bu ekstreye girecek ileri tarihli taksitler carry'den ayıklanır, yoksa iki kez sayılırlar.
+export function stmtPatch(d: Data, c: Card, row: Item, amount: number, lang: 'tr' | 'en'): Partial<Card> {
+  const t = today();
+  const st = cardStat(d, c);
+  const y = new Date(t + 'T12:00:00');
+  y.setDate(y.getDate() - 1);
+  const yesterday = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  const cut = (row.cardUpto ?? st.lastCut) <= st.lastCut; // ekstresi kesilmiş mi
+  const info = carryInfo(d, c);
+  const base: Partial<Card> = {
+    carryAt: t,
+    // Kesilmemiş dönemde dün: bugün sonradan girilecek harcama da üstüne eklensin
+    carryCover: cut || yesterday < st.lastCut ? st.lastCut : yesterday,
+    // Ertelenmiş kesilmiş ekstre ertelendiği ayda kalır (deferYm); kesilmemişte satırın kendi günü
+    carryDue: cut ? row.cardDueOn ?? row.date : row.date,
+    carryRest: cut && !!info?.rest && (c.carryAt ?? '') >= st.lastCut,
+    ...(cut ? {} : { deferYm: undefined }),
+  };
+  // Aynı satıra düşen diğer kayıtların payı: büyük bir tutarla hesaplatıp farkı alınır
+  const probe = 1e9;
+  const c2 = { ...c, ...base, carry: probe };
+  const got = cardDues({ ...d, cards: d.cards.map((x) => (x.id === c.id ? c2 : x)) }, monthAdd(row.date.slice(0, 7), 1), lang).find((x) => x.id === row.id)?.amount ?? probe;
+  return { ...base, carry: r2(amount - (got - probe)) };
 }
 
 // Kart ödemesinin uygulamaya girilmiş harcamalara giden kısmı (gerisi eski borç: card_old gideri olarak ayrıca kayıtlı)

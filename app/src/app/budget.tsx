@@ -7,7 +7,7 @@ import { useStore, money, today, numLocale, numText, parseNum, monthAdd } from '
 import { monthBudget, spendBase } from '../budget';
 import { amtOf } from '../Suggest';
 import { cardStat, approxInterest } from '../cards';
-import { cardDues, carryInfo, cashMonth } from '../cashflow';
+import { carryInfo, cashMonth, nextDue, stmtPatch } from '../cashflow';
 import { cardLabel } from '../names';
 import { MONTHS } from '../DateField';
 import { GROUPS, groupOf, catLabel, subColor } from '../categories';
@@ -50,8 +50,8 @@ export default function Budget() {
   const [stmtOpen, setStmtOpen] = useState(false);
   const [stmtIn, setStmtIn] = useState<Record<string, string>>({});
   // Kartın sıradaki ödemesi (kesilmiş ekstre + dönem harcaması): ana sayfadaki ilk ödenecek satırıyla aynı rakam
-  const dueList = cardDues(data, monthAdd(cur0, 1), lang);
-  const dueOf = (id: string) => dueList.filter((x) => x.cardDue === id).sort((a, b) => (a.date < b.date ? -1 : 1))[0]?.amount ?? 0;
+  const dueRows = Object.fromEntries(data.cards.filter((c) => c.kind === 'credit').map((c) => [c.id, nextDue(data, c, lang)]));
+  const dueOf = (id: string) => dueRows[id]?.amount ?? 0;
   const debtCards = data.cards.filter((c) => c.kind === 'credit' && (cardStat(data, c).used > 0.005 || dueOf(c.id) > 0.005));
   function openStmt() {
     setStmtIn(Object.fromEntries(debtCards.map((c) => [c.id, numText(dueOf(c.id), lang)])));
@@ -62,7 +62,7 @@ export default function Budget() {
       const v = parseNum(stmtIn[c.id] ?? '', lang);
       if (!isFinite(v) || v < 0) continue;
       // Yeni ekstre girilince eski erteleme biter; ödeme ayı kartın son ödeme gününden gelir
-      if (Math.abs(v - dueOf(c.id)) > 0.005) updateCard(c.id, { carry: Math.round(v * 100) / 100, carryAt: today(), deferYm: undefined });
+      if (Math.abs(v - dueOf(c.id)) > 0.005) updateCard(c.id, { ...stmtPatch(data, c, dueRows[c.id], v, lang), deferYm: undefined });
     }
     setBudgetReady(cur0, 'entered');
     setStmtOpen(false);
