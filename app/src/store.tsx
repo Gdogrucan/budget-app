@@ -11,7 +11,7 @@ function deviceCurrency() {
   return ['TRY', 'USD', 'EUR', 'GBP', 'PHP'].includes(c) ? c : 'USD';
 }
 import { oldDebtPart } from './cashflow';
-import { catLabel, DEFAULT_PLAN, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
+import { catLabel, DEFAULT_PLAN, OPENING_CAT, PLAN_KEYS, PLAN_CATS, groupOf } from './categories';
 
 export type Tx = {
   id: string;
@@ -34,6 +34,7 @@ export type Tx = {
   totalRepay?: number; // bankanın söylediği toplam geri ödeme (taksitler toplamı)
   paidOn?: string; // geçmiş aydan kalan taksit hangi gün ödendi
   late?: number; // kredi: gecikmedeki taksit sayısı (gruptaki bütün taksitlerde aynı)
+  lateAt?: string; // gecikme sayısının elle artırıldığı gün; vadesi bundan (yoksa kaydın girildiği günden) önceki taksitler o sayının içindedir
   closeOf?: string; // erken kapama ödemesi: hangi kredi grubunu kapattı
   snap?: { n: number; minI: number; first: string; monthly: number; principal?: number; fee?: number }; // kapama anında kredinin özeti (taksit kaydı kalmasa da arşivde görünsün)
   gunG?: string; // gün: sıra gelince alınan toplu para (gelir), bağlı gün grubu
@@ -201,7 +202,7 @@ type Ctx = {
   sellAsset: (id: string, qty: number, sale: { sellPrice: number; sellCur: string; sellDate: string }, income: Omit<Tx, 'id' | 'by'> | null) => void;
   removeSold: (id: string) => void;
   depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
-  setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number; totalRepay?: number }) => void;
+  setLoanMeta: (g: string, p: { principal?: number; late?: number; lateAt?: string; fee?: number; totalRepay?: number }) => void;
   // Eski kayıt düzeltmesi: kredi kartıyla ödenmiş girilen kredi taksitleri. Geçmiştekiler ödendi kalır (kart borcundan çıkar), gelecektekiler ödenecek olur
   unCardLoan: (g: string) => void;
   setCurrency: (c: string) => void;
@@ -378,6 +379,26 @@ export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budg
   );
   const asc = ym > today().slice(0, 7);
   return all.sort((a, b) => (a.date === b.date ? 0 : (a.date < b.date ? -1 : 1) * (asc ? 1 : -1)));
+}
+
+// Ödenecek / beklenen mi: tarihi gelmemiş ya da (taksit, tekrar) tarihi geçip 'Öde' / 'Geldi' denmemiş kayıt.
+// Kredi kartıyla ödenenler ve abonelikler kendiliğinden ödenir, onay istemez.
+export function pendingCheck(d: Data) {
+  const t = today();
+  const prevYm = monthAdd(t.slice(0, 7), -1);
+  const credit = new Set(d.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
+  return (x: Item) =>
+    !!x.cardDue ||
+    (!x.fromPlan && !x.paid && !(x.pay && credit.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > t || x.paid === false || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
+}
+
+// Ayın Kalan'ı tahmini mi (28 Ara kararı): o ayın beklenen gelirlerinin hepsine 'Geldi' denene kadar. Ödenmemiş giderler
+// yazıyı tutmaz (çoğu sabit; değişirse rakam zaten değişir). Hiç geliri olmayan gelecek ay da tahminidir, geçmiş ay hiç değildir.
+export function isEstimate(d: Data, ym: string) {
+  const cur = today().slice(0, 7);
+  if (ym < cur) return false;
+  const inc = monthItems(d, ym).filter((x) => x.type === 'income' && x.cat !== OPENING_CAT);
+  return inc.length ? inc.some(pendingCheck(d)) : ym > cur;
 }
 
 // Geçen aylardan devreden para: ilk kayıtlı aydan başlayarak her ayın (gelir + devreden − gerçek gider) farkı bir sonraki aya geçer.

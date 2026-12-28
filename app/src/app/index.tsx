@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import * as Notifications from 'expo-notifications';
 import BudgetBand from '../BudgetBand';
 import MonthTabs, { monthDiff } from '../MonthTabs';
-import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, showDate, occurrence as occurrenceOf, numLocale } from '../store';
+import { useStore, money, today, monthAdd, monthItems, parseNum, numText, carryFor, isEstimate, pendingCheck, showDate, occurrence as occurrenceOf, numLocale } from '../store';
 import type { Item } from '../store';
 import { DateField, MONTHS } from '../DateField';
 import { confirmAction, notify } from '../confirm';
@@ -161,9 +161,7 @@ export default function Home() {
   const tdy = today();
   const creditIds = new Set(data.cards.filter((c) => c.kind === 'credit').map((c) => c.id));
   const prevYm = monthAdd(cur, -1);
-  const isPending = (x: Item) =>
-    !!x.cardDue ||
-    (!x.fromPlan && !x.paid && !(x.pay && creditIds.has(x.pay)) && x.cat !== 'subs' && x.cat !== OPENING_CAT && (x.date > tdy || x.paid === false || ((!!x.inst || !!x.rid || !!x.virtual) && x.date.slice(0, 7) >= prevYm)));
+  const isPending = pendingCheck(data);
   // Bu ay görünümünde geçen aydan kalmış onaylanmamış taksitler de en üstte (gecikmiş)
   // 'Ödendi mi? Hayır' denen geçmiş tarihli giderler de (hangi aydan olursa olsun) bu ayda gecikmiş görünür
   const overdue: Item[] = off === 0 ? data.txs.filter((x) => x.type === 'expense' && ((x.date.startsWith(prevYm) && x.inst) || (x.paid === false && x.date < `${cur}-01`)) && isPending(x)) : [];
@@ -1499,7 +1497,7 @@ export default function Home() {
             </Text>
           </TouchableOpacity>
         ) : null}
-        <BudgetBand mb={cash} ym={target} lang={lang} currency={data.currency} leftLabel={L('Kalan nakit', 'Cash left')} nextCard={cash.nextCard} onDevir={() => setStartOpen(!startOpen)} devirOpen={startOpen}>
+        <BudgetBand mb={cash} ym={target} lang={lang} currency={data.currency} leftLabel={L('Kalan nakit', 'Cash left')} nextCard={cash.nextCard} est={isEstimate(data, target)} onDevir={() => setStartOpen(!startOpen)} devirOpen={startOpen}>
           {startOpen ? (
             <Text style={[s.small, { marginTop: 6 }]}>
               {openingSum ? L(`Başlangıç bakiyesi ${num(openingSum)}`, `Opening ${num(openingSum)}`) + '\n' : ''}

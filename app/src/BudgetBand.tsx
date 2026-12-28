@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { numLocale, monthAdd, today } from './store';
+import { numLocale, monthAdd } from './store';
 import { MONTHS } from './DateField';
 
 // Üst bant (Ana sayfa: nakit akışı, Bütçe sayfası: bütçe; düzen aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
@@ -21,6 +21,7 @@ export default function BudgetBand({
   currency,
   leftLabel,
   nextCard,
+  est,
   onDevir,
   devirOpen,
   children,
@@ -31,6 +32,7 @@ export default function BudgetBand({
   currency: string;
   leftLabel: string;
   nextCard: number;
+  est?: boolean; // beklenen gelirlerin hepsi gelmedi: 'Tahmini' yazar
   onDevir?: () => void;
   devirOpen?: boolean;
   children?: ReactNode;
@@ -47,8 +49,6 @@ export default function BudgetBand({
   // Devir gelirden hep küçük kalır; artıysa yeşil, eksiyse kırmızı
   const devirT = `${devir > 0 ? '+' : ''}${short(devir, currency)}`;
   const devirSize = Math.min(16, Math.min(sz(incT), sz(expT)) - 3);
-  // Gelecek ayın rakamları kesin değil: her ay tekrarlananlar, taksitler ve ödenecekler
-  const est = ym > today().slice(0, 7);
   const DevirWrap = onDevir ? TouchableOpacity : View;
   return (
     <View style={s.card}>
