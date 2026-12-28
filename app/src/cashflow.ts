@@ -219,3 +219,32 @@ export function oldDebtPart(d: Data, c: Card, amount: number, upto: string) {
   const oldLeft = Math.max(0, (c.opening ?? 0) - booked);
   return r2(Math.max(0, Math.min(oldLeft, amount - unpaid)));
 }
+
+// Ödenecek ekstrelerin eski borç kısmı: uygulamaya harcama olarak girilmemiş borç (kullanmaya başlamadan önceki ya da
+// bankanın ekstrede fazladan gösterdiği). Bütçeye hiçbir ayda yazılmadığı için ödeneceği ayın planlanan gideridir.
+// oldDebtPart ile aynı kural (ödenince aynı tutar gider olur): önce girilmiş harcamalar kapanır, artanı eski borçtur.
+export function dueOldParts(d: Data, upTo: string, lang: 'tr' | 'en'): { due: Item; old: number }[] {
+  const cur = today().slice(0, 7);
+  const dues = cardDues(d, upTo, lang).sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
+  const out: { due: Item; old: number }[] = [];
+  for (const c of d.cards) {
+    const own = dues.filter((x) => x.cardDue === c.id);
+    if (!own.length) continue;
+    // Kartla ödenen tekrarların (abonelik) henüz oluşmamış ayları da harcamadır, eski borç sanılmasın
+    const virt: Item[] = [];
+    if (d.recs.some((r) => r.pay === c.id && r.type === 'expense')) for (let m = cur; m <= upTo; m = monthAdd(m, 1)) virt.push(...monthItems(d, m).filter((x) => x.virtual && x.type === 'expense' && x.pay === c.id));
+    let cum = 0;
+    let done = 0;
+    let upto = '';
+    for (const due of own) {
+      cum += due.amount;
+      if ((due.cardUpto ?? '') > upto) upto = due.cardUpto ?? '';
+      const last = upto;
+      const total = oldDebtPart(d, c, cum - sum(virt.filter((x) => x.date <= last)), last);
+      const old = Math.max(0, r2(total - done));
+      done += old;
+      out.push({ due, old });
+    }
+  }
+  return out;
+}

@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, today, numLocale, numText, parseNum, monthAdd } from '../store';
+import { useStore, money, today, numLocale, numText, parseNum, monthAdd, showDate } from '../store';
 import { monthBudget, spendBase } from '../budget';
 import { amtOf } from '../Suggest';
 import { cardStat, approxInterest } from '../cards';
@@ -84,9 +84,11 @@ export default function Budget() {
 
   // Harcama detayı: ana kalemler (bu ay / geçen ay), çubuk = gelire oranı
   const exps = (b: typeof mb) => b.items.filter((x) => x.type === 'expense' && !x.fromPlan);
+  // Eski kart borcu Diğer'de değil kendi kutusunda; kartla yapılan harcama kendi kaleminde kalır
+  const boxOf = (x: { cat?: string }) => (x.cat === 'card_old' ? 'cardbill' : groupOf(x.cat));
   const byGroup = (b: typeof mb) => {
     const r: Record<string, number> = {};
-    for (const x of exps(b)) r[groupOf(x.cat)] = (r[groupOf(x.cat)] ?? 0) + x.amount;
+    for (const x of exps(b)) r[boxOf(x)] = (r[boxOf(x)] ?? 0) + x.amount;
     return r;
   };
   const gNow = byGroup(mb);
@@ -95,6 +97,15 @@ export default function Budget() {
   const pctOf = (v: number, base0: number) => (base0 > 0 ? (v / base0) * 100 : 0);
   const pctTxt = (v: number) => (v > 0 && v < 1 ? pct('<1') : pct(Math.round(v)));
   const barMax = Math.max(1, incBase, ...Object.values(gNow), ...Object.values(gPrev));
+  const boxes = [...GROUPS.map((g) => ({ key: g.key, tr: g.tr, en: g.en, color: g.color })), { key: 'cardbill', tr: '💳 Kredi kartı', en: '💳 Credit card', color: '#2563eb' }];
+  // Kart kutusu: bu ay ödenen/ödenecek borcun tamamı görünür, bütçeden sadece daha önce sayılmamış kısmı düşer
+  const billSum = mb.cards.reduce((n, x) => n + x.amount, 0);
+  const billOld = gNow.cardbill ?? 0;
+  const billBefore = Math.max(0, billSum - billOld);
+  const showBox = (k: string) => (gNow[k] ?? 0) !== 0 || (gPrev[k] ?? 0) !== 0 || (k === 'cardbill' && billSum > 0.5);
+  const devir = mb.carry + mb.opening;
+  const sgn = (n: number) => (n < 0 ? '−' : '+') + num(Math.abs(n));
+  const cash = cashMonth(data, ym, lang);
   const [catOpen, setCatOpen] = useState<string | null>(null);
 
   const monthName = (x: string) => MONTHS[lang][Number(x.slice(5, 7)) - 1] + (x.slice(0, 4) !== cur0.slice(0, 4) ? ` ${x.slice(0, 4)}` : '');
@@ -112,7 +123,7 @@ export default function Budget() {
           </TouchableOpacity>
         ) : null}
 
-        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} leftLabel={L('Kalan bütçe', 'Budget left')} nextCard={cashMonth(data, ym, lang).nextCard}>
+        <BudgetBand mb={mb} ym={ym} lang={lang} currency={cur} leftLabel={L('Kalan bütçe', 'Budget left')} nextCard={cash.nextCard}>
           {mb.carry < -0.5 ? (
             <Text style={s.bandNote}>{prev.card > 0.5
                 ? L(`Devrin içi: geçen ay kartla harcanan −${num(prev.card)}, kart dışında ${mb.carry + prev.card >= 0 ? 'artan +' : 'açık −'}${num(Math.abs(mb.carry + prev.card))}.`, `Carried over: card spending last month −${num(prev.card)}, everything else ${mb.carry + prev.card >= 0 ? '+' : '−'}${num(Math.abs(mb.carry + prev.card))}.`)
@@ -120,6 +131,12 @@ export default function Budget() {
           ) : null}
           {future ? <Text style={s.bandNote}>{L('Tahmini: her ay tekrarlananlar, taksitler ve bu aya girilen kayıtlar.', 'Estimate: repeating items, installments and entries for this month.')}</Text> : null}
         </BudgetBand>
+        <Text style={s.diffNote}>
+          {L(
+            `ℹ️ Bütçe, kartla harcadığını harcadığın ayda düşer; Ana sayfa ise parayı hesabından çıkacağı ayda düşer (orada bu ay kalan ${num(cash.remaining)}).`,
+            `ℹ️ Budget deducts card spending in the month you spend it; Home deducts it when the money leaves your account (left there this month: ${num(cash.remaining)}).`
+          )}
+        </Text>
 
         {/* Artı Kalan (YNAB mantığı): olduğu gibi sonraki aya devreder ya da birikime aktarılır */}
         {isCur && mb.remaining > 0.5 ? (
@@ -164,10 +181,10 @@ export default function Budget() {
         ) : null}
 
         {/* Harcama detayı: ana kalemler, gelire oranı, geçen ayla karşılaştırma; dokununca alt kalemler */}
-        {GROUPS.some((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0) ? (
+        {boxes.some((g) => showBox(g.key)) || Math.abs(devir) > 0.5 ? (
           <View style={s.box}>
             <Text style={s.boxT}>{L('Harcama detayı', 'Spending details')}</Text>
-            {GROUPS.filter((g) => (gNow[g.key] ?? 0) !== 0 || (gPrev[g.key] ?? 0) !== 0).map((g) => {
+            {boxes.filter((g) => showBox(g.key)).map((g) => {
               const v = gNow[g.key] ?? 0;
               const pv = gPrev[g.key] ?? 0;
               const diff = pv > 0 ? Math.round(((v - pv) / pv) * 100) : null;
@@ -190,10 +207,31 @@ export default function Budget() {
                     {L(`Geçen ay ${num(pv)}`, `Last month ${num(pv)}`)}
                     {diff !== null && diff !== 0 ? (diff > 0 ? ` · ▲ ${pct(diff)}` : ` · ▼ ${pct(-diff)}`) : ''}
                   </Text>
+                  {g.key === 'cardbill' && billBefore > 0.5 ? (
+                    <Text style={s.small}>
+                      {L(
+                        `Bu ayki kart ödemesi toplam ${num(billSum)}. ${num(billBefore)} kadarı harcandığı ayda düştü, ikinci kez düşmez.`,
+                        `Card payments this month: ${num(billSum)}. ${num(billBefore)} of it was counted when spent, not deducted again.`
+                      )}
+                    </Text>
+                  ) : null}
                 </TouchableOpacity>
               );
             })}
             <Text style={s.hint2}>{L('Renkli çubuk bu ay, gri çubuk geçen ay. Yüzde: gelirin ne kadarı.', 'Colored bar this month, grey last month. Percent of income.')}</Text>
+            {/* Kalan nasıl çıktı: üst banttaki rakamla aynı toplam, devir dahil */}
+            <View style={s.sumSep} />
+            <View style={s.lineD}><Text style={s.dk}>{L('Gelir', 'Income')}</Text><Text style={[s.dv, { color: '#1e8449' }]}>{sgn(mb.income)}</Text></View>
+            <View style={s.lineD}><Text style={s.dk}>{L('Yukarıdaki harcamalar', 'Spending above')}</Text><Text style={[s.dv, { color: '#c0392b' }]}>{sgn(-mb.expense)}</Text></View>
+            {Math.abs(devir) > 0.5 ? (
+              <>
+                <View style={s.lineD}><Text style={s.dk}>{L('Geçen aydan devir', 'Carried over')}</Text><Text style={[s.dv, { color: devir < 0 ? '#c0392b' : '#1e8449' }]}>{sgn(devir)}</Text></View>
+                {mb.carry < -0.5 && prev.card > 0.5 ? (
+                  <Text style={s.small}>{L(`${monthName(monthAdd(ym, -1))} ayında kartla harcanan ${num(prev.card)} bunun içinde.`, `Includes ${num(prev.card)} spent by card in ${monthName(monthAdd(ym, -1))}.`)}</Text>
+                ) : null}
+              </>
+            ) : null}
+            <View style={s.lineD}><Text style={[s.dk, { fontWeight: '800' }]}>{L('Kalan bütçe', 'Budget left')}{future ? L(' (tahmini)', ' (estimate)') : ''}</Text><Text style={[s.dv, { fontWeight: '800' }, mb.remaining < 0 && { color: '#c0392b' }]}>{sgn(mb.remaining)}</Text></View>
           </View>
         ) : null}
 
@@ -212,7 +250,7 @@ export default function Budget() {
                 {mb.bySource.unpaid > 0 ? (
                   <View style={[s.lineD, { marginTop: 10 }]}><Text style={[s.dk, { fontSize: 15 }]}>⏳ {L('Henüz ödenmedi', 'Not paid yet')}</Text><Text style={[s.dv, { fontSize: 15 }]}>{num(mb.bySource.unpaid)}</Text></View>
                 ) : null}
-                <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart borcu ödemesi gider değildir.', 'Card spending counts in the month it is made. Paying the card is not an expense.')}</Text>
+                <Text style={s.hint2}>{L('Kartla harcama, çekildiği ayın bütçesinden düşer. Kart ödemesi ikinci kez düşmez; sadece uygulamaya girilmemiş eski borç, ödeneceği ayda düşer.', 'Card spending counts in the month it is made. Paying the card is not deducted again; only older debt never entered here counts, in the month it is due.')}</Text>
               </>
             ) : null}
           </TouchableOpacity>
@@ -236,7 +274,7 @@ export default function Budget() {
                   </View>
                 ))
               : null}
-            {defOpen ? <Text style={s.hint2}>{L('Harcama zaten çekildiği ayda sayıldı; bu borç bütçeden tekrar düşmez, faizi işler.', 'Already counted when spent; it is not deducted again, interest applies.')}</Text> : null}
+            {defOpen ? <Text style={s.hint2}>{L('Uygulamaya girdiğin harcamalar çekildiği ayda sayıldı, tekrar düşmez. Daha önceki borç ödeneceği ayın bütçesinde. Faizi işler.', 'Spending you entered was counted when spent. Older debt is in the budget of the month it is due. Interest applies.')}</Text> : null}
           </TouchableOpacity>
         ) : null}
 
@@ -256,9 +294,38 @@ export default function Budget() {
         <SafeAreaView style={s.screen}>
           {catOpen
             ? (() => {
+                if (catOpen === 'cardbill')
+                  return (
+                    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+                      <View style={[s.row, { alignItems: 'center' }]}>
+                        <Text style={[s.h1, { flex: 1, marginBottom: 0 }]}>{L('Kredi kartı', 'Credit card')} · {monthName(ym)}</Text>
+                        <TouchableOpacity onPress={() => setCatOpen(null)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                          <Text style={{ fontSize: 28, color: '#5b6785' }}>×</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={s.note}>{L(`Bu ayki kart ödemesi ${num(billSum)} · bu ayın bütçesinden düşen ${num(billOld)}`, `Card payments ${num(billSum)} · deducted this month ${num(billOld)}`)}</Text>
+                      <View style={s.box}>
+                        {mb.cards.map((x) => (
+                          <View key={x.id} style={s.catRow}>
+                            <View style={s.rowBetween}>
+                              <Text style={[s.dk, { flex: 1 }]} numberOfLines={1}>{x.card}</Text>
+                              <Text style={s.dv}>{num(x.amount)}</Text>
+                            </View>
+                            <Text style={s.small}>
+                              {showDate(x.date)} · {x.paid ? L('ödendi', 'paid') : L('ödenecek', 'to pay')}
+                              {x.old > 0.5 ? L(` · bu aydan düşen ${num(x.old)}`, ` · deducted now ${num(x.old)}`) : ''}
+                              {x.amount - x.old > 0.5 ? L(` · harcandığı ayda düşen ${num(x.amount - x.old)}`, ` · deducted when spent ${num(x.amount - x.old)}`) : ''}
+                            </Text>
+                          </View>
+                        ))}
+                        {!mb.cards.length ? <Text style={s.note}>—</Text> : null}
+                      </View>
+                      <Text style={s.hint2}>{L('Bu aydan düşen: uygulamaya harcama olarak girilmemiş eski borç ve bankanın eklediği fark.', 'Deducted now: older debt never entered here as spending, plus any difference your bank added.')}</Text>
+                    </ScrollView>
+                  );
                 const g = GROUPS.find((x) => x.key === catOpen)!;
-                const list = exps(mb).filter((x) => groupOf(x.cat) === catOpen);
-                const plist = exps(prev).filter((x) => groupOf(x.cat) === catOpen);
+                const list = exps(mb).filter((x) => boxOf(x) === catOpen);
+                const plist = exps(prev).filter((x) => boxOf(x) === catOpen);
                 const subs: Record<string, number> = {};
                 const psubs: Record<string, number> = {};
                 for (const x of list) subs[x.cat ?? catOpen] = (subs[x.cat ?? catOpen] ?? 0) + x.amount;
@@ -382,6 +449,8 @@ const s = StyleSheet.create({
   pop: { backgroundColor: 'white', borderRadius: 18, padding: 18, width: '100%', maxWidth: 420, maxHeight: '90%' },
   sheetTitle: { fontSize: 20, fontWeight: '700', color: '#0B1F4B', marginBottom: 6 },
   detail: { fontSize: 12, color: '#6c4fd8', fontWeight: '700', backgroundColor: '#f3efff', borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8, overflow: 'hidden' },
+  diffNote: { color: '#5b6785', fontSize: 12, marginTop: 10, lineHeight: 17 },
+  sumSep: { height: 1, backgroundColor: '#e3e7f0', marginTop: 12, marginBottom: 4 },
   bandNote: { color: '#aab6d6', fontSize: 11, marginTop: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   pill: { backgroundColor: '#e8f5ee', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 16 },

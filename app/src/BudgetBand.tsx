@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { numLocale, monthAdd } from './store';
+import { numLocale, monthAdd, today } from './store';
 import { MONTHS } from './DateField';
 
 // Üst bant (Ana sayfa: nakit akışı, Bütçe sayfası: bütçe; düzen aynı): Gelir (yeşil) ve Gider (kırmızı) yan yana aynı boyda,
@@ -47,6 +47,8 @@ export default function BudgetBand({
   // Devir gelirden hep küçük kalır; artıysa yeşil, eksiyse kırmızı
   const devirT = `${devir > 0 ? '+' : ''}${short(devir, currency)}`;
   const devirSize = Math.min(16, Math.min(sz(incT), sz(expT)) - 3);
+  // Gelecek ayın rakamları kesin değil: her ay tekrarlananlar, taksitler ve ödenecekler
+  const est = ym > today().slice(0, 7);
   const DevirWrap = onDevir ? TouchableOpacity : View;
   return (
     <View style={s.card}>
@@ -68,7 +70,10 @@ export default function BudgetBand({
       </View>
       {children ? <View>{children}</View> : null}
       <View style={s.sep} />
-      <Text style={s.label}>{leftLabel}</Text>
+      <View style={s.leftRow}>
+        <Text style={s.label}>{leftLabel}</Text>
+        {est ? <Text style={s.est}>{L('Tahmini', 'Estimate')}</Text> : null}
+      </View>
       <Text style={[s.big, { fontSize: bigSize }, left < 0 && { color: '#ff6b6b' }]} numberOfLines={1}>{leftText}</Text>
       {nextCard > 0.005 ? (
         <Text style={s.cardNext} numberOfLines={2}>
@@ -89,6 +94,8 @@ const s = StyleSheet.create({
   devir: { color: '#aab6d6', fontSize: 12, marginTop: 8 },
   devirNum: { color: '#aab6d6', fontWeight: '700', marginTop: 1 },
   sep: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 12 },
+  leftRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  est: { color: '#0B1F4B', backgroundColor: '#FFD60A', fontSize: 11, fontWeight: '800', borderRadius: 8, paddingVertical: 2, paddingHorizontal: 8, overflow: 'hidden' },
   big: { color: 'white', fontWeight: '800', marginTop: 2 },
   cardNext: { color: '#FFD60A', fontSize: 12, marginTop: 6 },
 });

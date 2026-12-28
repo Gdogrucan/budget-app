@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-nati
 import { webNarrow } from './web';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { useStore, money, monthItems, monthAdd, today, carryFor, showDate, numLocale } from './store';
+import { useStore, money, monthAdd, today, showDate, numLocale } from './store';
 import type { Item } from './store';
 import { catLabel, catColor, subColor, groupOf } from './categories';
 import { KINDS } from './assets';
@@ -11,6 +11,7 @@ import { cachedPrices, unitPrice } from './prices';
 import type { Prices } from './prices';
 import { Pie } from './Pie';
 import { cardLabel } from './names';
+import { monthBudget } from './budget';
 
 // Analiz: seçilen ayda para nereden geldi, nereye gitti; bütçe tuttu mu; geçen aya göre ne değişti;
 // hangi kartla ne harcandı; yatırıma ne ayrıldı.
@@ -56,7 +57,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
   // Ayın gerçek rakamları (onaylanmış bütçeler gider sayılmaz)
   const sums = (m: string) => {
-    const items = monthItems(data, m, 'spend');
+    const { items, carry } = monthBudget(data, m, lang); // Bütçe sayfasıyla aynı rakamlar
     const inc = items.filter((x) => x.type === 'income');
     const exp = items.filter((x) => x.type === 'expense' && !x.fromPlan);
     const byCat = (list: Item[]) => {
@@ -66,6 +67,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
     };
     return {
       items,
+      carry,
       inc,
       exp,
       income: inc.reduce((s, x) => s + x.amount, 0),
@@ -79,7 +81,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
   const now = sums(ym);
   const prev = sums(monthAdd(ym, -1));
-  const carry = carryFor(data, ym);
+  const carry = now.carry;
   const net = now.income + carry - now.expense;
 
   // Geçen aya göre en çok değişen kalemler
@@ -103,7 +105,7 @@ export function AnalysisView({ start, onClose }: { start: string; onClose: () =>
 
   // Ödeme yöntemine göre
   const byPay: Record<string, number> = {};
-  for (const x of now.exp) byPay[x.pay ?? ''] = (byPay[x.pay ?? ''] ?? 0) + x.amount;
+  for (const x of now.exp) if (!x.cardDue) byPay[x.pay ?? ''] = (byPay[x.pay ?? ''] ?? 0) + x.amount;
   const payRows = Object.entries(byPay)
     .map(([id, v]) => {
       const c = data.cards.find((k) => k.id === id);
