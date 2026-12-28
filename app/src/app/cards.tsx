@@ -5,7 +5,9 @@ import { webNarrow } from '../web';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, money, parseNum, today, showDate, numLocale } from '../store';
-import type { Card, CardKind } from '../store';
+import type { Card, CardKind, Item } from '../store';
+import { nextDue } from '../cashflow';
+import AmountEdit from '../AmountEdit';
 import { cardStat, cardInterest, limitColor, loanGroups, gunPosition, TR_CARD_RATES, cashOnHand } from '../cards';
 import type { CardInterest } from '../cards';
 import { cardLabel, loanName } from '../names';
@@ -58,6 +60,7 @@ export default function Cards() {
   const [action, setAction] = useState<null | 'pay' | 'diff' | 'balance'>(null);
   // Ekstre farkı: 'open' = bu dönem (henüz kesilmedi, bugüne yazılır), 'last' = son kesilen ekstre
   const [diffPer, setDiffPer] = useState<'open' | 'last'>('open');
+  const [stmtItem, setStmtItem] = useState<Item | null>(null); // ekstre tutarı girişi
   const [debtMode, setDebtMode] = useState<'' | 'same' | 'more'>('');
   const [amount, setAmount] = useState('');
   const [from, setFrom] = useState<string>(''); // ödeme hangi hesaptan ('' = nakit)
@@ -197,6 +200,8 @@ export default function Cards() {
         dueDay,
         ...(usedN !== undefined ? { opening: Math.round((usedN - base) * 100) / 100 } : {}),
         ...(Math.abs(carryN - oldCarry) > 0.005 ? { carry: carryN, carryAt: today(), deferYm: undefined } : {}),
+        // Tutar ya da günler elle değişince satırdaki kalemle yazılmış ekstre günleri geçersiz
+        ...(Math.abs(carryN - oldCarry) > 0.005 || cutDay !== old?.cutDay || dueDay !== old?.dueDay ? { carryCover: undefined, carryDue: undefined, carryRest: undefined } : {}),
         rate: rateN,
       };
       if (editId) updateCard(editId, c);
@@ -319,12 +324,13 @@ export default function Cards() {
                 interestOf(c, st) ? null : <Text style={s.carryWarn}>⚠ {L(`Ekstreden kalan ${money(st.carryLeft, cur)} · faiz işliyor`, `Unpaid statement ${money(st.carryLeft, cur)} · interest accrues`)}</Text>
               ) : (
                 <Text style={[s.carryWarn, { backgroundColor: '#FFD60A', color: '#0B1F4B' }]}>
-                  {L(`Ödenecek ekstre ${money(st.carryLeft, cur)} · son ödeme ${showDate(st.due)}`, `Statement ${money(st.carryLeft, cur)} · due ${showDate(st.due)}`)}
+                  {L(`Ödenecek ekstre ${money(st.carryLeft, cur)} · son ödeme ${showDate(c.carryDue ?? st.due)}`, `Statement ${money(st.carryLeft, cur)} · due ${showDate(c.carryDue ?? st.due)}`)}
                 </Text>
               )
             ) : null}
             {interestOf(c, st) ? interestBox(interestOf(c, st)!, false) : null}
-            {st.toPay > 0 ? (
+            {/* Ekstre tutarı elle girildiyse yukarıdaki satır yeter; uygulamadaki toplam ikinci bir rakam olmasın */}
+            {st.toPay > 0 && !(c.carryDue && st.carryLeft > 0) ? (
               <Text style={[s.due, st.daysToDue <= 3 && { color: '#ff6b6b' }]}>
                 {L('Ödenecek', 'To pay')} {money(st.toPay, cur)} · {L('son ödeme', 'due')} {showDate(st.due)}{' '}
                 {st.daysToDue >= 0 ? L(`(${st.daysToDue} gün kaldı)`, `(${st.daysToDue} days left)`) : L('(gecikti)', '(overdue)')}
@@ -1174,7 +1180,7 @@ export default function Cards() {
                         <View style={s.faceRow}>
                           <View style={s.faceCell}>
                             <Text style={s.faceK}>{L('Ödenecek', 'To pay')}</Text>
-                            <Text style={s.faceV} numberOfLines={1} adjustsFontSizeToFit>{fmt0(st.toPay)}</Text>
+                            <Text style={s.faceV} numberOfLines={1} adjustsFontSizeToFit>{fmt0(open.carryDue && st.carryLeft > 0 ? nextDue(data, open, lang).amount : st.toPay)}</Text>
                           </View>
                           <View style={s.faceCell}>
                             <Text style={s.faceK}>{L('Son ödeme', 'Due')}</Text>
@@ -1198,6 +1204,12 @@ export default function Cards() {
                   </View>
                   <View style={{ padding: 16 }}>
                   {open.kind === 'credit' && interestOf(open, st) ? interestBox(interestOf(open, st)!, true) : null}
+                  {open.kind === 'credit' && !action ? (
+                    <TouchableOpacity style={s.diffBar} onPress={() => setStmtItem(nextDue(data, open, lang))}>
+                      <Text style={s.diffText}>{L('✎ Ekstre tutarını gir →', '✎ Enter the statement amount →')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <AmountEdit item={stmtItem} lang={lang} onClose={() => setStmtItem(null)} />
                   {open.kind === 'credit' && !action ? (
                     <TouchableOpacity style={s.diffBar} onPress={() => startAction('diff', open)}>
                       <Text style={s.diffText}>{L('🧾 Bankadaki harcama tutarı farklı mı? Gir →', '🧾 Bank shows different spending? Enter it →')}</Text>

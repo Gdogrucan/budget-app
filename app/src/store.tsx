@@ -54,7 +54,7 @@ export type Tx = {
   date: string;
   by: string;
 };
-export type Item = Tx & { cutOn?: string; virtual?: boolean; spent?: number; cardDue?: string; cardUpto?: string; cardOwed?: number }; // cardDue: kartın ödenecek ekstresi (sanal kalem); cardUpto: içindeki son harcama günü; cardOwed: kesilmiş kısmı // spent: öneri giderinde o kalemdeki gerçek harcama
+export type Item = Tx & { cutOn?: string; virtual?: boolean; spent?: number; cardDue?: string; cardUpto?: string; cardOwed?: number; cardDueOn?: string }; // cardDue: kartın ödenecek ekstresi (sanal kalem); cardUpto: içindeki son harcama günü; cardOwed: kesilmiş kısmı; cardDueOn: erteleme/gecikme öncesi son ödeme günü // spent: öneri giderinde o kalemdeki gerçek harcama
 export type Rec = {
   id: string;
   type: 'income' | 'expense';
@@ -66,6 +66,7 @@ export type Rec = {
   last: string;
   by: string;
   pay?: string; // kartla ödenen tekrar (ör. abonelik)
+  amts?: Record<string, number>; // sadece o ayın tutarı (ay -> tutar); diğer aylar amount
 };
 export type AssetKind = 'cash' | 'deposit' | 'gold' | 'fx' | 'crypto' | 'stock' | 'fund' | 'bond' | 'bes' | 'other';
 // Duran varlık: ev, araç gibi elle girilen tahmini değer (Net durum = eldekiler − borçlar + duran varlıklar)
@@ -107,6 +108,10 @@ export type Card = {
   opening?: number; // kredi kartı: uygulamaya girilmemiş eski borç (kullanılan limiti bankayla eşitlemek için)
   carry?: number; // kredi kartı: ödenmemiş ekstre borcu (asgari ödenip kalan; faiz işler)
   carryAt?: string; // o tutarın girildiği gün (sonraki kart ödemeleri bundan düşer)
+  // Tutar satırdaki kalemle girildiyse hangi ekstre olduğu bellidir (yoksa carryAt'ten tahmin edilir, bkz. cashflow carryInfo)
+  carryCover?: string; // bu güne kadarki harcamalar tutarın içinde
+  carryDue?: string; // son ödeme günü
+  carryRest?: boolean; // önceki ekstreden ödenmeyip kalan borç (faiz işler)
   deferYm?: string; // ödenmemiş ekstre bu aya ertelendi (o aya kadar ödeneceklerde görünmez)
   rate?: number; // kredi kartı: aylık akdi faiz % (boşsa TL'de TCMB azamisi, bkz. cards.ts)
 };
@@ -177,6 +182,8 @@ type Ctx = {
   setCardChoice: (cardId: string, c: CardChoice | null) => void;
   // Tekrarlayan kaydın bu ayki (henüz gelmemiş) tutarı ödendi: gerçek kayda çevrilir
   payRec: (rid: string, date: string, pay?: string) => void;
+  // Tekrarlayan kaydın tutarı: ym verilirse sadece o ay, verilmezse bundan sonra her ay
+  setRecAmount: (rid: string, amount: number, ym?: string) => void;
   // start: borç alınca hesaba giren (gelir) / borç verince hesaptan çıkan (gider) para. dueAmt: vade kaydının tutarı (para biriminde)
   addDebt: (x: Omit<Debt, 'id' | 'by'>, extra?: { start?: { amount: number; pay?: string }; dueAmt?: number }) => void;
   updateDebt: (id: string, p: Partial<Omit<Debt, 'id'>>, dueAmt?: number) => void;
@@ -307,6 +314,10 @@ function daysIn(ym: string) {
 export function occurrence(ym: string, day: number) {
   return `${ym}-${pad(Math.min(day, daysIn(ym)))}`;
 }
+// Tekrarın o ayki tutarı (sadece o ay için değiştirildiyse o)
+export function recAmount(r: Rec, ym: string) {
+  return r.amts?.[ym] ?? r.amount;
+}
 function newId() {
   return String(Date.now()) + Math.random().toString(36).slice(2, 6);
 }
@@ -350,7 +361,7 @@ export function monthItems(d: Data, ym: string, mode: 'budget' | 'spend' = 'budg
       title: catLabel(r.cat, d.lang),
       cat: r.cat,
       tag: r.tag,
-      amount: r.amount,
+      amount: recAmount(r, ym),
       date: occurrence(ym, r.day),
       by: r.by,
       rid: r.id,
@@ -411,7 +422,7 @@ function applyRecs(d: Data): Data {
         title: catLabel(r.cat, d.lang),
         cat: r.cat,
         tag: r.tag,
-        amount: r.amount,
+        amount: recAmount(r, m),
         date,
         by: r.by,
         rid: r.id,
@@ -640,9 +651,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setData((d) => {
         const r = d.recs.find((x) => x.id === rid);
         if (!r) return d;
-        const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: r.amount, date, by: r.by, rid: r.id, pay: pay === undefined ? r.pay : pay || undefined, ts: Date.now(), paidTs: Date.now(), paid: true };
+        const tx: Tx = { id: newId(), type: r.type, title: catLabel(r.cat, d.lang), cat: r.cat, tag: r.tag, amount: recAmount(r, date.slice(0, 7)), date, by: r.by, rid: r.id, pay: pay === undefined ? r.pay : pay || undefined, ts: Date.now(), paidTs: Date.now(), paid: true };
         return { ...d, recs: d.recs.map((x) => (x.id === rid ? { ...x, last: date.slice(0, 7) } : x)), txs: [tx, ...d.txs] };
       }),
+    setRecAmount: (rid, amount, ym) =>
+      setData((d) => ({ ...d, recs: d.recs.map((r) => (r.id !== rid ? r : ym ? { ...r, amts: { ...r.amts, [ym]: amount } } : { ...r, amount, amts: undefined })) })),
     setRecon: (r) => setData((d) => ({ ...d, recon: r })),
     addTransfer: (t) => setData((d) => ({ ...d, transfers: [...d.transfers, { ...t, id: newId(), ts: Date.now() }] })),
     removeTransfer: (id) => setData((d) => ({ ...d, transfers: d.transfers.filter((x) => x.id !== id) })),

@@ -80,7 +80,7 @@ export function cardStat(d: Data, c: Card, now = today()): CardStat {
     balance: 0,
     carryLeft,
     // Ekstre bu dönemin son ödemesinden önce girildiyse ve son ödeme henüz gelmediyse faiz yok
-    carryLate: !(now <= due && (c.carryAt ?? '') >= lastCut),
+    carryLate: c.carryDue ? !!c.carryRest || now > c.carryDue : !(now <= due && (c.carryAt ?? '') >= lastCut),
     base,
   };
 }

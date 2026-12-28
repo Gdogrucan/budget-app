@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { money, monthAdd, occurrence, today } from './store';
+import { money, monthAdd, occurrence, recAmount, today } from './store';
 import type { Card, Rec, Tx } from './store';
 
 // Web'de zamanlanmış bildirim yok
@@ -108,7 +108,7 @@ export function upcoming(recs: Rec[]) {
       const date = occurrence(ym, rec.day);
       // Bu ay zaten işlendiyse atla; bugün işlenenin saat 09:00 bildirimi kalsın
       if (ym < rec.from || (ym <= rec.last && date !== tdy)) continue;
-      if (at(date).getTime() > Date.now()) out.push({ rec, date });
+      if (at(date).getTime() > Date.now()) out.push({ rec: { ...rec, amount: recAmount(rec, ym) }, date });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date)).slice(0, MAX_RECURRING);

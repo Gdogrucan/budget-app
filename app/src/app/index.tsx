@@ -30,6 +30,7 @@ import { monthBudget, spendBase } from '../budget';
 import { cardPaidItems, cashMonth } from '../cashflow';
 import { cardLabel, loanName, LOAN_KINDS } from '../names';
 import PayChips from '../PayChips';
+import AmountEdit from '../AmountEdit';
 import { showToast } from '../toast';
 import { pct as fmtPct } from '../pct';
 import { cachedPrices, autoExtras, goldSpot } from '../prices';
@@ -48,7 +49,7 @@ export default function Home() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language.startsWith('tr') ? 'tr' : 'en';
   const L = (tr: string, en: string) => (lang === 'tr' ? tr : en);
-  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
+  const { addInstallments, addLoan, removeTxGroup, data, loaded, addTx, updateTx, removeTx, addRec, updateRec, removeRec, setPlanCfg, replacePlanTxs, addAssetWithTx, addTxs, payRec, setRecAmount, setLoanMeta, addCardPay, updateCard, setRecon, removeAssetAndTx, removeCardPay, removeDebt } = useStore();
   const [suggest, setSuggest] = useState(false);
   const [voiceKey, setVoiceKey] = useState(0); // widget'taki 'Sesle' dinlemeyi başlatır
   const [showAnalysis, setShowAnalysis] = useState(false);
@@ -569,7 +570,11 @@ export default function Home() {
         setErr(L('Gün 1 ile 31 arasında olmalı', 'Day must be between 1 and 31'));
         return;
       }
-      if (edit.rid) updateRec(edit.rid, { cat: cat || 'other', tag: tg, amount: n, day: dayNum });
+      // Tutara dokunulmadıysa kural da değişmez (satırdaki tutar sadece bu aya özel olabilir)
+      if (edit.rid) {
+        updateRec(edit.rid, { cat: cat || 'other', tag: tg, day: dayNum });
+        if (Math.abs(n - edit.amount) > 0.005) setRecAmount(edit.rid, n);
+      }
       close();
       return;
     }
@@ -1075,6 +1080,7 @@ export default function Home() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   // Ödeme penceresi: ödenecek satıra dokununca (kart borcunda kısmi ödeme ve hangi hesaptan)
   const [payItem, setPayItem] = useState<Item | null>(null);
+  const [amtItem, setAmtItem] = useState<Item | null>(null); // kalem: sadece tutar düzeltme (ödeme açmaz)
   const [payAmt, setPayAmt] = useState('');
   const [payFrom, setPayFrom] = useState('');
   const [payErr, setPayErr] = useState('');
@@ -1390,7 +1396,13 @@ export default function Home() {
     const btnRow = !!payButtons && !(isLate && item.cardDue);
     const actions = (
       <>
-        {!(pend && canPayNow(item) && !isInc) && !item.cardDue ? <Text style={s.editMark}>✎</Text> : null}
+        {pend ? (
+          <TouchableOpacity style={s.penBtn} onPress={() => setAmtItem(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }} accessibilityRole="button" accessibilityLabel={L('Tutarı düzelt', 'Edit amount')}>
+            <Text style={s.penT}>✎</Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={s.editMark}>✎</Text>
+        )}
         {!isLate || !item.cardDue ? payButtons : null}
         {item.cardDue ? null : (
           <TouchableOpacity onPress={() => remove(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
@@ -1717,6 +1729,8 @@ export default function Home() {
         </View>
       </Modal>
 
+      <AmountEdit item={amtItem} lang={lang} onClose={() => setAmtItem(null)} />
+
       {/* Ödeme penceresi */}
       <Modal visible={payItem !== null} transparent animationType="fade" onRequestClose={() => setPayItem(null)}>
         <KeyboardAvoidingView style={s.payBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -1783,6 +1797,15 @@ export default function Home() {
                     <Text style={[s.btnText, { color: 'white' }]}>{payItem.type === 'income' ? L('Geldi', 'Got it') : L('Öde', 'Pay')}</Text>
                   </TouchableOpacity>
                 </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setAmtItem(payItem);
+                    setPayItem(null);
+                  }}
+                  style={{ alignItems: 'center', marginTop: 14 }}
+                >
+                  <Text style={{ color: '#2563eb', fontWeight: '700' }}>✎ {L('Ödeme değil, tutarı düzelt', 'Just edit the amount')}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => setPayItem(null)} style={{ alignItems: 'center', marginTop: 12 }}>
                   <Text style={{ color: '#7a859f', fontWeight: '600' }}>{L('Vazgeç', 'Cancel')}</Text>
                 </TouchableOpacity>
@@ -2602,6 +2625,8 @@ const s = StyleSheet.create({
   cBig: { backgroundColor: '#fff1e0' },
   cHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cX: { fontSize: 16, color: '#999', paddingLeft: 4 },
+  penBtn: { borderRadius: 6, paddingVertical: 1, paddingHorizontal: 7, backgroundColor: '#fff6cc' },
+  penT: { fontSize: 13, color: '#0B1F4B', fontWeight: '800' },
   editMark: { fontSize: 12, color: '#9aa5c0', paddingLeft: 6 }, // dokununca düzenleme açıldığını gösterir
   cTitle: { fontSize: 13, fontWeight: '700', color: '#0B1F4B' },
   pill: { borderRadius: 10, paddingVertical: 1, paddingHorizontal: 6, maxWidth: '50%', flexShrink: 1 },
