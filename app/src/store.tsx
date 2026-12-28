@@ -34,6 +34,7 @@ export type Tx = {
   totalRepay?: number; // bankanın söylediği toplam geri ödeme (taksitler toplamı)
   paidOn?: string; // geçmiş aydan kalan taksit hangi gün ödendi
   late?: number; // kredi: gecikmedeki taksit sayısı (gruptaki bütün taksitlerde aynı)
+  lateAt?: string; // gecikme sayısının elle artırıldığı gün; vadesi bundan (yoksa kaydın girildiği günden) önceki taksitler o sayının içindedir
   closeOf?: string; // erken kapama ödemesi: hangi kredi grubunu kapattı
   snap?: { n: number; minI: number; first: string; monthly: number; principal?: number; fee?: number }; // kapama anında kredinin özeti (taksit kaydı kalmasa da arşivde görünsün)
   gunG?: string; // gün: sıra gelince alınan toplu para (gelir), bağlı gün grubu
@@ -201,7 +202,7 @@ type Ctx = {
   sellAsset: (id: string, qty: number, sale: { sellPrice: number; sellCur: string; sellDate: string }, income: Omit<Tx, 'id' | 'by'> | null) => void;
   removeSold: (id: string) => void;
   depositPaid: (id: string, amount: number, mode: 'income' | 'principal' | 'skip', income: Omit<Tx, 'id' | 'by'> | null) => void;
-  setLoanMeta: (g: string, p: { principal?: number; late?: number; fee?: number; totalRepay?: number }) => void;
+  setLoanMeta: (g: string, p: { principal?: number; late?: number; lateAt?: string; fee?: number; totalRepay?: number }) => void;
   // Eski kayıt düzeltmesi: kredi kartıyla ödenmiş girilen kredi taksitleri. Geçmiştekiler ödendi kalır (kart borcundan çıkar), gelecektekiler ödenecek olur
   unCardLoan: (g: string) => void;
   setCurrency: (c: string) => void;

@@ -400,7 +400,7 @@ export default function Cards() {
           const inHand = cashOnHand(data);
           const cardDebt = creditsL.reduce((n, c) => n + cardStat(data, c).used, 0);
           const creditIds = new Set(creditsL.map((c) => c.id));
-          const loanLeft = loans.filter((x) => x.cat !== 'gun' && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.rest + x.late * x.monthly, 0);
+          const loanLeft = loans.filter((x) => x.cat !== 'gun' && !(x.pay && creditIds.has(x.pay))).reduce((n, x) => n + x.rest + x.lateExtra * x.monthly, 0);
           const owed = data.debts.filter((x) => x.dir === 'owed').reduce((n, x) => n + (debtValue(x, cur, prices) ?? 0), 0);
           const owe = data.debts.filter((x) => x.dir === 'owe').reduce((n, x) => n + (debtValue(x, cur, prices) ?? 0), 0);
           if (!data.cards.length && !loans.length && !data.debts.length) return null;
@@ -505,7 +505,7 @@ export default function Cards() {
                   ) : (
                     <Text style={s.loanV}>
                       <Text style={s.loanSub}>{L('kalan ', 'left ')}</Text>
-                      {money(x.rest + x.late * x.monthly, cur)}
+                      {money(x.rest + x.lateExtra * x.monthly, cur)}
                     </Text>
                   )}
                 </View>
@@ -791,7 +791,7 @@ export default function Cards() {
                       {row(L('Taksit', 'Installments'), `${x.n - x.left}/${x.n} ${L('ödendi', 'paid')}`)}
                       {row(L('Aylık taksit', 'Monthly'), money(x.monthly, cur))}
                       {x.next ? row(L('Sıradaki taksit', 'Next'), showDate(x.next)) : null}
-                      {row(L('Kalan borç', 'Remaining'), money(x.rest + x.late * x.monthly, cur))}
+                      {row(L('Kalan borç', 'Remaining'), money(x.rest + x.lateExtra * x.monthly, cur))}
                       {row(L('Bitiş', 'Ends'), showDate(x.last))}
                       {x.late > 0 ? row(L('Gecikmedeki taksit', 'Overdue'), String(x.late), true) : null}
                       {x.cat === 'gun' ? null : costInfo ?? <Text style={[s.small2, { marginTop: 8 }]}>{L('Düzenle\'den çekilen tutarı yazarsan faizini ve toplam maliyetini görürsün.', 'Add the amount borrowed under Edit to see interest and total cost.')}</Text>}
@@ -828,7 +828,7 @@ export default function Cards() {
                           <Text style={s.stepT}>−</Text>
                         </TouchableOpacity>
                         <Text style={[s.lateN, x.late > 0 && { color: '#c0392b' }]}>{x.late}</Text>
-                        <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: x.late + 1 })}>
+                        <TouchableOpacity style={s.step} onPress={() => setLoanMeta(x.g, { late: x.late + 1, lateAt: today() })}>
                           <Text style={s.stepT}>+</Text>
                         </TouchableOpacity>
                         {x.late > 0 ? (

@@ -324,7 +324,7 @@ export default function Invest() {
       continue;
     }
     if (!(g.pay && creditIds.has(g.pay))) loanDebt += g.rest;
-    loanDebt += g.late * g.monthly;
+    loanDebt += g.lateExtra * g.monthly;
   }
   const cardDebt = data.cards.filter((c) => c.kind === 'credit').reduce((n, c) => n + Math.max(0, cardStat(data, c).used), 0);
   // Kişiler arası: alacak varlığa, borç borca (altın güncel fiyatla)

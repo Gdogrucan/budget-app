@@ -110,7 +110,8 @@ export type LoanGroup = {
   payDate?: string;
   principal?: number;
   fee?: number;
-  late: number;
+  late: number; // gecikmedeki taksit sayısı (ekranda görünen)
+  lateExtra: number; // bunlardan kalan taksitlerin (rest) içinde olmayanlar; borca ayrıca eklenir
   deliver?: number;
   gunTurn?: number;
   gunGot?: { amount: number; date: string }; // gün: sıra gelince alınan para (eski tek tur)
@@ -121,6 +122,10 @@ export type LoanGroup = {
   gunNext?: string; // gün: sıradaki alış tarihi
   pay?: string;
 };
+function dayOf(ts: number) {
+  const t = new Date(ts);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
 export function loanGroups(d: Data, now = today()): LoanGroup[] {
   const map: Record<string, LoanGroup> = {};
   for (const x of d.txs) {
@@ -141,6 +146,7 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
       principal: x.principal,
       fee: x.fee,
       late: x.late ?? 0,
+      lateExtra: x.late ?? 0,
       deliver: x.deliver,
       gunTurn: x.gunTurn,
       gunN: x.gunN,
@@ -152,9 +158,13 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
     if (x.date > g.last) g.last = x.date;
     if (x.date < g.first) g.first = x.date;
     if (x.inst.i < g.minI) g.minI = x.inst.i;
-    if (x.date >= now) {
+    // Vadesinden önce 'Öde' denen taksit kalan borçtan düşer
+    if (x.date >= now && !x.paid) {
       g.left += 1;
       g.rest += x.amount;
+      // Gecikip ileri tarihe ertelenen taksit zaten kalanların içinde: gecikme sayısıyla ikinci kez borca eklenmez.
+      // Gecikme sayısı girildikten sonra vadesi gelip ertelenen taksit o sayıya dahil değildir (listede olmayan eski borç kaybolmasın)
+      if (x.deferred && x.deferred < (x.lateAt ?? (x.ts ? dayOf(x.ts) : '')) && g.lateExtra > 0) g.lateExtra -= 1;
       if (!g.next || x.date < g.next) {
         g.next = x.date;
         g.monthly = x.amount;
@@ -167,7 +177,7 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
   for (const x of d.txs) {
     // Bütün taksitleri silinmiş (kapama günü ya da sonrası) kredi: kapama kaydındaki özetten
     if (x.closeOf && !map[x.closeOf] && x.snap) {
-      map[x.closeOf] = { g: x.closeOf, cat: x.cat ?? 'debt', tag: (x.tag ?? '').replace(/ · (erken kapama|early payoff)$/, ''), n: x.snap.n, monthly: x.snap.monthly, left: 0, rest: 0, first: x.snap.first, last: x.date, minI: x.snap.minI, paidSum: 0, payoff: 0, principal: x.snap.principal, fee: x.snap.fee, late: 0, pay: x.pay, paidRec: 0, gunGotSum: 0 };
+      map[x.closeOf] = { g: x.closeOf, cat: x.cat ?? 'debt', tag: (x.tag ?? '').replace(/ · (erken kapama|early payoff)$/, ''), n: x.snap.n, monthly: x.snap.monthly, left: 0, rest: 0, first: x.snap.first, last: x.date, minI: x.snap.minI, paidSum: 0, payoff: 0, principal: x.snap.principal, fee: x.snap.fee, late: 0, lateExtra: 0, pay: x.pay, paidRec: 0, gunGotSum: 0 };
     }
     if (x.closeOf && map[x.closeOf]) {
       map[x.closeOf].payoff += x.amount;
@@ -186,7 +196,7 @@ export function loanGroups(d: Data, now = today()): LoanGroup[] {
     const firstAmt = d.txs.filter((x) => x.inst?.g === g.g).sort((a, b) => a.inst!.i - b.inst!.i)[0]?.amount ?? g.monthly;
     g.paidSum += (g.minI - 1) * firstAmt;
     // Gecikmedeki taksitler henüz ödenmedi
-    g.paidSum -= g.late * g.monthly;
+    g.paidSum -= g.lateExtra * g.monthly;
   }
   return Object.values(map);
 }
