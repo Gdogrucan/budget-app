@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, monthItems, today, showDate } from '../store';
@@ -12,6 +12,7 @@ import { exportExcel } from '../excel';
 import { statsAvailable } from '../analytics';
 import { setFlags, useFlags } from '../flags';
 import { confirmAction } from '../confirm';
+import { privacyUrl, supportUrl } from '../links';
 
 const LANGS = [
   { code: 'en', name: 'English' },
@@ -126,7 +127,7 @@ export default function Settings() {
         {unread ? (
           <View style={s.warnBox}>
             <Text style={s.warnTitle}>{L('Kayıtlı verin açılışta okunamadı', 'Your saved data could not be read')}</Text>
-            <Text style={s.hint2}>{L('Silinmedi, ayrı saklandı. Dosyaya alıp sakla ve düzeltilmesi için geliştiriciye gönder.', 'Nothing was deleted. Export it and send it to us to the developer to repair it.')}</Text>
+            <Text style={s.hint2}>{L('Silinmedi, ayrı saklandı. Dosyaya alıp sakla ve düzeltilmesi için geliştiriciye gönder.', 'Nothing was deleted. Export it and send it to the developer to repair it.')}</Text>
             <View style={[s.row, { marginTop: 8 }]}>
               <TouchableOpacity style={[s.chip, { flex: 1, alignItems: 'center' }]} onPress={() => shareFile(`okunamayan-veri-${today()}.json`, unread, 'application/json', 'Veri').catch(() => {})}>
                 <Text style={s.chipText}>⬆ {L('Dosyaya al', 'Export')}</Text>
@@ -288,6 +289,16 @@ export default function Settings() {
           ) : (
             <Text style={s.hint2}>{L('Kapalıyken ana ekranda öneri ve bütçe kartları görünmez; gelir ve giderini kendin takip edersin.', 'When off, the home screen shows no suggestion or budget cards.')}</Text>
           )}
+        </View>
+
+        {/* Apple ve Google, gizlilik politikasına uygulama içinden kolay ulaşılmasını şart koşuyor */}
+        <View style={[s.row, { marginTop: 20, justifyContent: 'center' }]}>
+          <TouchableOpacity style={s.chip} accessibilityRole="link" onPress={() => Linking.openURL(privacyUrl(lang)).catch(() => {})}>
+            <Text style={s.chipText}>{L('Gizlilik politikası', 'Privacy policy')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={s.chip} accessibilityRole="link" onPress={() => Linking.openURL(supportUrl(lang)).catch(() => {})}>
+            <Text style={s.chipText}>{L('Destek', 'Support')}</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
       {/* Seçimler anında kaydedilir; Kaydet düğmesi sadece çok alanlı dağılım formunda var. Kaydedildiği kısa bir bildirimle gösterilir */}

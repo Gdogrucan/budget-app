@@ -4,6 +4,8 @@ set -e
 cd "$(dirname "$0")/.."
 OUT="${1:-dist}"
 export WEB_BASE=/budget-app
+# Mağaza sayfalarında (gizlilik, destek) doldurulmamış alan kaldıysa yayınlama
+if [ -z "$ALLOW_PLACEHOLDERS" ] && grep -ln "__[A-Z_]*__" public/*.html; then echo "Yukarıdaki sayfalarda doldurulmamış alan var (e-posta ya da tarih)"; exit 1; fi
 rm -rf "$OUT"
 npx expo export --platform web --output-dir "$OUT"
 cp assets/images/icon.png "$OUT/icon.png"
