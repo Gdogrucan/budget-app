@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ComponentRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, TouchableOpacity, Modal, Image, ScrollView, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { webNarrow } from '../web';
@@ -358,7 +359,7 @@ export default function Home() {
     router.setParams({ add: '' });
   }, [loaded, params.add]);
 
-  const creditCards = data.cards.filter((c) => c.kind === 'credit');
+  const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // Kredi formu: toplam geri ödeme = aylık taksit × taksit sayısı, elle değiştirilene kadar kendiliğinden dolar
   useEffect(() => {
     if (!loanMode || cat !== 'debt' || repayTouched) return;
@@ -380,7 +381,7 @@ export default function Home() {
     if (item.id.startsWith('cp-')) return notify(item.tag ?? '', L('Bu kart ödemesini değiştirmek için × ile sil, sonra Öde ile yeniden gir.', 'To change this card payment, delete it with × and pay again.'));
     // Ödenmiş kredi taksiti değiştirilemez (ödeme yöntemi vb. sonradan değişirse bakiye şaşar)
     if (item.inst && item.paid && LOAN_CATS.includes(item.cat ?? '')) {
-      const nm = item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.tag || catLabel(item.cat ?? '', lang);
+      const nm = item.cat === 'advance' ? `${loanName(item.tag, lang)} · ${L('Avans', 'Advance')}` : item.cat === 'debt' ? loanName(item.tag, lang) : item.tag || catLabel(item.cat ?? '', lang);
       const kind = item.cat === 'debt' && !(item.tag ?? '').includes('·') ? L(' · Kredi', ' · Loan') : '';
       // Gerçekte ne zaman ve hangi hesaptan ödendiği (Öde ile onaylandıysa); eski kayıtlarda bilinmiyorsa yazılmaz
       const pd = item.paidOn ?? (item.paidTs ? (() => { const d = new Date(item.paidTs); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() : undefined);
@@ -431,6 +432,19 @@ export default function Home() {
   function openNew(m: 'income' | 'expense') {
     setDate(off === 0 ? today() : occurrenceOf(target, Number(today().slice(8, 10))));
     setModal(m);
+  }
+
+  // Gelir formundan taksitli nakit avans: yazılmış tutar çekilen nakittir, taksit tutarı ayrıca sorulur; kapanınca ana sayfada kalır
+  function openAdvance() {
+    setAdvCash(amount);
+    setAmount('');
+    setPay('');
+    setTag('');
+    setRepeat(false);
+    setErr('');
+    setCat('advance');
+    setModal('expense');
+    setBackTo('/');
   }
 
   function close() {
@@ -584,9 +598,10 @@ export default function Home() {
       if (loanMode) {
         const total = Number(loanN);
         const at = Number(loanK || '1');
-        const advCard = isAdvance ? creditCards.find((c) => c.id === pay) : undefined;
+        // Taksitli nakit avans: kredi kartından ya da banka hesabından
+        const advCard = isAdvance ? data.cards.find((c) => c.id === pay) : undefined;
         if (isAdvance && !advCard) {
-          setErr(L('Nakit avansı çektiğin kredi kartını seç', 'Pick the credit card you took the advance from'));
+          setErr(L('Nakit avansı çektiğin hesabı ya da kartı seç', 'Pick the account or card you took the advance from'));
           return;
         }
         if (!isAdvance && !tg) {
@@ -609,9 +624,21 @@ export default function Home() {
         if (isAdvance && advCard) {
           const bank = advCard.bank + (advCard.name ? ` ${advCard.name}` : '');
           const cash = parseNum(advCash, lang);
-          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}) }, total, at);
-          // Çekilen nakit gelir olarak yazılır: o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
-          if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date });
+          const cut = loanFee.trim() ? parseNum(loanFee, lang) : 0;
+          if (!(cut >= 0)) {
+            setErr(L('Kesilen sigorta / masraf tutarını doğru yaz', 'Enter a valid insurance / fee amount'));
+            return;
+          }
+          if (backTo === '/' && !(cash > 0)) {
+            setErr(L('Çekilen nakit tutarını yaz', 'Enter the cash received'));
+            return;
+          }
+          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}), ...(cut > 0 ? { fee: cut } : {}) }, total, at);
+          // Bankanın kestiği sigorta / masraf bir kez, bugünün gideri: hesaptan çekildiyse hesaptan, karttan çekildiyse karttan düşer
+          if (cut > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${bank} ${L('avans sigortası / masrafı', 'advance insurance / fee')}`, amount: cut, date: today(), pay: advCard.id });
+          // Hesaptan çekilende taksitler kredi gibi Ödenecek'te bekler, para hesabın bakiyesine eklenir; karttan çekilende taksitler kart ekstresine girer.
+          // Çekilen nakit bugünün geliri olarak yazılır (tarih alanı ilk taksitin ödeme günüdür): o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
+          if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date: today(), ...(advCard.kind === 'debit' ? { pay: advCard.id } : {}) });
         } else if (isGun) {
           // total = kişi sayısı; her ay biri alır, diğerleri öder. Kendi sıranda ödemezsin, (kişi − 1) × tutar alırsın.
           const turn = Number(gunTurn);
@@ -659,7 +686,8 @@ export default function Home() {
           );
         }
         track('entry_added', { type: 'loan' });
-        const k0 = offOf(date.slice(0, 7));
+        // Gelirden açılan avansta para bu aya yazılır: bu ay gösterilir. Diğerlerinde ilk taksitin ayı
+        const k0 = backTo === '/' ? 0 : offOf(date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
         return;
@@ -1420,7 +1448,7 @@ export default function Home() {
         <View style={s.cHead}>
           <Text style={[s.cTitle, { flex: 1 }]} numberOfLines={2}>
             {/* Kart ödemesi, kredi ve finansmanda banka / firma adı yeter (dar sütunda kategori adı yer kaplıyor) */}
-            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : item.cat === 'gun' ? `${catLabel('gun', lang)} · ${item.tag}` : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
+            {(item.cat === 'card_old' || LOAN_CATS.includes(item.cat ?? '')) && item.tag ? (item.cat === 'advance' ? `${loanName(item.tag, lang)} · ${L('Avans', 'Advance')}` : item.cat === 'debt' ? loanName(item.tag, lang) : item.cat === 'gun' ? `${catLabel('gun', lang)} · ${item.tag}` : item.tag) : item.cat ? catLabel(item.cat, lang) : item.title}
             {item.tag && item.cat !== 'card_old' && !LOAN_CATS.includes(item.cat ?? '') ? <Text style={[s.cTag, { color }]}> · {item.tag}</Text> : null}
           </Text>
           {/* Renk: gelir yeşil; giderde ödenen soluk gri ✓, ödenecek lacivert, sadece gecikmiş kırmızı */}
@@ -1736,7 +1764,7 @@ export default function Home() {
             {payItem ? (
               <>
                 <Text style={s.sheetTitle} numberOfLines={1}>
-                  {payItem.cat === 'debt' || payItem.cat === 'advance' ? loanName(payItem.tag, lang) : payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
+                  {payItem.cat === 'advance' ? `${loanName(payItem.tag, lang)} · ${L('Avans', 'Advance')}` : payItem.cat === 'debt' ? loanName(payItem.tag, lang) : payItem.cat === 'card_old' || LOAN_CATS.includes(payItem.cat ?? '') ? payItem.tag : catLabel(payItem.cat ?? '', lang)}
                 </Text>
                 <Text style={s.note}>
                   {payItem.type === 'income' ? L('Gelecek', 'Expected') : L('Ödenecek', 'Due')} <Text style={{ fontWeight: '800' }}>{money(payItem.amount, data.currency)}</Text>
@@ -1816,7 +1844,7 @@ export default function Home() {
       <Modal visible={modal !== null} animationType="slide" transparent onRequestClose={discard}>
         <KeyboardAvoidingView style={s.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={[s.sheet, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
+            <ScrollView ref={formScroll} keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
                 <Text style={[s.sheetTitle, { flex: 1 }]}>
                   {dedicated ? catLabel(cat, lang) + L(' ekle', ' · add') : modal ? t('form.' + modal) : ''}
@@ -1839,6 +1867,12 @@ export default function Home() {
                       <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
                     </TouchableOpacity>
                   ))}
+                  {/* Avans düz gelir girilirse taksitleri (borç) oluşmaz: aynı avans formu açılır, gelir ve taksitler birlikte yazılır */}
+                  {!edit ? (
+                    <TouchableOpacity style={s.chip} onPress={openAdvance}>
+                      <Text style={s.chipText}>{catLabel('advance', lang)} ›</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ) : (
                 <>
@@ -2047,22 +2081,28 @@ export default function Home() {
                   </Text>
                   {isAdvance ? (
                     <>
-                      <Text style={s.fieldLabel}>{L('Hangi kredi kartından?', 'From which credit card?')}</Text>
-                      {creditCards.length ? (
-                        <View style={s.chips}>
-                          {creditCards.map((c) => (
-                            <TouchableOpacity key={c.id} style={[s.chip, pay === c.id && s.chipOn]} onPress={() => setPay(c.id)}>
-                              <Text style={[s.chipText, pay === c.id && s.chipTextOn]}>{cardLabel(c, data.cards, lang)}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
+                      <Text style={s.fieldLabel}>{L('Nereden çektin?', 'Where did you take it from?')}</Text>
+                      {data.cards.length ? (
+                        <PayChips cards={data.cards} all={data.cards} value={pay} lang={lang} cashLabel={null} onPick={setPay} />
                       ) : (
-                        <Text style={s.note}>{L('Önce Kartlar sekmesinden kredi kartını ekle.', 'Add the credit card in the Cards tab first.')}</Text>
+                        <Text style={s.note}>{L('Önce Cüzdan\'dan banka hesabını ya da kredi kartını ekle.', 'Add your bank account or credit card in Wallet first.')}</Text>
                       )}
+                      {payCard ? (
+                        <Text style={s.note}>
+                          {payCard.kind === 'debit'
+                            ? L('Taksitler her ay Ödenecek\'te çıkar; Öde\'ye basınca bu hesaptan düşer.', 'Installments show under To pay each month and leave this account when you tap Pay.')
+                            : L('Taksitler bu kartın ekstresine eklenir.', 'Installments are added to this card\'s statement.')}
+                        </Text>
+                      ) : null}
                       <Text style={s.fieldLabel}>{L('Çekilen nakit (yeni çektiysen)', 'Cash received (if just taken)')}</Text>
                       <TextInput style={s.input} value={advCash} onChangeText={setAdvCash} keyboardType="decimal-pad" selectTextOnFocus />
                       <Text style={s.note}>
-                        {L('Çekilen para gelir olarak yazılır. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as income. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
+                        {L('Çekilen para bugünün geliri olarak yazılır, hesaptan çektiysen bakiyesine de eklenir. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as today\'s income and added to the account balance if you took it from an account. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
+                      </Text>
+                      <Text style={s.fieldLabel}>{L('Kesilen sigorta / masraf (varsa)', 'Insurance / fee deducted (if any)')}</Text>
+                      <TextInput style={s.input} value={loanFee} onChangeText={setLoanFee} keyboardType="decimal-pad" selectTextOnFocus />
+                      <Text style={s.note}>
+                        {L('Bugünün gideri olarak yazılır, avansı çektiğin yerden düşer. Yukarıya kesintiden önceki tutarı yaz; ayrıca gider girme.', 'Recorded as today\'s expense from the same account or card. Enter the cash before this deduction above; don\'t add the fee again.')}
                       </Text>
                     </>
                   ) : (
@@ -2249,6 +2289,7 @@ export default function Home() {
                     value={date}
                     onChange={setDate}
                     lang={lang}
+                    scroller={dedicated ? formScroll : undefined}
                     extra={
                       // Başka ay sekmesinde Dün/Bugün kısayolu yok: tarih o ayın içinden seçilir
                       loanMode || off !== 0 ? null : (

@@ -658,7 +658,7 @@ export default function Cards() {
               { k: 'credit', t: L('Kredi kartı', 'Credit card'), d: L('Limit, hesap kesim ve son ödeme günü', 'Limit, statement and due day') },
               { k: 'debit', t: L('Banka hesabı', 'Bank account'), d: L('Bakiye; ödemeyi bu hesaptan seçersen bakiyeden düşer', 'Balance; payments from it reduce it') },
               { k: 'debt', t: L('Kredi', 'Loan'), d: L('İhtiyaç, taşıt, konut kredisi', 'Personal, car or home loan') },
-              { k: 'advance', t: L('Taksitli nakit avans', 'Installment cash advance'), d: L('Kredi kartından taksitli nakit', 'Installment cash from a credit card') },
+              { k: 'advance', t: L('Taksitli nakit avans', 'Installment cash advance'), d: L('Banka hesabından ya da kredi kartından', 'From a bank account or credit card') },
               { k: 'finance', t: L('Tasarruf finansmanı', 'Savings finance'), d: L('Eminevim, Katılımevim gibi', 'Interest-free home/car savings plans') },
               { k: 'gun', t: L('Gün', 'Paluwagan'), d: L('Her ay para ya da altın koyup sırayla alınan gün', 'Rotating savings group') },
               { k: 'debt_p', t: L('Alacak / Verecek', 'Owed / Owing'), d: L('Kişilere borcun ya da kişilerden alacağın (TL ya da altın)', 'Money or gold between people') },
