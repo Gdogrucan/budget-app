@@ -70,6 +70,12 @@
       ],
       "expo-localization",
       [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to access your photos so you can attach receipts and bills.",
@@ -113,6 +119,12 @@
     },
     "locales": {
       "tr": "./locales/tr.json"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "c051c3a5-27c1-4491-8424-afc9d9a00fb5"
+      }
+    },
+    "owner": "gdogrucan"
   }
 }
