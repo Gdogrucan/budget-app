@@ -152,7 +152,7 @@ function backupReminder(lang: string) {
     identifier: `${PREFIX}backup-${next}`,
     content: {
       title: tr ? 'Yedeğini paylaş' : 'Share your backup',
-      body: tr ? 'Verilerin sadece bu telefonda. Ayarlar > Yedeği paylaş ile bir kopyasını sakla.' : 'Your data lives only on this phone. Keep a copy: Settings > Share backup.',
+      body: tr ? 'Verilerin bu telefonda. Ayarlar > Yedeği paylaş ile bir kopyasını sakla.' : 'Your data lives on this phone. Keep a copy: Settings > Share backup.',
       data: { url: '/settings' },
     },
     trigger: trigger(at(next)),

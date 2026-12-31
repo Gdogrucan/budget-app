@@ -30,7 +30,8 @@ export default function RootLayout() {
     <StoreProvider>
       {/* Web'de bilgisayar ekranında her şey tüm genişliğe yayılmasın: telefon genişliğinde ortala */}
       <View style={Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#f4f6fb' } : { flex: 1 }}>
-      <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: '#0B1F4B' }}>
+      {/* flexShrink 0: web'de etiket 10 piksele sıkışıp y, g, ç harflerinin altı kesiliyordu */}
+      <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: '#0B1F4B', tabBarLabelStyle: { flexShrink: 0, lineHeight: 13 } }}>
         <Tabs.Screen name="index" options={{ title: t('tabs.home'), tabBarIcon: ({ color }) => <MoneyIcon color={color} /> }} />
         <Tabs.Screen name="budget" options={{ title: t('tabs.budget'), tabBarIcon: ({ color }) => <BudgetIcon color={color} /> }} />
         <Tabs.Screen name="cards" options={{ title: t('tabs.cards'), tabBarIcon: ({ color }) => <CardIcon color={color} /> }} />
