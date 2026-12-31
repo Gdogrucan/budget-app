@@ -434,6 +434,19 @@ export default function Home() {
     setModal(m);
   }
 
+  // Gelir formundan taksitli nakit avans: yazılmış tutar çekilen nakittir, taksit tutarı ayrıca sorulur; kapanınca ana sayfada kalır
+  function openAdvance() {
+    setAdvCash(amount);
+    setAmount('');
+    setPay('');
+    setTag('');
+    setRepeat(false);
+    setErr('');
+    setCat('advance');
+    setModal('expense');
+    setBackTo('/');
+  }
+
   function close() {
     setReconMark(false);
     if (backTo) {
@@ -611,6 +624,10 @@ export default function Home() {
         if (isAdvance && advCard) {
           const bank = advCard.bank + (advCard.name ? ` ${advCard.name}` : '');
           const cash = parseNum(advCash, lang);
+          if (backTo === '/' && !(cash > 0)) {
+            setErr(L('Çekilen nakit tutarını yaz', 'Enter the cash received'));
+            return;
+          }
           addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}) }, total, at);
           // Hesaptan çekilende taksitler kredi gibi Ödenecek'te bekler, para hesabın bakiyesine eklenir; karttan çekilende taksitler kart ekstresine girer.
           // Çekilen nakit bugünün geliri olarak yazılır (tarih alanı ilk taksitin ödeme günüdür): o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
@@ -662,7 +679,8 @@ export default function Home() {
           );
         }
         track('entry_added', { type: 'loan' });
-        const k0 = offOf(date.slice(0, 7));
+        // Gelirden açılan avansta para bu aya yazılır: bu ay gösterilir. Diğerlerinde ilk taksitin ayı
+        const k0 = backTo === '/' ? 0 : offOf(date.slice(0, 7));
         if (k0 !== undefined) setOff(k0);
         close();
         return;
@@ -1842,6 +1860,12 @@ export default function Home() {
                       <Text style={[s.chipText, cat === c.key && s.chipTextOn]}>{lang === 'tr' ? c.tr : c.en}</Text>
                     </TouchableOpacity>
                   ))}
+                  {/* Avans düz gelir girilirse taksitleri (borç) oluşmaz: aynı avans formu açılır, gelir ve taksitler birlikte yazılır */}
+                  {!edit ? (
+                    <TouchableOpacity style={s.chip} onPress={openAdvance}>
+                      <Text style={s.chipText}>{catLabel('advance', lang)} ›</Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ) : (
                 <>
