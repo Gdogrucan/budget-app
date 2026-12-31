@@ -115,11 +115,11 @@ export function upcoming(recs: Rec[]) {
 }
 
 // Kredi ve nakit avans taksitleri: önümüzdeki 12 ay içindekiler
-export function upcomingLoans(txs: Tx[]) {
+export function upcomingLoans(txs: Tx[], creditIds: Set<string>) {
   const end = occurrence(monthAdd(today().slice(0, 7), 12), 1);
   return txs
-    // Karttan taksitli nakit avans kart ekstresiyle ödenir; ayrı ödeme hatırlatması kurulmaz
-    .filter((x) => (x.cat === 'debt' || (x.cat === 'advance' && !x.pay) || x.cat === 'finance' || x.cat === 'gun') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
+    // Karttan taksitli nakit avans kart ekstresiyle ödenir; ayrı ödeme hatırlatması kurulmaz (hesaptan çekilende kurulur)
+    .filter((x) => (x.cat === 'debt' || (x.cat === 'advance' && !(x.pay && creditIds.has(x.pay))) || x.cat === 'finance' || x.cat === 'gun') && x.inst && x.date < end && at(x.date).getTime() > Date.now())
     .map((x) => ({ tx: x, date: x.date }));
 }
 
@@ -169,7 +169,7 @@ async function sync(recs: Rec[], txs: Tx[], cards: Card[], lang: string, currenc
     // Tekrarlayan kayıtlar ve kredi taksitleri birlikte, en yakın tarihten başlayarak (iOS sınırı yüzünden en fazla MAX_RECURRING)
     const list = [
       ...upcoming(recs).map(({ rec, date }) => ({ id: `${rec.id}-${date}`, e: rec as Entry, date })),
-      ...upcomingLoans(txs).map(({ tx, date }) => ({
+      ...upcomingLoans(txs, new Set(cards.filter((c) => c.kind === 'credit').map((c) => c.id))).map(({ tx, date }) => ({
         id: `loan-${tx.id}`,
         e: { type: 'expense' as const, cat: tx.cat ?? 'debt', tag: `${tx.tag ?? ''}${tx.inst ? ` ${tx.inst.i}/${tx.inst.n}` : ''}${tx.late ? (lang === 'tr' ? ` · ${tx.late} taksit gecikmede, bunu da ödedin mi?` : ` · ${tx.late} overdue`) : ''}`.trim(), amount: tx.amount },
         date,
