@@ -32,7 +32,7 @@ export default function AmountEdit({ item, lang, onClose }: { item: Item | null;
   const later = !!first && first.amount > 0 && first.id !== item.id;
   const rec = item.rid && !item.inst ? data.recs.find((r) => r.id === item.rid) : undefined;
   const month = MONTHS[lang][Number(item.date.slice(5, 7)) - 1];
-  const name = card ? item.tag : item.cat === 'debt' || item.cat === 'advance' ? loanName(item.tag, lang) : LOAN_CATS.includes(item.cat ?? '') && item.tag ? item.tag : [item.cat ? catLabel(item.cat, lang) : item.title, item.tag].filter(Boolean).join(' · ');
+  const name = card ? item.tag : item.cat === 'advance' ? `${loanName(item.tag, lang)} · ${L('Avans', 'Advance')}` : item.cat === 'debt' ? loanName(item.tag, lang) : LOAN_CATS.includes(item.cat ?? '') && item.tag ? item.tag : [item.cat ? catLabel(item.cat, lang) : item.title, item.tag].filter(Boolean).join(' · ');
 
   async function save() {
     if (!item) return;

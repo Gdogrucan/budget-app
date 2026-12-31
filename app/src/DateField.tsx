@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Keyboard } from 'react-native';
+import { useRef, useState } from 'react';
+import type { ComponentRef, ReactNode, RefObject } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Keyboard, Platform } from 'react-native';
+import type { ScrollView } from 'react-native';
 import { monthAdd, occurrence, showDate, today } from './store';
 
 export const MONTHS = {
@@ -18,9 +19,12 @@ type Props = {
   lang: 'tr' | 'en';
   max?: string; // bundan sonrası seçilemez
   extra?: ReactNode; // alanın yanında duran kısa seçenekler (Bugün, Dün...)
+  scroller?: RefObject<ComponentRef<typeof ScrollView> | null>; // telefonda: alan formun en altındaysa takvim açılınca sonuna kaydırılır
 };
 
-export function DateField({ value, onChange, lang, max, extra }: Props) {
+export function DateField({ value, onChange, lang, max, extra, scroller }: Props) {
+  const box = useRef<ComponentRef<typeof View>>(null);
+  const reveal = useRef(false);
   const [open, setOpen] = useState(false);
   const [ym, setYm] = useState(value.slice(0, 7));
 
@@ -37,7 +41,15 @@ export function DateField({ value, onChange, lang, max, extra }: Props) {
   function toggle() {
     Keyboard.dismiss();
     setYm(value.slice(0, 7));
+    reveal.current = !open;
     setOpen(!open);
+  }
+  // Takvim alanın altında açılır; alan formun en altındaysa görünmez kalıyordu. Açılınca görünür yere kaydırılır
+  function onBoxLayout() {
+    if (!reveal.current) return;
+    reveal.current = false;
+    if (Platform.OS === 'web') (box.current as unknown as HTMLElement | null)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    else scroller?.current?.scrollToEnd({ animated: true });
   }
   function nav(n: number, sign: string, label: string) {
     const to = monthAdd(ym, n);
@@ -59,7 +71,7 @@ export function DateField({ value, onChange, lang, max, extra }: Props) {
         {extra}
       </View>
       {open ? (
-        <View style={s.box}>
+        <View ref={box} style={s.box} onLayout={onBoxLayout}>
           <View style={s.head}>
             {nav(-12, '«', lang === 'tr' ? 'Önceki yıl' : 'Previous year')}
             {nav(-1, '‹', lang === 'tr' ? 'Önceki ay' : 'Previous month')}
