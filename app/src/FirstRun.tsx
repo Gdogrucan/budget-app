@@ -294,8 +294,8 @@ export function BackupBanner({ lang }: { lang: 'tr' | 'en' }) {
       <Text style={s.bannerTitle}>📤 {L('Yedeğini paylaş', 'Share your backup')}</Text>
       <Text style={s.bannerText}>
         {flags.lastBackup
-          ? L('Son yedeğin üzerinden bir ay geçti. Kayıtların sadece bu telefonda; telefon kaybolursa yedekle geri gelir.', 'A month since your last backup. Your records live only on this phone.')
-          : L('Kayıtların sadece bu telefonda. Ayda bir yedeği kendine gönder (mail, WhatsApp...); telefon değişirse ya da kaybolursa onunla geri yüklersin.', 'Your records live only on this phone. Send yourself a backup once a month (mail, WhatsApp...).')}
+          ? L('Son yedeğin üzerinden bir ay geçti. Kayıtların bu telefonda; telefon kaybolursa yedekle geri gelir.', 'A month since your last backup. Your records live on this phone.')
+          : L('Kayıtların bu telefonda. Ayda bir yedeği kendine gönder (mail, WhatsApp...); telefon değişirse ya da kaybolursa onunla geri yüklersin.', 'Your records live on this phone. Send yourself a backup once a month (mail, WhatsApp...).')}
       </Text>
       <View style={s.bannerRow}>
         <TouchableOpacity

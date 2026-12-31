@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Linking, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useStore, monthItems, today, showDate } from '../store';
@@ -13,6 +13,9 @@ import { statsAvailable } from '../analytics';
 import { setFlags, useFlags } from '../flags';
 import { confirmAction } from '../confirm';
 import { privacyUrl, supportUrl } from '../links';
+
+// iOS: kayıtlar iCloud yedeğine girer (app.json RCTAsyncStorageExcludeFromBackup: false)
+const IOS = Platform.OS === 'ios';
 
 const LANGS = [
   { code: 'en', name: 'English' },
@@ -64,8 +67,8 @@ export default function Settings() {
         <Text style={s.h1}>{t('settings.title')}</Text>
         <Text style={[s.dataNote, { marginBottom: 10 }]}>
           {lang === 'tr'
-            ? '🔒 Kayıtların ve belgelerin sadece bu telefonda tutulur, hiçbir sunucuya gönderilmez. Ara sıra yedek al; telefon değişirse ya da kaybolursa onunla geri yüklersin.'
-            : '🔒 Your records and documents are stored only on this phone and never sent to a server. Back up now and then.'}
+            ? `🔒 Kayıtların ve belgelerin bu telefonda tutulur, bize ya da başka bir sunucuya gönderilmez.${IOS ? ' iCloud Yedekleme açıksa telefonunun yedeğine de girer.' : ''} Ara sıra yedek al; telefon değişirse ya da kaybolursa onunla geri yüklersin.`
+            : `🔒 Your records and documents are stored on this phone and never sent to us or any other server.${IOS ? ' If iCloud Backup is on, they are included in your phone\'s backup.' : ''} Back up now and then.`}
         </Text>
 
         {/* Yedek: veriler sadece telefonda; telefon değişince ya da kaybolunca bu dosyayla geri gelir */}
