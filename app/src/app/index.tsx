@@ -624,11 +624,18 @@ export default function Home() {
         if (isAdvance && advCard) {
           const bank = advCard.bank + (advCard.name ? ` ${advCard.name}` : '');
           const cash = parseNum(advCash, lang);
+          const cut = loanFee.trim() ? parseNum(loanFee, lang) : 0;
+          if (!(cut >= 0)) {
+            setErr(L('Kesilen sigorta / masraf tutarını doğru yaz', 'Enter a valid insurance / fee amount'));
+            return;
+          }
           if (backTo === '/' && !(cash > 0)) {
             setErr(L('Çekilen nakit tutarını yaz', 'Enter the cash received'));
             return;
           }
-          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}) }, total, at);
+          addLoan({ type: 'expense', title: catLabel('advance', lang), cat: 'advance', tag: bank, amount: n, date, pay: advCard.id, ...(isFinite(cash) && cash > 0 ? { principal: cash } : {}), ...(cut > 0 ? { fee: cut } : {}) }, total, at);
+          // Bankanın kestiği sigorta / masraf bir kez, bugünün gideri: hesaptan çekildiyse hesaptan, karttan çekildiyse karttan düşer
+          if (cut > 0) addTx({ type: 'expense', title: catLabel('loan_fee', lang), cat: 'loan_fee', tag: `${bank} ${L('avans sigortası / masrafı', 'advance insurance / fee')}`, amount: cut, date: today(), pay: advCard.id });
           // Hesaptan çekilende taksitler kredi gibi Ödenecek'te bekler, para hesabın bakiyesine eklenir; karttan çekilende taksitler kart ekstresine girer.
           // Çekilen nakit bugünün geliri olarak yazılır (tarih alanı ilk taksitin ödeme günüdür): o parayla yapılan harcamalar ayrıca gider olduğu için, taksitler gider sayılınca para iki kez düşmesin
           if (isFinite(cash) && cash > 0) addTx({ type: 'income', title: catLabel('advance_in', lang), cat: 'advance_in', tag: bank, amount: cash, date: today(), ...(advCard.kind === 'debit' ? { pay: advCard.id } : {}) });
@@ -2091,6 +2098,11 @@ export default function Home() {
                       <TextInput style={s.input} value={advCash} onChangeText={setAdvCash} keyboardType="decimal-pad" selectTextOnFocus />
                       <Text style={s.note}>
                         {L('Çekilen para bugünün geliri olarak yazılır, hesaptan çektiysen bakiyesine de eklenir. O parayla yaptığın harcamaları ayrıca girersin; böylece aynı para iki kez düşmez, aradaki fark faizdir.', 'The cash is recorded as today\'s income and added to the account balance if you took it from an account. Spending it is recorded separately, so money isn\'t counted twice; the difference is the interest.')}
+                      </Text>
+                      <Text style={s.fieldLabel}>{L('Kesilen sigorta / masraf (varsa)', 'Insurance / fee deducted (if any)')}</Text>
+                      <TextInput style={s.input} value={loanFee} onChangeText={setLoanFee} keyboardType="decimal-pad" selectTextOnFocus />
+                      <Text style={s.note}>
+                        {L('Bugünün gideri olarak yazılır, avansı çektiğin yerden düşer. Yukarıya kesintiden önceki tutarı yaz; ayrıca gider girme.', 'Recorded as today\'s expense from the same account or card. Enter the cash before this deduction above; don\'t add the fee again.')}
                       </Text>
                     </>
                   ) : (
