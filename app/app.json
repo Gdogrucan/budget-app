@@ -13,7 +13,7 @@
         "dark": "./assets/images/icon-dark.png",
         "tinted": "./assets/images/icon-tinted.png"
       },
-      "bundleIdentifier": "com.fambudget.app",
+      "bundleIdentifier": "com.geeeapps.fambudget",
       "supportsTablet": false,
       "config": {
         "usesNonExemptEncryption": false
@@ -49,7 +49,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.fambudget.app",
+      "package": "com.geeeapps.fambudget",
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ]
