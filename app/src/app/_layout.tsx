@@ -7,6 +7,7 @@ import { View, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { StoreProvider } from '../store';
+import { AppLock } from '../AppLock';
 import { ToastHost } from '../toast';
 import { MoneyIcon, DocIcon, ChartIcon, GearIcon, CardIcon, BudgetIcon } from '../TabIcons';
 
@@ -26,6 +27,7 @@ export default function RootLayout() {
     track('screen_viewed', { screen: name });
   }, [path]);
   return (
+    <AppLock>
     <Insets>
     <StoreProvider>
       {/* Web'de bilgisayar ekranında her şey tüm genişliğe yayılmasın: telefon genişliğinde ortala */}
@@ -43,5 +45,6 @@ export default function RootLayout() {
       </View>
     </StoreProvider>
     </Insets>
+    </AppLock>
   );
 }

@@ -20,6 +20,7 @@ import type { PlanLine } from '../Suggest';
 import { pickReceipt, pickPdf, openPdf, isPdfDoc, deleteReceipt } from '../receipts';
 import { DocThumb } from '../DocThumb';
 import { DOCS_ON } from '../features';
+import { useLocked } from '../AppLock';
 import { track } from '../analytics';
 import { VoiceButton } from '../VoiceButton';
 import { updateWidget } from '../widget/update';
@@ -318,8 +319,9 @@ export default function Home() {
 
   // Kart / Kredi sekmesindeki '+ Ekle' menüsü buraya ?add=debt|advance|finance ile gelir: gider formu o modda açılır
   const params = useLocalSearchParams<{ add?: string; amt?: string }>();
+  const locked = useLocked();
   useEffect(() => {
-    if (!loaded || !params.add) return;
+    if (!loaded || locked || !params.add) return;
     // Widget'tan: sesle ekle ya da hızlı gider (ana sayfada kalır)
     if (params.add === 'voice' || params.add === 'quick') {
       if (params.add === 'voice') setVoiceKey((k) => k + 1);
@@ -357,7 +359,7 @@ export default function Home() {
     setModal('expense');
     setBackTo('/cards');
     router.setParams({ add: '' });
-  }, [loaded, params.add]);
+  }, [loaded, locked, params.add]);
 
   const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // Kredi formu: toplam geri ödeme = aylık taksit × taksit sayısı, elle değiştirilene kadar kendiliğinden dolar

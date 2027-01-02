@@ -9,6 +9,7 @@ export type Flags = {
   a2hsDismissed?: boolean; // 'Ana Ekrana Ekle' uyarısı kapatıldı
   summarySeen?: string; // ay sonu özeti en son hangi ay için gösterildi (YYYY-MM)
   statsOff?: boolean; // kullanım istatistiği kapalı
+  appLock?: boolean; // uygulama kilidi açık (Face ID / telefon şifresi)
   deviceId?: string; // isimsiz cihaz kimliği (istatistik)
   lastBackup?: number; // son yedek (paylaş ya da mail) zamanı
   backupSnooze?: number; // 'Sonra' denince uyarı bu zamana kadar gizli

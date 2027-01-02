@@ -1,5 +1,6 @@
 {
   "ios": {
+    "NSFaceIDUsageDescription": "Uygulama kilidini açtığında $(PRODUCT_NAME) Face ID ile açılır.",
     "NSPhotoLibraryUsageDescription": "Fiş ve faturaları kayıtlara ekleyebilmen için $(PRODUCT_NAME) fotoğraflarına erişmek istiyor.",
     "NSMicrophoneUsageDescription": "Kayıtları sesle ekleyebilmen için $(PRODUCT_NAME) mikrofonu kullanmak istiyor.",
     "NSSpeechRecognitionUsageDescription": "Söylediğini kayda çevirmek için. Tanıma bu telefonda yapılır."
