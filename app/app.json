@@ -70,6 +70,12 @@
       ],
       "expo-localization",
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "$(PRODUCT_NAME) uses Face ID to unlock the app when you turn on App lock."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "enableRemoteNotifications": false

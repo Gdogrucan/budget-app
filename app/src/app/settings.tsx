@@ -11,7 +11,8 @@ import { exportBackup, pickBackup, shareFile } from '../backup';
 import { exportExcel } from '../excel';
 import { statsAvailable } from '../analytics';
 import { setFlags, useFlags } from '../flags';
-import { confirmAction } from '../confirm';
+import { LOCK_ON, authenticate } from '../AppLock';
+import { confirmAction, notify } from '../confirm';
 import { privacyUrl, supportUrl } from '../links';
 
 // iOS: kayıtlar iCloud yedeğine girer (app.json RCTAsyncStorageExcludeFromBackup: false)
@@ -60,6 +61,18 @@ export default function Settings() {
     setOkShown(true);
     if (okTimer.current) clearTimeout(okTimer.current);
     okTimer.current = setTimeout(() => setOkShown(false), 1500);
+  };
+  // Açarken de kapatırken de kimlik sorulur: çalışmayan bir kilit açılmasın, başkası da kapatamasın
+  const setLock = async (on: boolean) => {
+    if (!!flags?.appLock === on) return;
+    const r = await authenticate(lang === 'tr');
+    if (r === 'fail') return;
+    if (r === 'noPasscode' && on) {
+      notify(L('Telefonunda şifre yok', 'No passcode on this phone'), L('Önce iPhone Ayarlar\'dan bir şifre ya da Face ID kur, sonra kilidi aç.', 'Set a passcode or Face ID in iPhone Settings first.'));
+      return;
+    }
+    await setFlags({ appLock: on });
+    ok();
   };
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: '#f4f6fb' }}>
@@ -177,6 +190,23 @@ export default function Settings() {
         <Text style={s.hint2}>
           {L('Yedek al, telefonun paylaş menüsünü açar: kendine Mail, WhatsApp ya da iCloud Drive / Google Drive ile gönderebilirsin. Excel çıktısı da aynı yoldan gelir. Fiş ve belge fotoğrafları yedeğe girmez.', 'Back up opens the share menu: send it to yourself by mail, WhatsApp or cloud drive. Excel export works the same way. Receipt photos are not included.')}
         </Text>
+
+        {LOCK_ON && flags ? (
+          <>
+            <View style={[s.line, { marginTop: 14 }]}>
+              <Text style={[s.lineLabel, { fontSize: 14 }]}>{L('Uygulama kilidi', 'App lock')}</Text>
+              {([true, false] as const).map((on) => {
+                const sel = !!flags.appLock === on;
+                return (
+                  <TouchableOpacity key={String(on)} accessibilityState={{ selected: sel }} style={[s.mini, sel && s.chipOn]} onPress={() => void setLock(on)}>
+                    <Text style={[s.miniText, sel && { color: 'white' }]}>{on ? L('Açık', 'On') : L('Kapalı', 'Off')}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={s.hint2}>{L('Açıkken uygulama Face ID ya da telefonunun şifresiyle açılır. Bir dakikadan kısa süreliğine çıkıp dönersen tekrar sormaz.', 'When on, the app opens with Face ID or your phone passcode. It won\'t ask again if you leave for less than a minute.')}</Text>
+          </>
+        ) : null}
 
         {statsAvailable && flags ? (
           <View style={[s.line, { marginTop: 14 }]}>
